@@ -28,7 +28,7 @@ Con 3–5 personas no hay significación estadística. Sirve para encontrar los 
 | T3 | "Encuentra una compra para revender y dime cuánto arriesgas" | J06, J07 | Elige una fila BUY y dice el peor caso | ≤ 2 pantallas |
 | T4 | "¿Por qué no te recomienda comprar Earthroot?" | Caso Earthroot | Explica "no se vende al precio de reventa" | Sin abrir la ficha |
 | T5 | "Prepara la venta de lo que tienes en las bolsas" | J10–J12 | Cola preparada **sin precio fijo involuntario** | 0 precios fijados por error |
-| T6 | "Quita X de la lista de compra y asegúrate de que el juego lo sabe" | J08, C del informe 45 | Ve "Sent" y "waiting for /reload" | 100 % |
+| T6 | "Quita X de la lista de compra y asegúrate de que el juego lo sabe" | J08, C del informe 45 | Ve "Written to Data.lua HH:MM — type /reload" y no cree que el juego ya lo tiene ("Loaded in game" solo si existe el PR D) | 100 % |
 | T7 | "¿Cuánto has ganado esta semana?" | J20 | Da Realised profit, no Cash flow ni Paper value | 100 % |
 | T8 | "¿Qué compras no están saliendo bien?" | J22, J23 | Encuentra Earthroot en Positions | ≤ 2 clics |
 | T9 | "Cambia el mercado a Alliance y vuelve" | J26 | Lo hace sin entrar en Settings | ≤ 2 clics |
@@ -46,11 +46,11 @@ Con 3–5 personas no hay significación estadística. Sirve para encontrar los 
 
 | Fase | Criterio |
 |---|---|
-| 0 | Tests automáticos de los escenarios A–E del informe 45 en verde. T5 y T6 sin errores críticos en el PO |
-| 1 | Las 10 observaciones de captura de [00](00_RESUMEN_EJECUTIVO.md) §2 dejan de reproducirse, comprobado con [herramientas/shoot.py](herramientas/shoot.py) |
+| 0 | PR #150–#155 fusionados en orden; arnés E0 #150 (A–E y F1–F11) en verde sin `xfail` de la fase 1. T5 y T6 sin errores críticos en el PO |
+| 1 | Las 10 observaciones de captura (lista en [17](17_HOJA_DE_RUTA.md) fase 1) dejan de reproducirse, salvo las que sean artefacto del entorno de prueba, comprobado con [herramientas/shoot.py](herramientas/shoot.py) |
 | 2 | T2 y T6 al 100 %; la ventana se abre entera a 1366×768 y 125 % (captura) |
 | 3 | T1, T3, T4, T7 y T8 dentro de los objetivos con al menos 4 de 5 participantes; 0 errores críticos; SUS no inferior a la línea base |
-| 4 | Navegación completa por teclado (Tab, Ctrl+Tab, Esc) y lector de pantalla NVDA en Today, Deals y Sell queue |
+| 4 | Navegación completa por teclado (Tab, Ctrl+Tab, Esc) y lector de pantalla NVDA en Today, Flips y Sell queue |
 
 ## 6. Comprobaciones automáticas que se proponen
 

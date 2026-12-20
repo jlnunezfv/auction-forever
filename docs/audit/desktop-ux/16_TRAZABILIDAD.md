@@ -47,14 +47,14 @@ Cambian **5** atajos Ctrl+N (Ctrl+4 a Ctrl+8) y Help pasa a F1. B necesita una t
 
 | Elemento actual | Destino B | Estado | UX |
 |---|---|---|---|
-| Tabla "What to do now" (Repost/Alert/Sell/Buy mezclados) | Today › bloques **Fix now · Sell now · Buy · Watch**, columna "Gain after cut" | Se mantiene (reorganizada) | UX-011 |
+| Tabla "What to do now" (Repost/Alert/Sell/Buy mezclados) | Today › bloques **Fix now · Sell now · Flips (resumen con enlace, no bandeja) · Watch**, columna "Gain after cut" | Se mantiene (reorganizada) | UX-011 |
 | — | Today › **Next best action** | Nueva | — |
-| Botón primario "Add the Sell rows to the sell queue" | Diálogo **"Review sell list…"** con vista previa y "Queue N items" | Se mantiene (con control) | UX-001 |
-| Línea "Prices sent to the addon: …" | Barra superior "Sent to game 14:07 ✓" y Data › Status (App → game) | Movida | UX-008 |
+| Botón primario "Add the Sell rows to the sell queue" | Diálogo **"Review sell list…"** con el resumen de A1 #154 (nuevas, conservadas, omitidas, en conflicto); solo inventario vendible; REPOST lleva a My auctions | Se mantiene (con control) | UX-001; decisión 11 |
+| Línea "Prices sent to the addon: …" | Barra superior "Written to Data.lua 14:07 — type /reload" y Data › Status (App → game) | Movida | UX-008 |
 | Aviso de datos viejos / problema de Settings / casas nuevas | Banda de estado sobre las tablas + indicador superior | Se mantiene | UX-009 |
 | Tarjeta To fix | Bloque Fix now (análisis en segundo plano) | Se mantiene | UX-007 |
 | Tarjeta Worth selling | Bloque Sell now | Fusionada | UX-011 |
-| Tarjeta Flips to buy | Bloque Buy (mismo recuento que Deals) | Fusionada | UX-012 |
+| Tarjeta Flips to buy | Resumen Flips de Today (mismo recuento que Flips; sin aceptar desde Today) | Fusionada | UX-012; decisión 2 |
 | Tarjeta Made in 7 days | Franja "Business": Realised profit 7 d, Cash flow 7 d, Gold now, Capital at work | Se mantiene (redefinida) | UX-011 |
 | Tarjeta In game | Indicador superior "In-game 13:40" | Movida | UX-009 |
 | Menú de fila (Add to sell queue, Open the item sheet, Sell) | Igual, con el menú común de tablas | Se mantiene | — (C §3) |
@@ -80,7 +80,7 @@ Cambian **5** atajos Ctrl+N (Ctrl+4 a Ctrl+8) y Help pasa a F1. B necesita una t
 | In your bags, filtro Character | Inventory | Se mantiene | — |
 | — | Sell › **Positions** (Bought → Posted → Sold, coste, objetivo, Target status, edad, "Stuck only") | Nueva | UX-019, UX-005 |
 | Sell queue | Sell › Sell queue (+ estado App → game, sin precio fijo por defecto, edad del precio manual) | Se mantiene | UX-001, UX-006 |
-| Sell queue, "Send to Price Broker now" | "Send to game" (verbo único) | Se mantiene | UX-008 |
+| Sell queue, "Send to Price Broker now" | "Write to Data.lua now" (verbo único) | Se mantiene | UX-008 |
 | Sell queue, Remove selected / Clear the queue | Igual, con confirmación o deshacer y reenvío automático | Se mantiene | UX-018, UX-006 |
 
 A propone renombrar Sell queue a "Post queue"; 12 conserva "Sell queue". Se sigue 12.
@@ -91,26 +91,26 @@ A propone renombrar Sell queue a "Post queue"; 12 conserva "Sell queue". Se sigu
 
 | Actual | Destino B | Estado | UX |
 |---|---|---|---|
-| Buy › Flips › Flips | Buy › **Deals** › Flips | Movida (renombrada la subpágina) | UX-012, UX-038 |
-| Flips, panel Budget picker (Add selected / Add all) | Deals › Flips (+ % del presupuesto en un ítem, peor caso de la cesta) | Se mantiene | UX-036 |
-| Flips, Confidence A/B/C | Deals (Confidence siempre visible) | Se mantiene | UX-020 |
-| Flips, "Show near misses" | Deals › **Held back** (pestaña, con motivo legible) | Movida | UX-025, UX-004 |
+| Buy › Flips › Flips | Buy › **Flips** › Resale (bandeja única; decisión 2) | Se mantiene | UX-012, UX-038 |
+| Flips, panel Budget picker (Add selected / Add all) | Flips › Resale (+ % del presupuesto en un ítem, peor caso de la cesta) | Se mantiene | UX-036 |
+| Flips, Confidence A/B/C | Flips (Confidence siempre visible) | Se mantiene | UX-020 |
+| Flips, "Show near misses" | Flips, filtro **Held back** (con motivo legible, sin beneficio, "Add anyway…" como excepción manual) | Movida |  UX-025, UX-004 |
 | Flips, casilla "Pro columns" | Control global "Simple \| Analyst" | Fusionada | UX-020 |
-| Buy › Flips › Vendor | Buy › Deals › Vendor | Movida | — |
-| Buy › Flips › Between auction houses | Buy › Deals › Between auction houses | Movida | — |
-| — | Panel de detalle L2 (why, need, worst case, changes if) en Deals | Nueva | UX-040 |
+| Buy › Flips › Vendor | Buy › Flips › Vendor | Movida | — |
+| Buy › Flips › Between auction houses | Buy › Flips › Between auction houses | Movida | — |
+| — | Panel de detalle L2 (why, need, worst case, changes if) en Flips | Nueva | UX-040 |
 | Buy › Buy list › Buy list (manual) | Buy › **Shopping list** › Added by you | Fusionada | UX-002, UX-003 |
-| Lista automática de flips (`AUTO_BUY_LIST`, hoy invisible) | Shopping list › Automatic (+ interruptor visible) | Nueva (hacer visible) | UX-002 |
+| Lista automática de flips (`AUTO_BUY_LIST`, hoy invisible) | Ya apagada por defecto en B1 #152; Shopping list › "Automatic flips: Off" con las 7 condiciones y enlace a Settings | Nueva (hacer visible) | UX-002; decisión 2 |
 | Buy list, Remove selected / Remove not for sale / Clear buy list… | Shopping list, con patrón de confirmación único | Se mantiene | UX-018 |
 | Buy › Buy list › Purchases | Buy › Shopping list › **Purchases** | Movida | UX-010, UX-022 |
 | "Record a purchase…" | Shopping list › Purchases (con buscador de ítem) y menús de fila | Se mantiene | UX-022 |
 | Buy › Crafting › Selected recipe | Craft › **Recipes** (detalle) | Movida | UX-037, UX-024 |
 | Buy › Crafting › Craft list | Craft › **Craft list** + sección For crafting de Shopping list | Movida | UX-002 |
-| Crafting, "Send to addon" | "Send to game" | Se mantiene | UX-008 |
+| Crafting, "Send to addon" | "Write to Data.lua now" | Se mantiene | UX-008 |
 | Buy › Crafting Shuffle | Craft › **Shuffle** (+ "Add to craft list") | Movida | UX-037 |
 | Buy › Watchlist | Market › **Watchlist** (alertas vigentes → Today) | Movida | UX-033, UX-042 |
 
-Discrepancias: A coloca Purchases en Results; 12 la deja en Shopping list. A nombra las secciones "Flips · Manual · Crafting"; 12 y UX-002 usan "Automatic · Added by you · For crafting". Se siguen 12 y UX-002.
+Discrepancias: A coloca Purchases en Results; 12 la deja en Shopping list. Secciones de la Shopping list unificadas tras la revisión 19 (12, 14, 15 y maqueta coinciden): **Added by you · Flips you accepted · For crafting · Automatic flips (Off por defecto)** + Purchases, sobre la vista B1 "Prepared for addon".
 
 ---
 
@@ -280,15 +280,15 @@ Ningún ajuste se elimina: los ≈351 siguen accesibles desde Advanced con búsq
 | F1 (lista de atajos) | F1 = Help | Movida | UX-028 |
 | — | Ctrl+Tab, Esc, zoom Ctrl+= / Ctrl+− | Nueva | UX-029 |
 | — | Chip de casa "PvE Horde · EU ▾" | Nueva | UX-014 |
-| — | Indicador "● Data 12 min · In-game 13:40 · Sent 14:07 ✓" | Nueva | UX-009, UX-008 |
+| — | Indicador "● Data 12 min (scan 14:02) · In-game 13:40 · Written to Data.lua 14:07 — type /reload" | Nueva | UX-009, UX-008 |
 | Pie "Showing: <casa>" | Chip de casa | Movida | UX-014 |
 | Tile Download API | Indicador superior (Data) + Data › Status (Blizzard → app) | Movida | UX-008 |
 | Tile Import in-game | Indicador superior (In-game) + Data › Status (Game → app) | Movida | UX-008 |
-| — | Flujo **App → game** ("Sent · Loaded in game / waiting for /reload") | Nueva | UX-008 |
+| — | Flujo **App → game** ("Written to Data.lua — type /reload"; "Loaded in game" solo con el futuro PR D) | Nueva | UX-008 |
 | Menús de tiles (clic derecho) | Acciones visibles en Data › Status y "⋯" | Movida | UX-008 |
 | Tiles Scanner / Price Broker (versión) | Versión en el pie; botón solo si hay actualización (confirmando) | Se mantiene (reducida) | UX-018 |
 | Badge Sell (atención) | Igual | Se mantiene | UX-007 |
-| Badge Buy / Flips | Igual, con el mismo recuento que Deals | Se mantiene | UX-012 |
+| Badge Buy / Flips | Igual, con el mismo recuento que la página Flips | Se mantiene | UX-012 |
 | Badge Watchlist (alertas) | Market › Watchlist + bloque Watch de Today | Movida | UX-033 |
 | — | Badge de Today (acciones pendientes) | Nueva | — |
 | Luz de datos por página | Indicador superior único | Fusionada | UX-009 |
@@ -298,7 +298,7 @@ Ningún ajuste se elimina: los ≈351 siguen accesibles desde Advanced con búsq
 | Barra de estado: "Data: hh:mm" / "⚠ Old data" | Indicador superior | Movida | UX-009 |
 | Barra de estado: "API: N requests in the last hour" | Tooltip del indicador de datos | Movida | UX-013 |
 | Bandeja: Open window · Download now · Check in-game scans now · Open data folder · Quit | Igual | Se mantiene | — |
-| Notificación de flips (clic → Watchlist) | Clic → Buy › Deals; texto con confianza | Se mantiene (corregida) | UX-012 |
+| Notificación de flips (clic → Watchlist) | Clic → Buy › Flips; texto con confianza | Se mantiene (corregida) | UX-012 |
 | Notificación de alerta de precio | Clic → Market › Watchlist | Se mantiene | UX-012 |
 | Título de la ventana sin estado | "AF · 2 to fix · data 12 min" | Nueva | UX-035 |
 
@@ -335,3 +335,24 @@ Ningún ajuste se elimina: los ≈351 siguen accesibles desde Advanced con búsq
 | Tiles, badges, barra de estado, bandeja | 17 | 17 | Badge "N new"; filtros heredados de My flips; Period y tarjetas de Portfolio dentro de Sell; "Compute readiness" duplicado |
 
 Funciones que **cambian de visibilidad** (no desaparecen): App accuracy completo, Validation Center, Reconfigure, profiling y notas técnicas, todas en **Lab** detrás de "Show developer tools" (UX-013).
+
+---
+
+## Anexo. Decisiones del PO (informe 45 §16) → pantalla, maqueta y PR
+
+Añadido tras la [revisión 19](19_REVISION_INDEPENDIENTE.md) §4.2. Detalle de cada decisión en el [informe 45](../45_INTEGRIDAD_DECISIONES/45_INTEGRIDAD_DECISIONES_ECONOMICAS.md) §16.1.
+
+| Decisión | Dónde se cumple en B | Maqueta | PR |
+|---|---|---|---|
+| 1 Procedencia, nada automático sustituye una decisión expresa | Vocabulario Saved / Written to Data.lua / Loaded (PR D) | [B_data](maquetas/png/B_data.webp) | C1 #155; D (no autorizado) |
+| 2 Lista automática Off; Flips bandeja única; 7 condiciones | Buy › Flips; Today solo resume; Shopping list "Automatic flips: Off" | [B_buy](maquetas/png/B_buy.webp), [B_main](maquetas/png/B_main.webp), [B_shopping](maquetas/png/B_shopping.webp), [B_settings](maquetas/png/B_settings.webp) | B1 #152 |
+| 3 Modos Live (defecto) / Minimum / Manual | Sell queue; Settings (Manual nunca por defecto) | [B_queue](maquetas/png/B_queue.webp) | A1 #154; A2b (editor) |
+| 4 Wait: caja vacía, "Use my price" registrado, "Use minimum price" | Sell queue, tarjeta de la fila | [B_queue](maquetas/png/B_queue.webp) | A2b (no autorizado) |
+| 5 y 6 Caducidades; precio manual 72 h / 14 d; manuales se conservan | Sell queue (edad); Shopping list (sin caducidad, aviso 12 h en aceptados) | [B_queue](maquetas/png/B_queue.webp), [B_shopping](maquetas/png/B_shopping.webp) | A0 #151 (edad), B1, B2 |
+| 7 "Add anyway" diferenciado; crafting sin controles de flip | Flips › Held back; Shopping list | [B_blocked](maquetas/png/B_blocked.webp), [B_shopping](maquetas/png/B_shopping.webp) | B1 (parte), UX-Q1 |
+| 8 y 10 Contador por mercado + objeto + sufijo + intención | Shopping list: Recommended / Authorised / Bought / Remaining | [B_shopping](maquetas/png/B_shopping.webp) | B1 (parte), B2 |
+| 9 Precios de cola antiguos conservados, no exportados | Sell queue | — | A1 #154 |
+| 11 Botón de Today solo inventario vendible; REPOST → My auctions | Today › Sell now | [B_main](maquetas/png/B_main.webp) | A1 #154 |
+| 12 Objetivo de reventa como referencia histórica | Panel L2, Positions, My auctions | [B_sell](maquetas/png/B_sell.webp), [B_positions](maquetas/png/B_positions.webp) | A2a #153 |
+| 13 Aviso único al actualizar | Diálogo de B1 + Settings | — | B1 #152 |
+| 14 Mercado de la fila | Columna Market en Sell queue y Shopping list | [B_queue](maquetas/png/B_queue.webp), [B_shopping](maquetas/png/B_shopping.webp) | A1 #154, C1 #155 |

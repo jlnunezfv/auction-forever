@@ -71,13 +71,15 @@ La alternativa B (recomendada) fija cinco pestañas en Settings: **Essentials ·
 
 | Nivel | Pregunta del jugador | Contenido | Guardado |
 |---|---|---|---|
-| **Essentials** | "¿Está todo listo y cómo quiero jugar?" | Your auction house (por facción), WoW folder ✓/✗, addons instalados ✓/✗, Risk (Careful / Normal / Bold), **Deals sent to the game** (Off / Only ones I accept / Confidence A automatically), Flip budget, **Sell queue price by default** (Live / Minimum), Chance to sell aimed at, Never sell crafts below cost | Con Save y diff |
+| **Essentials** | "¿Está todo listo y cómo quiero jugar?" | Your auction house (por facción), WoW folder ✓/✗, addons instalados ✓/✗, **Automatic flips to the shopping list** (Off por defecto, también en instalaciones existentes; On solo si se cumplen las 7 condiciones de la decisión 2 del informe 45 §16, nombradas en pantalla), Flip budget, **Sell queue price by default** (Live / Minimum; Manual se elige por entrada y nunca es un modo por defecto, decisión 3), Chance to sell aimed at, Never sell crafts below cost | Con Save y diff |
 | **Preferences** | "¿Cómo se ve y se comporta la ventana?" | Theme (Dark / Light / System), Item names, Text size, Analyst columns, Closing the window (Keep running in tray / Quit), notificaciones (good flips, price alerts, "New prices ready — /reload"), Show developer tools | **Al momento**, con la nota "Applies at once" |
 | **Strategy** | "¿Cómo decide la app?" | Recommended price aims for (`objective`), Sell within (renombrado), Risk preset **con la tabla de lo que cambia**, Flip min profit / return, Recent support required, Data is old after, umbrales de alertas | Con Save, "Compare prices" y diff |
 | **Advanced** | "Quiero tocar el modelo" | Los ≈250 parámetros de análisis restantes, con búsqueda, "Show only changed" y la línea "Effect on your gold" en cada uno | Con Save y diff |
 | **Files & addons** | "¿Dónde están mis ficheros?" | Data folder, backups, rutas de AddOns y SavedVariables, token de GitHub (con "why"), Export / Import settings, Check versions, Install / update | Acciones con confirmación |
 | → **Data › Maintenance** | | Move data, Delete old copy, retenciones `keep_*`, Clear database, Delete downloads, Unify auction houses | Acciones con confirmación |
 | → **Data › Diagnostics** (Developer tools) | | Background work (29), umbrales de Sync & health, profiling | Oculto por defecto |
+
+Nota (revisión [19](19_REVISION_INDEPENDIENTE.md) §4.3): el preset Risk (Careful / Normal / Bold) de Strategy cambia parámetros económicos; no forma parte de la propuesta UX y se lleva al PO como decisión ECO. La confirmación de `only_my_house` (borra datos de otras casas) es P0 y va antes de la fase 1 ([14](14_BACKLOG_UX.md) UX-017, ECO-06).
 | → **Lab** (Developer tools) | | A/B tests, Measured chances, Hazard, Backtest, journals, Calibration | Solo lectura salvo modo desarrollador |
 
 ### 3.1 Reparto de las pestañas actuales
@@ -134,7 +136,7 @@ Data                         Ctrl+7
  ├ Status            Blizzard → app · Game → app · App → game (one state each)
  ├ Downloads         current download + Download history (was Auction browser)
  ├ In-game scans
- ├ Addon sync        per-list revisions: saved / sent / loaded (player wording)
+ ├ Addon sync        per-list state: saved / written to Data.lua / loaded (loaded only with future PR D)
  ├ Log               (profiling only with Developer tools)
  └ Maintenance       data folder, backups, retention, Unify, Clear database, Delete downloads
 [Lab]  (Developer tools)   App accuracy (full) · Validation Center · Technical notes · Profiling
@@ -174,7 +176,7 @@ Todos los diálogos usan Yes/No, aunque el sistema de diseño de los addons (doc
 |---|---|---|
 | Borra registros económicos | Diálogo con consecuencia y botón con nombre | `Delete this purchase? Profit by item and My flips will be recalculated without it.` → **[Delete purchase]** **[Cancel]** |
 | Sale al juego en bloque | Vista previa con casillas | `Queue 7 items at the addon's live price? 2 "Let it expire" rows and 1 Wait are left out.` → **[Queue 7 items]** **[Cancel]** |
-| Quitar un elemento reversible | *Toast* con deshacer, sin diálogo | `Removed Silk Cloth from the sell queue. Sent to game — type /reload.  [Undo]` |
+| Quitar un elemento reversible | *Toast* con deshacer, sin diálogo | `Removed Silk Cloth from the sell queue. Written to Data.lua — type /reload.  [Undo]` |
 | Vaciar una lista que viaja al juego | Diálogo + reenvío | `Clear the sell queue (12 items)? The game keeps the old list until you type /reload.` → **[Clear 12 items]** |
 | Cambia muchos ajustes | Diff | `Save 4 changes?` (ver §3.2) |
 | Borra datos | Doble confirmación + copia | `Clear the database? A backup is made first (2.1 GB).` → **[Back up and clear]** **[Cancel]** |

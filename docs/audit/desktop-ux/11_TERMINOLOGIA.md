@@ -26,7 +26,7 @@ Reglas generales:
 | 7 | "Explore › Market" | "Market › Items" | Destino con nombre de tarea | 12 (alt. B) |
 | 8 | "Auction browser" | "Download history" | Son descargas guardadas, no un buscador | A P6; UX-042 |
 | 9 | "Buy list" | "Shopping list" | Es lo que AF-Buy compra (Automatic · Added by you · For crafting) | UX-002 |
-| 10 | "Flips" (subpágina con Vendor y Between) | "Deals" (pestañas Flips · Vendor · Between auction houses · Held back) | "Flips" es solo uno de los tipos | 12 (alt. B) |
+| 10 | "Flips" (subpágina con Vendor y Between) | Se mantiene **"Flips"** (pestañas Resale · Vendor · Between auction houses; filtro Held back). Antes se proponía "Deals"; se retira porque el PO nombró Flips como bandeja principal (decisión 2) | Solo cambiaría con aprobación explícita del PO | 12 (alt. B); revisión 19 §3.1 |
 | 11 | "Show near misses" | "Show held back" / pestaña "Held back" | Dice por qué no aparecen | D-05; UX-025 |
 | 12 | "Results › Gold" | "Gold ledger" | Distingue el libro de todo el oro del beneficio comercial | A P7 |
 | 13 | "Results › Profit" | "Profit" con la frase fija "Only auction trading" | Profit ≠ Gold | A P7 |
@@ -36,7 +36,7 @@ Reglas generales:
 | 17 | "Follow on paper…" | "Paper trade…" | Ídem | A-07 |
 | 18 | "(Settings, Advice)" en la barra de estado | "(Settings › Strategy)" | La pestaña "Advice" no existe | A-07; Cód `main_window.py:655` |
 | 19 | "Opportunities", "Portfolio", "Item analysis", "Checks of the method" en textos | Nombres reales de pantalla | Rutas inexistentes | A-07 |
-| 20 | Addon: "Opportunities, right-click", "Portfolio, Buy list", "Settings > Price Broker Forever" | "Buy › Deals", "Buy › Shopping list", la ruta real | Textos obsoletos entre app y addon | B-19 |
+| 20 | Addon: "Opportunities, right-click", "Portfolio, Buy list", "Settings > Price Broker Forever" | "Buy › Flips", "Buy › Shopping list", la ruta real | Textos obsoletos entre app y addon | B-19 |
 | 21 | "Pro columns (every table)" | "Analyst columns" (por tabla, en el menú de cabecera) | Solo afectaba a 3 tablas | C-03; UX-020 |
 | 22 | F1 → lista de atajos | F1 → ayuda de la página; "Help › Shortcuts" | F1 es ayuda por convención | A-17 |
 | 23 | Pestaña de la ficha "Sell" = "posting assistant" en menús | "Post" en ambos sitios | Un nombre | A-07 |
@@ -96,7 +96,7 @@ Reglas generales:
 | # | Texto actual | Propuesto | Motivo | Fuente |
 |---|---|---|---|---|
 | 64 | "Prices sent to the addon: never yet." | "Not sent to game yet" | Tercera señal de la barra | Cap `today_today` |
-| 65 | "Prices sent to the addon: 14:05 (x min ago), N item(s)" | "Sent to game 14:07 · waiting for /reload" → "Loaded in game ✓" | No dice si el juego lo cargó | E-11; UX-008 |
+| 65 | "Prices sent to the addon: 14:05 (x min ago), N item(s)" | "Written to Data.lua 14:07 — type /reload"; "Loaded in game" solo con el futuro PR D | No dice si el juego lo cargó | E-11; UX-008 |
 | 66 | *Tile* "Download API never · no download yet" junto a "Data: 06:46" | "Data 12 min" (una sola señal) | Dos señales contradictorias | Cap `today_today`; UX-009 |
 | 67 | "⚠ Old data" (rojo) | "Data 3 h 40 min old" (ámbar, con edad) | Dice cuánto | C-17 |
 | 68 | "Import in-game" | "Import from game" | También importa Price Broker, no solo escaneos | E §3.3 |
@@ -105,7 +105,7 @@ Reglas generales:
 | 71 | Tarjeta "To fix – · open My auctions" | "To fix: checking…" → "To fix 2 · checked 14:05" | Hoy exige abrir otra página | Cap `today_today`; UX-007 |
 | 72 | Tarjeta "In game" con solo HH:MM | "In-game scan Dec 19 22:40" | Un escaneo de ayer parece de hoy | E-23 |
 | 73 | Pie "Showing: PvE Horde auction house" | Chip "PvE Horde · EU ▾"; si no es la tuya: "Viewing PvE Alliance — not your house" | Contexto escondido | Cap (pie); UX-014 |
-| 74 | "Receipt loaded by the addon" (etapa 7) | "Loaded in game" | Jerga de evidencia | Cap `data_synchealth` |
+| 74 | "Receipt loaded by the addon" (etapa 7) | "Loaded in game" (cuando exista el PR D; hoy va a Data › Addon sync como detalle técnico) | Jerga de evidencia | Cap `data_synchealth` |
 | 75 | "[?] Arrives in G3" | Ocultar el indicador hasta que exista | Marcador de desarrollo | Cap `results_accuracy` |
 | 76 | Subtítulo "Where your saved files, evidence, receipts and scans are…" | "Is everything flowing between Blizzard, the game and the app?" | Pregunta del jugador | Cap `data_synchealth` |
 | 77 | Precio de cola sin modo ni fecha | "Live" / "Minimum" / "Manual · set 3 d ago" | Procedencia y edad | Informe 45 §5.2 |
@@ -116,10 +116,10 @@ Reglas generales:
 | # | Texto actual | Propuesto | Motivo | Fuente |
 |---|---|---|---|---|
 | 79 | "Analysing my auctions failed: unsupported operand type(s) for /: 'NoneType' and 'int'" | "Could not analyse your auctions. Advice may be incomplete. [Open log]" | Excepción cruda | Cap (barra de estado); UX-026 |
-| 80 | "Last try failed: …" (naranja fijo) | "[X] Not sent to game: <reason>. [Retry now]" | Estado sin acción | E §3.4 |
+| 80 | "Last try failed: …" (naranja fijo) | "[X] Saved, but Data.lua could not be written: <reason>. [Retry now]" | Estado sin acción | E §3.4 |
 | 81 | "In-game scans failed: …" | "Could not import from the game: <reason>. [Retry] [Open log]" | Ídem | E §3.4 |
-| 82 | "No flip now. Tick "Show near misses"… or lower the thresholds in Settings, Flipping." | "No deals pass every check now. 3 are held back. [Show held back]" | Invita a relajar el control que salvó oro | D-05; UX-025 |
-| 83 | (Data.lua no escrito, sin aviso en la página) | "Your changes are saved in the app but NOT sent to the game." | Hoy no hay aviso | Maqueta [B_syncerr](maquetas/png/B_syncerr.webp) |
+| 82 | "No flip now. Tick "Show near misses"… or lower the thresholds in Settings, Flipping." | "No flips pass every check now. 3 are held back. [Show held back]" | Invita a relajar el control que salvó oro | D-05; UX-025 |
+| 83 | (Data.lua no escrito, sin aviso en la página) | "Your changes are saved in the app, but Data.lua could not be written." | Hoy no hay aviso | Maqueta [B_syncerr](maquetas/png/B_syncerr.webp) |
 | 84 | Instalar addons sin token → lleva a Settings | "Addon updates need a GitHub token while the addons are private. [How to get one]" | Fricción sin explicación | E-22 |
 | 85 | Celdas vacías o "0" cuando no hay estimación | "—" + *tooltip* "Not estimated: <reason>" | 0 parece un dato | C §5.5 |
 
@@ -153,13 +153,15 @@ Va en **Help › Glossary** y en los *tooltips* de cabecera. Definiciones en ing
 | **Cash flow** | "Gold in minus gold out in the period. Buying stock lowers it even if you have lost nothing yet." | Today ("Cash flow, 7 days"), Profit | Realised profit |
 | **Paper value** | "What your unsold items would bring at today's reference price, after the cut. Not gold until it sells." Siempre en gris y con la fuente del precio | Inventory, Positions, My flips | Realised profit |
 | **Capital at work** | "Gold you have spent on items you have not sold yet, at what you paid." | Results › Overview, Positions | Paper value |
-| **Gain after cut** | "What you are expected to earn on this action after the 5 % auction house cut and deposits. An estimate." | Today, Deals, panel L2 | Value (lo que vale el stock) |
-| **Expected profit** | "Average result if you made this trade many times: it already counts the chance that it does not sell." | Deals (Analyst), Budget picker | Gain after cut observado |
-| **Worst case** | "What you lose if it goes wrong: the units that do not sell are valued at recent sales." | Deals, Budget picker | — |
-| **Confidence A / B / C** | "A: reliable data. B: approximate. C: little data — treat with care." | Chip en Deals, Today, ficha | Probabilidad de venta |
-| **Held back** | "Looks cheap, but failed a safety check (for example, its resale price has not sold recently). Nothing is sent to the game." | Deals › Held back | Skip por falta de margen |
+| **Gain after cut** | "What you are expected to earn on this action after the 5 % auction house cut and deposits. An estimate." | Today, Flips, panel L2 | Value (lo que vale el stock) |
+| **Expected profit** | "Average result if you made this trade many times: it already counts the chance that it does not sell." | Flips (Analyst), Budget picker | Gain after cut observado |
+| **Worst case** | "What you lose if it goes wrong: the units that do not sell are valued at recent sales." | Flips, Budget picker | — |
+| **Confidence A / B / C** | "A: reliable data. B: approximate. C: little data — treat with care." | Chip en Flips, Today, ficha | Probabilidad de venta |
+| **Held back** | "Looks cheap, but failed a safety check (for example, its resale price has not sold recently). Not prepared for the addon unless you add it anyway." | Flips, filtro Held back (no es otra bandeja; sin beneficio) | Skip por falta de margen |
 | **Live price** | "Price Broker decides the price at the auction house with live data. It can still say WAIT." | Sell queue (modo por defecto) | Precio de la app |
 | **Minimum price** | "Live price, but never below the minimum you set." | Sell queue | Floor del modelo |
 | **Manual price** | "Your exact price. The game shows it as your price, with the live advice next to it, and shows how old it is." | Sell queue | Precio sugerido por la app (que ya no es un modo, informe 45 §5.2) |
-| **Sent to game / Loaded in game** | "Sent: the app wrote the file. Loaded: the game confirmed it after a /reload. Loaded is always seen later." | Barra de contexto, Data › Status | — |
+| **Saved / Written to Data.lua / Loaded in game** | "Saved: kept in the app. Written: the app wrote Data.lua; type /reload so the game reads it. Loaded: the game reported it loaded the file (future, needs PR D)." | Barra de contexto, Data › Status | "Sent to game" (no se usa: no hay evidencia) |
+| **Prepared for addon** | "Exactly what the next Data.lua will contain for AF-Buy." | Shopping list (vista B1) | "Sent" |
+| **Add anyway** | "Your manual exception to a negative recommendation. The block reason stays with the entry." | Flips › Held back | Recomendación |
 | **Est.** | "Counted from auction house scans, not seen directly." | Cabeceras de ventas inferidas | Observed |

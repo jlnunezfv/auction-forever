@@ -11,6 +11,7 @@
   - **P1:** dificulta mucho una tarea frecuente o importante.
   - **P2:** genera fricción o confusión.
   - **P3:** consistencia o pulido.
+- **Decisiones del PO:** el [informe 45](../45_INTEGRIDAD_DECISIONES/45_INTEGRIDAD_DECISIONES_ECONOMICAS.md) §16 prevalece. Cuando un hallazgo ya lo cubre un PR borrador de la fase 1 (#150–#155), se indica **"Cubierto por #…; la UX verifica"** y la solución UX se limita a lo que el PR no cubre.
 - **Frecuencia:** es una estimación de diseño (diaria, semanal u ocasional), no una medición.
 - **Esfuerzo:** S son menos de 1 día; M, de 1 a 3 días; L, más de 3 días. Todo para una persona y estimado.
 - **Tipo:**
@@ -26,8 +27,8 @@
 
 | Prioridad | Nº | Hallazgos |
 |---|---|---|
-| P0 | 6 | UX-001 a UX-006 |
-| P1 | 17 | UX-007 a UX-023 |
+| P0 | 6 + 1 | UX-001 a UX-006 (en gran parte cubiertos por #150–#155) y UX-017 en su parte `only_my_house` (subida a P0 por la revisión 19) |
+| P1 | 17 | UX-007 a UX-023 (UX-015, P1 alto) |
 | P2 | 17 | UX-024 a UX-040 |
 | P3 | 4 | UX-041 a UX-044 |
 | **Total** | **44** | agrupan ~110 hallazgos de los especialistas A–E |
@@ -37,13 +38,12 @@
 ## P0: pueden hacer perder oro o llevar a una acción equivocada
 
 ### UX-001 · P0 · COMP · El precio de la Sell queue se impone a la sugerencia en vivo del addon, no caduca, y Today lo mete en bloque sin vista previa
+- **Estado:** **Cubierto en su mayor parte por [A1 #154](https://github.com/jlnunezfv/auction-forever/pull/154) y [A2a #153](https://github.com/jlnunezfv/auction-forever/pull/153); la UX verifica.** Pendiente para UX: el editor de modos y el flujo de la decisión 4 (PR A2b, fase 2, no autorizado) y su presentación.
 - **Afecta a:** Today, Sell queue y Price Broker › AF-Sell (J11, J12).
-- **Descripción:**
+- **Descripción (estado de `main` e010d83):**
   - En el juego, el precio guardado en la cola sustituye la sugerencia de Price Broker, que sí tiene en cuenta las subastas actuales, el suelo de crafteo y el Wait.
   - Ese precio no tiene fecha ni caducidad.
-  - El botón primario de Today, "Add the Sell rows to the sell queue", añade todas las filas Sell, Repost lower, Priced low y "Let it expire, then repost" con el precio `price_24h_80`.
-    - No pide confirmación ni muestra una vista previa.
-    - No excluye los artículos con consejo *Wait* ni las subastas que siguen publicadas.
+  - El botón primario de Today, "Add the Sell rows to the sell queue", añade todas las filas Sell, Repost lower, Priced low y "Let it expire, then repost" con el precio `price_24h_80`, sin confirmación ni vista previa.
   - La ficha de ítem, en cambio, mete en la cola **sin** precio, así que el resultado depende de por dónde se añada.
 - **Evidencia:**
   - [Código] `addon/PriceBrokerForever/UI.lua:1809-1811`, `gui/page_home.py:158-170`, `gui/page_item.py:160-164` y `sellqueue.py` (no tiene caducidad).
@@ -52,63 +52,55 @@
 - **Impacto:** publicar a un precio viejo o inflado, gastar depósitos, inmovilizar mercancía y repostear sin cancelar.
 - **Frecuencia:** diaria. **Riesgo económico:** alto.
 - **Origen:** B-03, E-10, E-21, D-14, D-01.
-- **Solución:**
-  1. Por defecto, la cola no fija el precio (`price=None`) y Price Broker decide en vivo.
-  2. Si el jugador fija un precio a mano, se guarda con su fecha y se muestra la "edad": aviso a las 72 h y estado "stale" a los 14 días, sin cambios silenciosos (periodos del informe 45 §7.2, **decisión del PO**). El ajuste ya existe como concepto en Settings.
-  3. El botón de Today pasa a ser "Review sell list…", que abre un diálogo de vista previa:
-     - filas marcables;
-     - excluye *Wait* y las subastas activas;
-     - muestra el total;
-     - confirma con "Queue 7 items".
-  4. Las filas "Repost" generan "Cancel then repost" (ver UX-019), no una entrada directa en la cola.
-- **Esfuerzo:** M. **Riesgo de regresión:** medio (el addon lee `price` opcional; no hay que cambiar el addon).
-- **Dependencias:** ninguna.
-- **Criterio de aceptación:**
-  - Una entrada añadida desde cualquier sitio sin precio manual llega al addon sin `price`.
-  - Una entrada con precio manual muestra la edad; a las 72 h avisa en la app y en el juego, y a los 14 días pasa a "stale" y pide confirmación (informe 45 §5.5 y §7.2).
-  - El botón de Today nunca escribe en la cola sin confirmación.
-  - Test unitario de `_queue_all` y test GUI del diálogo.
+- **Solución (alineada con las decisiones 3, 4, 6, 9, 11, 12 y 14):**
+  1. Modos **Live** (predeterminado), **Minimum** y **Manual**; Manual se elige por entrada y nunca es un modo por defecto. "Suggested" es solo referencia (decisión 3).
+  2. Los precios de cola antiguos se conservan en la BD y dejan de exportarse; no pasan a Manual activo sin evidencia de elección expresa (decisión 9, A1).
+  3. Con Wait, suelo vulnerado o incompatibilidad, la caja de precio queda **vacía** y se muestran recomendación, motivo, precio manual, su edad, diferencia con el mercado y riesgo; "Use my price" es una intervención **registrada**. Si el recomendado queda bajo el mínimo: Wait + diferencia + "Use minimum price" (decisión 4; maqueta [B_queue](maquetas/png/B_queue.webp)).
+  4. Precio manual: se conserva, aviso a las 72 h, reconfirmación explícita pasados 14 días; nunca pasa a Live ni se rebaja en silencio (decisiones 5 y 6).
+  5. El botón de Today excluye Buy, Alert, Repost lower, Priced low, "Let it expire, then repost" y todo lo que no sea inventario vendible, con resumen previo (nuevas, conservadas, omitidas, en conflicto). Lo relativo a subastas publicadas lleva a **My auctions** con su contexto (decisión 11, A1).
+  6. **El addon sí cambia:** una entrada sin precio con el modo "flip" del addon seguía publicando al objetivo de reventa (F10). Lo resuelve A2a, no basta con no exportar `price` (decisión 12).
+  7. Cada entrada pertenece al mercado de su fila (decisión 14; ver UX-006).
+- **Esfuerzo:** M (lo restante de UX, sobre A1 y A2a). **Riesgo de regresión:** medio; app y addon deben publicarse juntos.
+- **Dependencias:** A1 #154, A2a #153; el registro de "Use my price" en el Journal depende de A2b (no autorizado).
+- **Criterio de aceptación:** los tests de E0 #150 para A y F10 en verde; una entrada en Wait se ve con la caja vacía y el motivo; el botón de Today nunca escribe en la cola sin resumen y confirmación, ni incluye filas REPOST.
 
 ### UX-002 · P0 · COMP/NAV · La lista de compra automática del juego no se ve en la app e ignora los filtros de confianza
+- **Estado:** **Cubierto por [B1 #152](https://github.com/jlnunezfv/auction-forever/pull/152); la UX verifica.** Pendiente para UX: integrar la vista B1 "Prepared for addon" en la Shopping list de B (fase 3) y los contadores por intención cuando exista B2.
 - **Afecta a:** Buy › Buy list, Buy › Flips y Price Broker › AF-Buy (J08).
-- **Descripción:**
+- **Descripción (estado de `main` e010d83):**
   - Con `AUTO_BUY_LIST=True` (valor por defecto), Data.lua envía a AF-Buy **todos** los flips con `flip_ok=1` de **todos** los mercados.
   - La consulta no filtra por confianza, así que también entran los de grado C, que la página Flips oculta por defecto.
-  - Buy › Buy list declara que esas entradas "no forman parte de esta lista".
-  - El jugador no puede ver en la app lo que el juego le propondrá comprar.
+  - Buy › Buy list declara que esas entradas "no forman parte de esta lista", y el jugador no puede ver en la app lo que el juego le propondrá comprar.
 - **Evidencia:**
-  - [Código] `broker_export.py:253-272` y `flipping.py:50`.
-  - Página Flips: confianza C desmarcada por defecto (`gui/page_lists.py:41-46`).
-  - `gui/page_portfolio.py:388-389`.
+  - [Código] `broker_export.py:253-272` y `flipping.py:50`; página Flips con confianza C desmarcada por defecto (`gui/page_lists.py:41-46`); `gui/page_portfolio.py:388-389`.
   - El doc 44 §1-2 sitúa el origen de la compra de Earthroot en esta lista.
 - **Impacto:** compras que el jugador no ha revisado en la app y diferencias entre lo que ve en la app y lo que ve en el juego.
 - **Frecuencia:** diaria. **Riesgo económico:** alto.
 - **Origen:** B-01, D-12, A-06.
-- **Solución:**
-  1. Buy list con tres secciones idénticas a AF-Buy: **Automatic (from flips)**, **Added by you** y **For crafting**. Cada fila con origen, mercado, unidades, precio máximo y momento del último envío.
-  2. Un interruptor visible "Send passing flips automatically" en la cabecera, con una frase de consecuencia.
-  3. El filtro de confianza que exporta se decide como **decisión de producto** (ver doc 00 §11). No toca el algoritmo; solo qué se envía.
+- **Solución (decisiones 2, 7, 10 y 13):**
+  1. Lista automática **desactivada por defecto, también en instalaciones existentes**, con aviso único al actualizar (B1). No hay interruptor "Send passing flips automatically" en la cabecera: la opción vive en Settings, y si se reactiva solo entra lo que cumple a la vez las **7 condiciones** (mercado propio, confianza A, `flip_ok`, soporte reciente PR #148 válido, datos vigentes, límites de cantidad y presupuesto, ninguna exclusión vigente del usuario). Si faltan garantías, la opción queda deshabilitada con explicación.
+  2. **Flips es la única bandeja de oportunidades** (decisión 2). La Shopping list no tiene una sección que proponga compras: muestra lo **preparado para el addon** (vista B1) en secciones Added by you · Flips you accepted · For crafting · Automatic flips (Off) y la pestaña Purchases ([B_shopping](maquetas/png/B_shopping.webp)).
+  3. Cada fila con origen, mercado, precio máximo y contadores por intención (recomendada, autorizada, comprada, restante; decisión 10, completo con B2).
+  4. Un flip automático nunca amplía un límite manual; lo borrado no vuelve hasta que el usuario lo añada otra vez (B1).
 - **Esfuerzo:** M. **Riesgo de regresión:** bajo.
-- **Criterio de aceptación:**
-  - Lo que muestra la app en Buy list = lo que contiene `shopping()` en el último Data.lua, con un test que compara ambas listas.
+- **Criterio de aceptación:** lo que muestra la app como "Prepared for addon" = lo que contiene `shopping()` en el último Data.lua (test de B1); el valor por defecto es Off en una instalación existente.
 
-### UX-003 · P0 · COMP · Las entradas manuales de la Buy list no caducan, nadie las vuelve a comprobar, y desde una fila bloqueada se puede añadir sin aviso
+### UX-003 · P0 · COMP · Las entradas manuales de la Buy list nadie las vuelve a comprobar, y desde una fila bloqueada se puede añadir sin aviso
+- **Estado:** **Cubierto en parte por [B1 #152](https://github.com/jlnunezfv/auction-forever/pull/152)** (exclusiones, ningún límite manual ampliado por un flip, "Prepared for addon"). Pendiente para UX: "Add anyway…" diferenciado si B1 no lo cubre entero, columna de edad y "Still a flip?" (UX-Q1, fase 0); revalidación completa con B2 (no autorizado).
 - **Afecta a:** Buy › Flips (near misses), Budget picker y Buy list (J08).
-- **Descripción:**
-  - `my_shopping` nunca caduca.
-  - El Budget picker escribe en la misma tabla.
+- **Descripción (estado de `main` e010d83):**
+  - `my_shopping` nadie lo revalida. El Budget picker escribe en la misma tabla.
   - Desde una fila "Skip" el menú "Add to the buy list..." sigue disponible y aparece prerrellenado.
   - El addon muestra luego "BUY … Resale 1s45c (app estimate)" como si la tesis siguiera viva.
 - **Evidencia:** [Código] `gui/page_lists.py:342-351`, `gui/page_portfolio.py:58-80`, `broker_export.py:272-277` y `addon/PriceBrokerForever/BuyUI.lua:233-238`.
 - **Origen:** D-02.
-- **Solución:**
-  - Columna **Added** (edad) y **Still a flip?** (✓ / ✕ con el motivo actual) en Buy list.
-  - Confirmación con el motivo del bloqueo al añadir desde una fila Skip ("Recent buyers did not pay 1s45. Add anyway?").
-  - Las entradas manuales no caducan (son la protección del usuario), pero muestran su edad y avisan a los 7 días si el mercado está muy por encima del límite; los flips aceptados avisan a las 12 h y se revalidan en cada exportación (informe 45 §7.2, **decisión del PO**).
+- **Solución (decisiones 5, 7 y 10):**
+  - Columnas **Added** (edad) y **Still a flip?** (✓ / ✕ con el motivo actual) en la Shopping list.
+  - Desde una fila bloqueada, "Add to shopping list" queda deshabilitado y existe **"Add anyway…"** como decisión manual diferenciada: confirma con el motivo ("Recent buyers did not pay 1s45. Add anyway?") y la entrada conserva el motivo del bloqueo en la app y en AF-Buy. Lo bloqueado por PR #148 nunca reaparece como recomendación positiva sin nueva evaluación válida (decisión 7; maqueta [B_blocked](maquetas/png/B_blocked.webp)).
+  - Límites y cantidades manuales **se conservan, sin caducidad ni aviso por tiempo**; solo muestran su edad. Un flip aceptado se revalida en cada exportación y avisa a las 12 h (decisión 5). (La versión anterior proponía un aviso a 7 días que ninguna decisión recoge: se retira.)
+  - "Remove" significa "ya no quiero esta operación": la entrada queda excluida y no vuelve sola hasta que el usuario la añada otra vez (decisión 10, B1).
 - **Esfuerzo:** M. **Riesgo:** bajo.
-- **Criterio de aceptación:**
-  - Una entrada cuya fila de flip actual tiene `flip_ok=0` muestra ✕ y el motivo.
-  - Añadir desde Skip exige confirmar.
+- **Criterio de aceptación:** una entrada cuya fila de flip actual tiene `flip_ok=0` muestra ✕ y el motivo; "Add anyway" exige confirmar y deja la marca de excepción visible en la app y en el addon.
 
 ### UX-004 · P0 · VIS/COMP · Las filas bloqueadas ("Skip", near misses) muestran beneficio y probabilidad como si fueran válidos
 - **Afecta a:** Buy › Flips con "Show near misses" y la ficha de ítem.
@@ -142,23 +134,22 @@
 - **Esfuerzo:** M. **Riesgo:** bajo.
 
 ### UX-006 · P0 · COMP · Quitar o vaciar listas no reenvía al juego, y la cola se guarda para el mercado *mostrado*
+- **Estado:** **Cubierto por [C1 #155](https://github.com/jlnunezfv/auction-forever/pull/155) (exportación de toda mutación) y [A1 #154](https://github.com/jlnunezfv/auction-forever/pull/154) (mercado de la fila); la UX verifica.** Pendiente para UX: columna **Market** en la Sell queue y en la Shopping list, y textos con el vocabulario de [11](11_TERMINOLOGIA.md).
 - **Afecta a:** Sell queue, Buy list, Craft list y el addon (J12, J08).
-- **Descripción:**
+- **Descripción (estado de `main` e010d83):**
   - Solo *añadir* reenvía Data.lua. Quitar o vaciar no lo hace, así que el juego conserva la lista vieja hasta el siguiente envío.
-  - La cola se guarda bajo la casa que se está *mostrando* (`ctx.market`), pero el addon la filtra por la casa en la que estás.
-  - Si el jugador está mirando otra casa, la cola no aparece en el juego.
+  - La cola se guarda bajo la casa que se está *mostrando* (`ctx.market`), pero el addon la filtra por la casa en la que estás. Si el jugador está mirando otra casa, la cola no aparece en el juego.
 - **Evidencia:**
   - [Código] `gui/page_sellqueue.py:68-76` y `gui/core.py:240-258` (solo `queue_to_sell` envía).
   - `gui/page_portfolio.py:365-371`, `gui/page_crafting.py:661-670` y `addon/PriceBrokerForever/Queue.lua:26-28`.
 - **Origen:** E-13, E-14.
-- **Solución:**
-  - Toda escritura en las listas programa un envío (con debounce de 2 s).
-  - La cola siempre se guarda para **tu** casa (homehouse).
-  - Si la casa mostrada no es la tuya, aparece un aviso.
-- **Esfuerzo:** S. **Riesgo:** bajo.
-- **Criterio de aceptación:**
-  - Después de Remove o Clear, el `generatedAt` de Data.lua cambia en menos de 5 s.
-  - Test de mercado.
+- **Solución (decisiones 1 y 14):**
+  - Toda escritura en las listas programa una exportación, con orden conservado (C1).
+  - Cada operación pertenece al **mercado de su fila**; el mercado mostrado no la sustituye. Si no se puede determinar, se pide elegirlo o se impide el alta explicando el motivo (decisión 14). (La versión anterior proponía guardar siempre para la casa propia: se retira.)
+  - Columna **Market** visible en la Sell queue y en la Shopping list ([B_queue](maquetas/png/B_queue.webp), [B_shopping](maquetas/png/B_shopping.webp)).
+  - Mensajes con evidencia: "Saved", "Written to Data.lua HH:MM — type /reload" o "Saved, but Data.lua could not be written"; nunca "Sent" ni "Loaded" sin evidencia (C1).
+- **Esfuerzo:** S (lo restante de UX). **Riesgo:** bajo.
+- **Criterio de aceptación:** tests de C en E0 #150 en verde; después de Remove o Clear, Data.lua se reescribe; una entrada añadida mirando otra casa queda con el mercado de la fila.
 
 ---
 
@@ -167,18 +158,18 @@
 | ID | Tipo | Título | Evidencia principal | Origen | Solución propuesta | Esf. | Riesgo |
 |---|---|---|---|---|---|---|---|
 | UX-007 | COMP | **Today no ve las subastas que hay que arreglar si no has abierto My auctions.** La tarjeta *To fix*, las filas Repost y el badge de Sell salen de `shared.my_summary`, que solo se calcula al abrir My auctions. | [Código] `page_myauctions.py:204-215, 323-331`. [Captura] `today_today`: "To fix –, open My auctions". | B-02 | Calcular el análisis de mis subastas en segundo plano tras cada importación o descarga, y mostrar "checked HH:MM" en la tarjeta | M | Medio |
-| UX-008 | NAV | **El ciclo app ↔ juego no se cierra.** No hay indicador "App → game" (enviado, cargado). Today solo dice "Prices sent". Sync & health lo muestra con jerga de evidencia. | [Código] `synchealth.py:533-548`, `page_home.py`. [Captura] `today_today` "Prices sent to the addon: never yet." | E-11, A-09, B-18 | Tercer tile **App → game**: "Sent 14:07 · Loaded in game 14:09 ✓ / waiting for /reload". Un único verbo "Send to game" en toda la app | M | Bajo |
-| UX-009 | VIS/COMP | **Señales de frescura contradictorias.** La luz de la página indica *procesando* y no edad. Usa rojo para "recalculando". La edad solo aparece pasados 90 min. Las tablas de decisión no se atenúan con datos viejos. | [Captura] `today_today`: el tile dice "Download API **never** · no download yet" mientras la barra de estado dice "Data: 06:46" (en el entorno de prueba no corre el descargador, pero ambas señales se contradicen en pantalla). [Código] `freshness.py`, `alerts.py` | B-09, C-17, B-28 | Un único indicador de confianza en la barra superior: "Data 12 min old ●". Banda en las tablas con datos viejos y las acciones de compra con confirmación | M | Bajo |
+| UX-008 | NAV | **El ciclo app ↔ juego no se cierra.** No hay indicador "App → game" (enviado, cargado). Today solo dice "Prices sent". Sync & health lo muestra con jerga de evidencia. | [Código] `synchealth.py:533-548`, `page_home.py`. [Captura] `today_today` "Prices sent to the addon: never yet." | E-11, A-09, B-18 | Tercer tile **App → game** con lo que se puede demostrar: "Written to Data.lua 14:07 — type /reload" o "Saved, but Data.lua could not be written". "Loaded in game" solo con el PR D (no autorizado); hasta entonces, "unknown". Un único verbo "Write to Data.lua now" en toda la app | M | Bajo |
+| UX-009 | VIS/COMP | **Señales de frescura contradictorias.** La luz de la página indica *procesando* y no edad. Usa rojo para "recalculando". La edad solo aparece pasados 90 min. Las tablas de decisión no se atenúan con datos viejos. | [Captura] `today_today`: el tile dice "Download API **never** · no download yet" mientras la barra de estado dice "Data: 06:46" (en el entorno de prueba no corre el descargador: el "never" es en parte [Artefacto del entorno]; la contradicción entre señales sí es de diseño). [Código] `freshness.py`, `alerts.py` | B-09, C-17, B-28 | Un único indicador de confianza en la barra superior: "Data 12 min old ●". Banda en las tablas con datos viejos y las acciones de compra con confirmación | M | Bajo |
 | UX-010 | NAV | **Páginas repartidas entre destinos.** Portfolio y Opportunities muestran cabecera, Period, tarjetas y filtros ajenos. Cambiar Period en Results › Profit también cambia Sell › In your bags. "Record a purchase…" no funciona en Buy list. | [Captura] `sell_bags`: Period y tarjetas "Profit made / Cash flow / Paper trades" dentro de Sell. [Código] `page_portfolio.py:94-99, 392-397`, `main_window.py:_show_inner_tabs` | A-01, B-12 | Una subpágina = una página, con su propia cabecera. Separación mecánica de las clases | M | Medio |
 | UX-011 | NAV/VIS | **No hay una cifra canónica de "lo que gané".** Hay 7–8 cifras distintas. "Made in 7 days" es flujo de caja. "Expected gold" de Today mezcla el valor del stack con el beneficio neto y ordena por esa cifra. | [Captura] `today_today` "Made in 7 days 118g 54s"; `sell_bags`: "Profit made 9g 80s" frente a "Cash flow 131g 95s". [Código] `page_home.py:22-59` | A-03, B-08, B-06, C-02, D-08, D-09 | Glosario cerrado (doc 11): **Realised profit** (FIFO), **Cash flow**, **Paper value**. Today ordena por "Gain vs doing nothing" en la misma unidad | M | Medio |
 | UX-012 | COMP | **Los recuentos de flips no coinciden** entre el badge, la notificación, la tarjeta de Today (cuenta solo hasta 10), la página Flips y la lista automática. Pulsar cualquier notificación abre Watchlist. | [Código] `gui/app.py:626-656`, `market.py:371-383`, `page_home.py:217,236` | A-02, B-07, D-16, E-09 | Una sola función de conteo con los mismos filtros. La notificación abre su destino | S | Bajo |
 | UX-013 | NAV | **Herramientas de laboratorio y de Product Owner a la vista del jugador.** Validation Center ("Record acceptance"), Model Lab, Compute readiness ×2, mitad de Help como registro de PRs, tarjetas "[?] Arrives in G3". | [Captura] `data_validation`, `results_accuracy` | A-04, B-20, E-18 | Interruptor "Show developer tools" (desactivado por defecto en instalaciones nuevas; activado en la del PO) → destino **Lab** | M | Bajo |
 | UX-014 | NAV | **Contexto de casa escondido.** La casa mostrada se cambia en Settings › Advanced › Window. Aparece en 3 sitios de Settings y el tooltip señala una ruta incorrecta. | [Captura] pie "Showing: PvE Horde auction house" en gris. [Código] `main_window.py:304-312` | A-05, B-11 | Chip de contexto en la barra superior (texto si solo hay una casa; marca de color si no es la tuya) | S | Bajo |
-| UX-015 | COMP | **El refresco automático destruye el estado del usuario.** Se pierden la selección y el scroll en cada descarga (solo 6 tablas pasan `keep`). Las ediciones de Settings sin guardar se sobrescriben en silencio. | [Código] `widgets.py:243-248`, `page_settings.py:955-1003`, `app.py:426-427` | B-10, E-05, E-06 | `keep` por clave de fila en todas las tablas, sin refrescar mientras haya cambios sin guardar ("Unsaved changes" + banner) | M | Medio |
-| UX-016 | VIS/DT | **La ventana no cabe en 1366×768 ni en 125 %.** El tamaño mínimo efectivo es de unos **1413×891** px lógicos, y unos 1484×925 en Settings, Data & health y la ficha. La subnavegación se recorta incluso a 1920 ("Watch◂▸", "Datab◂▸"). | [Captura] capturas pedidas a 1366×768 y 1093×614 salieron de 1413–1484 × 891–925; `buy_crafting`, `data_validation` (1920). Valores con fuentes Linux; Windows puede variar unos px | E-01, C-12, C-04 | Mínimo 1280×720: tarjetas → franja de KPIs, sidebar plegable a 48 px, cabeceras con menú "⋯", subnav sin expansión fija | M | Medio |
-| UX-017 | COMP/NAV | **351 ajustes a un solo nivel.** Save no muestra qué cambia. `only_my_house` borra datos de otras casas y está activo por defecto. Unos ajustes se guardan al momento y otros con Save. | [Código] `tuning.PARAMS` (301) + 41 + 9; `config.py:82`. [Captura] `settings_advanced`: 7 botones de cabecera y 13 pestañas | E-15, E-16, E-17, A-12 | Niveles (doc 07), diff antes de guardar, confirmación con consecuencia para los ajustes que borran | M–L | Medio |
+| UX-015 | COMP | **(P1 alto) El refresco automático destruye el estado del usuario.** Se pierden la selección y el scroll en cada descarga (solo 6 tablas pasan `keep`). Las ediciones de Settings sin guardar se sobrescriben en silencio. | [Código] `widgets.py:243-248`, `page_settings.py:955-1003`, `app.py:426-427` | B-10, E-05, E-06 | `keep` por clave de fila en todas las tablas, sin refrescar mientras haya cambios sin guardar ("Unsaved changes" + banner) | M | Medio |
+| UX-016 | VIS/DT | **La ventana no cabe en 1366×768 ni en 125 %.** El tamaño mínimo efectivo es de unos **1413×891** px lógicos, y unos 1484×925 en Settings, Data & health y la ficha. La subnavegación se recorta incluso a 1920 ("Watch◂▸", "Datab◂▸"). | [Captura] capturas pedidas a 1366×768 y 1093×614 salieron de 1413–1484 × 891–925; `buy_crafting`, `data_validation` (1920). Valores con fuentes Linux, sin comprobar en Windows: medir en Windows (1366/125 %, 1920/150 %) antes de dimensionar | E-01, C-12, C-04 | Mínimo 1280×720: tarjetas → franja de KPIs, sidebar plegable a 48 px, cabeceras con menú "⋯", subnav sin expansión fija | M | Medio |
+| UX-017 | COMP/NAV | **351 ajustes a un solo nivel.** Save no muestra qué cambia. `only_my_house` borra datos de otras casas y está activo por defecto: **esa parte sube a P0** (borrado sin aviso si la casa se detecta mal; ECO-06), con un PR S de confirmación antes de la fase 1 (UX-Q2 en [17](17_HOJA_DE_RUTA.md)). Unos ajustes se guardan al momento y otros con Save. | [Código] `tuning.PARAMS` (301) + 41 + 9; `config.py:82`. [Captura] `settings_advanced`: 7 botones de cabecera y 13 pestañas | E-15, E-16, E-17, A-12 | Niveles (doc 07), diff antes de guardar, confirmación con consecuencia para los ajustes que borran | M–L | Medio |
 | UX-018 | COMP | **Protección desigual de las acciones destructivas.** "Clear the queue", Delete de una compra y Remove no piden confirmación, y Ctrl+Q sale aunque haya tareas en marcha. Donde sí se confirma, siempre es Yes/No genérico. | [Código] `page_sellqueue.py:73-75`, `main_window.py` (Ctrl+Q) | B-13, C-16, E-20, E-08, A-16 | Patrón único (doc 10 §7): diálogo que nombra la acción, o Undo toast para lo reversible | S–M | Bajo |
-| UX-019 | CF | **Carencias funcionales del ciclo de trading:** no hay flujo cancelar/repostear, ni vista de mercancía estancada, ni de posición con coste base, ni de capital comprometido. | [Código] My auctions aconseja "Repost lower" pero no ayuda a cancelar. No existe ninguna vista "Stuck" | B-15, B-16, D-06, A-14 | Vista **Positions** (comprado → publicado → vendido, coste, edad, objetivo vigente) + "Cancel list" que se exporta al addon (requiere cambio en el addon, fase posterior) | L | Medio |
+| UX-019 | CF | **Carencias funcionales del ciclo de trading:** no hay flujo cancelar/repostear, ni vista de mercancía estancada, ni de posición con coste base, ni de capital comprometido. | [Código] My auctions aconseja "Repost lower" pero no ayuda a cancelar. No existe ninguna vista "Stuck" | B-15, B-16, D-06, A-14 | Vista **Positions** (comprado → publicado → vendido, coste, edad, objetivo vigente) + "Cancel list" que se exporta al addon (requiere cambio en el addon, fase posterior). **Requisito previo: ECO-04** (el coste base sale del FIFO) y autorización de UX-045 | L | Medio |
 | UX-020 | VIS | **"Pro columns" no cumple lo que promete.** Solo afecta a 3 tablas, oculta las 8 tarjetas de la ficha, y la vista Simple oculta Confidence y Worst case aunque los filtros actúan sobre ellas. | [Captura] `buy_flips` y `pro_buy_flips`. [Código] `widgets.py:57-84`, `page_lists.py:84-98` | C-01, C-03, B-23 | Renombrar a "Analyst columns", interruptor por tabla en el menú de cabecera; Confidence y Worst case siempre visibles | S | Bajo |
 | UX-021 | VIS/COMP | **La ficha de ítem se contradice.** En Earthroot, la cabecera verde dice "Sell at 37c each · 63 % chance within 8 h", pero la tabla Sell dice "wait: needs 37c, under the min price" en 2/8/24 h. "Try a price" arranca en 1s47 con 0 %. La cantidad empieza en 1 y se hereda del ítem anterior. Hay 4 "precios de venta" distintos según la pantalla. | [Captura] `item_earthroot_0_sell`. [Código] `page_item.py:274, 342-367` | B-04, B-05, D-18 | Una sola línea de decisión que manda sobre las tablas; "Try a price" arranca en el recomendado; cantidad = lo que tienes | M | Medio |
 | UX-022 | COMP | **El diálogo de compra prellena "Pay at most" como precio pagado**, así que el coste FIFO queda mal si no se corrige. | [Código] `page_portfolio.py` TradeDialog | B-14 | Campo vacío o con el último precio real de buyLog; etiqueta "Price you paid" | S | Bajo |
@@ -190,7 +181,7 @@
 |---|---|---|---|---|---|---|
 | UX-024 | VIS | Tablas demasiado anchas: Crafting tiene 25 columnas (unos 2985 px estimados) y Shuffle y My flips desbordan a 1920. El ancho se calcula a partir del título, así que se truncan fechas y cabeceras ("ance of pro", "Bought at resale"). | [Captura] `buy_crafting`, `buy_flips` | C-04, C-11 | Política de tablas (doc 05): ≤10 columnas esenciales, ancho por tipo de dato, primera columna fija | M |
 | UX-025 | NAV/VIS | "Recent support" muestra códigos internos (`low_volume`). Los near misses están ocultos por defecto. El mensaje de lista vacía invita a "lower the thresholds". | [Código] `page_lists.py:123-124`; [Captura] `buy_flips` "supported" | C-15, D-05, D-10 | Franja "3 flips held back: resale price not selling recently [Show]"; textos legibles; quitar la sugerencia de bajar umbrales | S |
-| UX-026 | VIS | Los errores se muestran como texto de excepción de Python, sin instrucción. | [Captura] barra de estado: "Analysing my auctions failed: unsupported operand type(s) for /: 'NoneType' and 'int'" (con datos ficticios incompletos; la causa exacta no se diagnosticó) | — | Mensaje para el jugador + "Open log", y la excepción solo en el Log | S |
+| UX-026 | VIS | Los errores se muestran como texto de excepción de Python, sin instrucción. | [Captura] barra de estado: "Analysing my auctions failed: unsupported operand type(s) for /: 'NoneType' and 'int'" (con datos ficticios incompletos; la causa exacta no se diagnosticó). [Posible artefacto del entorno]: si se reproduce con datos reales es un bug que corregir; si no, el hallazgo se reduce al formato del error | — | Mensaje para el jugador + "Open log", y la excepción solo en el Log | S |
 | UX-027 | NAV | Historial incompleto: "item" no guarda el id, así que no se puede volver de ítem a ítem. Solo hay Back en la ficha, sin botón de ratón atrás, y la ficha se abre en la última pestaña usada. | [Código] `main_window.py:444-448`, `page_item.py:360-365` | A-08 | Historial con id y pestaña, botón ◀ en la barra superior, XButton1, pestaña según el origen | S |
 | UX-028 | NAV | Help insuficiente: 46 secciones lineales, de las que la mitad son registro de PRs. No hay glosario en Help, y F1 abre la lista de atajos. | [Código] `methodology.py` | A-11, B-21, A-17 | Help: Getting started · Game↔app loop · Glossary · Formulas · Shortcuts · Release notes; "?" por página | M |
 | UX-029 | VIS | Accesibilidad de teclado: barra lateral y subnav con `NoFocus`, sin Ctrl+Tab ni Esc. Fuente fija en pt (no sigue el tamaño de texto de Windows). Señales solo de color. Información solo en tooltip. | [Código] `main_window.py:203,260`, `theme.py` | E-02, E-03, E-04, B-25 | Foco navegable, Ctrl+Tab y Ctrl+[ ], zoom Ctrl+= y Ctrl+−, icono + texto en cada estado | M |
@@ -235,11 +226,11 @@ A estudiar:
 - diferencia entre pérdida realizada y pérdida potencial.
 
 Encaja con Sell › Positions de la alternativa B ([maqueta](maquetas/png/B_positions.webp)) y con
-UX-005/UX-019. No modifica algoritmos económicos sin una decisión aparte.
+UX-005/UX-019. No modifica algoritmos económicos sin una decisión aparte. Depende de ECO-04 (FIFO).
 
 ## Clasificación transversal
 
-- **Quick wins** (S, alto valor): UX-004, UX-006, UX-012, UX-014, UX-018, UX-020, UX-022, UX-023, UX-025, UX-026, UX-030, UX-032 (el "&"), UX-039, y la parte "confirmación + sin precio fijo" de UX-001.
+- **Quick wins** (S, alto valor): UX-004, confirmación de `only_my_house` (UX-017 parte), UX-012, UX-014, UX-018, UX-020, UX-022, UX-023, UX-025, UX-026, UX-030, UX-032 (el "&"), UX-039, (UX-001, UX-002 y UX-006 los cubren ya #150–#155).
 - **Problemas estructurales:** UX-010, UX-011, UX-013, UX-017, UX-019, UX-024.
 - **Diseño visual:** UX-016, UX-020, UX-023, UX-024, UX-030, UX-031, UX-039, UX-043.
 - **Arquitectura de información:** UX-002 (parte), UX-008, UX-010, UX-011, UX-013, UX-014, UX-027, UX-028, UX-032, UX-042.
@@ -253,9 +244,9 @@ UX-005/UX-019. No modifica algoritmos económicos sin una decisión aparte.
 | ECO-01 | El "Bad case" (CVaR) de un flip bloqueado puede ser positivo | `recon-2449.json` | D-04 |
 | ECO-02 | El lado de venta y las posiciones no tienen control de soporte reciente | doc 44, `myauctions.py:357-362` | D-01 |
 | ECO-03 | La lista automática exporta todos los grados de confianza | `broker_export.py:262` | B-01 |
-| ECO-04 | FIFO con sufijos desalineados: las compras se agrupan por `(item, suffix)` y las ventas por `(item, "")` | `portfolio.py:108-117` | B (econ.) |
+| ECO-04 | FIFO con sufijos desalineados: las compras se agrupan por `(item, suffix)` y las ventas por `(item, "")`. **Requisito previo de UX-011, UX-019 y UX-045** (Realised profit, Capital at work y Positions salen de este FIFO; una cifra canónica equivocada es peor que varias dudosas) | `portfolio.py:108-117` | B (econ.) |
 | ECO-05 | El Budget picker no diversifica (ITEM_SHARE 1.0) | `flipbudget.py` | D-13 |
-| ECO-06 | El riesgo de `only_my_house` borra datos si la casa se detecta mal | `config.py:82`, `homehouse.py` | E §6 |
+| ECO-06 | `only_my_house` borra datos de otras casas si la casa se detecta mal. **La confirmación UX es P0** (UX-017, UX-Q2); el criterio de detección sigue siendo ECO | `config.py:82`, `homehouse.py` | E §6 |
 | ECO-07..12 | Ver D §7 (sigma del fair value, Hampel en los últimos días, regime test, demanda previa a la caída en el modelo de supervivencia, etc.) | doc 44, D §7 | D |
 
 - **Deuda técnica que afecta a la UX:** el patrón de "página repartida" (`_show_inner_tabs`), `set_rows` con reset de modelo, Settings que se refresca con `data_changed`, el estilo fijado en pt dentro de `theme.py` y la ausencia de una capa de "view model" por subpágina.

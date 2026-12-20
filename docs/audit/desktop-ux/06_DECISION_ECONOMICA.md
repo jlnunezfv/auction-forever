@@ -67,7 +67,7 @@ Principio: **L1** cabe en la fila y responde "¿qué hago?"; **L2** es el panel 
 
 ### 4.1 Flip recomendado
 
-**L1 (Buy › Deals, vista Simple):** columnas `Decision · Item · Conf. · Pay at most · Resell at · Units · Gain after cut · Worst case · Evidence`.
+**L1 (Buy › Flips, vista Simple):** columnas `Decision · Item · Conf. · Pay at most · Resell at · Units · Gain after cut · Worst case · Evidence`.
 
 ```
 BUY   Linen Cloth   A   ≤ 18s   → 31s   1,200   +62g (expected)   −9g   ✓ 2,900 sold ≥ 31s in 24 h
@@ -79,7 +79,7 @@ Why buy: listed 38 % under recent sales. In the last 24 h buyers took 2,900 at 3
 You need: 216g now, plus about 3g in deposits. Back in: about 10 h (up to 24 h).
 If it goes wrong: you keep about 400 units; selling them at the recent median (24s) loses about 9g.
 Changes to Skip if: fewer than 1,200 sell at 31s or more, or the cheapest listing rises above 18s.
-Confidence: B (approximate) · data 25 min old · checked again before it is sent to the game.
+Confidence: B (approximate) · data 25 min old · re-checked at every export to the addon.
 [Add to shopping list]   [Open item sheet ›]
 ```
 
@@ -149,15 +149,15 @@ Diagnóstico de presentación: todas las superficies empujaban en la misma direc
 
 ### 5.c Propuesto (alternativa B)
 
-**1. Buy › Deals, vista por defecto.** Franja sobre la tabla, sin ocultar el bloqueo:
+**1. Buy › Flips, vista por defecto.** Franja sobre la tabla, sin ocultar el bloqueo:
 ```
-[i] 3 deals held back: their resale price has not sold recently (Earthroot, Briarthorn, Mountain Silversage). [Show held back]
+[i] 3 flips held back: their resale price has not sold recently (Earthroot, Briarthorn, Mountain Silversage). [Show held back]
 ```
 
 **2. Held back (L1 + L2).** Maqueta: [B · Blocked flip](maquetas/png/B_blocked.webp) (`prototipo.html#B_blocked`).
 ```
 SKIP  Earthroot  B   Not enough recent volume at the resale price
-[X] Blocked by the recent-support check (since app 2.0.572). Nothing is sent to the game.
+[X] Blocked by the recent-support check (since app 2.0.572). Not prepared for the addon. [Add anyway…] = your manual exception, keeps this reason.
 Resell target      1s 46c (highest 10 % of sales, last 14 days)
 Sold ≥ 1s 46c      0 units in 24 h (needs 4,266)
 Median sale, 24 h  44c

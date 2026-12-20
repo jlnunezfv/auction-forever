@@ -71,7 +71,7 @@ Hallazgos de otros especialistas con efecto directo en la IA: UX-007 (Today depe
 
 | Etapa | Hoy | Alternativa B | Evidencia / UX |
 |---|---|---|---|
-| Encontrar | Buy › Flips (badge con otro recuento) | Buy › Deals (mismo recuento en badge, Today y página) | [Captura] [Flips](capturas/actual/1920-oscuro/buy_flips.webp); UX-012 |
+| Encontrar | Buy › Flips (badge con otro recuento) | Buy › Flips (mismo recuento en badge, Today y página) | [Captura] [Flips](capturas/actual/1920-oscuro/buy_flips.webp); UX-012 |
 | Decidir | Flips Simple sin riesgo visible → activar Pro o abrir ficha › Analysis | Panel de detalle L2 junto a la tabla | [Código] `gui/page_lists.py:84-98`; UX-020, UX-040 |
 | Planear | Buy › Buy list (solo la parte manual; la automática no se ve) | Buy › Shopping list = lo que verá AF-Buy | [Código] `broker_export.py:253-272`; UX-002 |
 | Comprar | En el juego | En el juego | — |
@@ -126,7 +126,7 @@ Respuesta corta; la argumentación completa está en [Especialista A] §3. Donde
 | P7 | ¿Se entiende Profit frente a Gold? | No sin tooltips. Results › **Profit** (solo comercio) y **Gold ledger** (todo el oro), con frase fija bajo el título y una cifra de reconciliación. |
 | P8 | ¿Dónde vive el inventario? | Sell › **Inventory** (antes "In your bags", porque incluye banco y correo), sin tarjetas de periodo, con origen, coste y edad. El valor total va a Results › Overview. |
 | P9 | ¿Dónde se gestiona el capital? | Hoy no existe. Tarjeta **Capital at work** en Results › Overview (oro, stock a coste y a valor, comprometido en la lista) y vista Positions. |
-| P10 | ¿Oportunidades y posiciones en un solo flujo? | Flujo enlazado, no pantalla única: Deals → Shopping list → Bought → Posted → Closed, con contadores y enlaces. |
+| P10 | ¿Oportunidades y posiciones en un solo flujo? | Flujo enlazado, no pantalla única: Flips → Shopping list → Bought → Posted → Closed, con contadores y enlaces. |
 | P11 | ¿App accuracy es resultado o diagnóstico? | Diagnóstico. Resumen de 3 indicadores en Results › Overview ("Reliability"); el detalle completo, Model Lab incluido, a **Lab**. Learn → Help › Glossary. |
 | P12 | ¿Validation, Sync & health, Downloads, In-game scans? | Tres preguntas, cuatro páginas. **Data › Status** con tres flujos (Blizzard → app, Game → app, App → game) + detalle. Validation Center → **Lab**. |
 | P13 | ¿Demasiadas funciones técnicas visibles? | Sí. Interruptor "Show developer tools" (apagado por defecto, encendido en la instalación del PO) que muestra **Lab**. "API: N requests" pasa al tooltip del indicador de datos. |

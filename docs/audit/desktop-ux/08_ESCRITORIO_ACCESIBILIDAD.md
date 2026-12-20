@@ -157,8 +157,8 @@ Propuesta (UX-015): `keep` por clave de fila en todas las tablas con acciones; a
 | Cerrar la ventana la oculta en la bandeja sin aviso (`main_window.py:897-900`) | Primera vez: `Still running in the tray — downloads continue. Quit from the tray menu.`; Preferences › "Closing the window" | UX-035 |
 | Título fijo "Auction Forever {version}" | `AF · 2 to fix · data 12 min · /reload pending` | UX-035 |
 | Icono de bandeja fijo | Punto de estado (dato viejo, descarga, /reload pendiente) | UX-035 |
-| Cualquier notificación abre Watchlist (`app.py:656`) | Flips → Buy › Deals; alertas → Watchlist; escaneos → In-game scans | UX-012 |
-| El menú de bandeja no tiene "Send to game" ni "Open Today" | Añadirlos | UX-008 |
+| Cualquier notificación abre Watchlist (`app.py:656`) | Flips → Buy › Flips; alertas → Watchlist; escaneos → In-game scans | UX-012 |
+| El menú de bandeja no tiene "Write to Data.lua now" ni "Open Today" | Añadirlos | UX-008 |
 
 ---
 

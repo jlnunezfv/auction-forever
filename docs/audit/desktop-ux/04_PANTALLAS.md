@@ -97,7 +97,7 @@ Los niveles intermedios 3 y 7 están en [Especialista B] §1.
 - No es editable (ni unidades, ni precio, ni orden pese a la columna "#") y no muestra si el precio es fijo ni su edad (UX-001).
 
 ### 3.5 Buy › Flips / Vendor / Between auction houses · media 5,3
-[Captura](capturas/actual/1920-oscuro/buy_flips.webp) · [Between auction houses](capturas/actual/1920-oscuro/buy_between_ah.webp) · [Pro](capturas/actual/pro/pro_buy_flips.webp) · objetivo: [B · Deals](maquetas/png/B_buy.webp), [B · bloqueado](maquetas/png/B_blocked.webp)
+[Captura](capturas/actual/1920-oscuro/buy_flips.webp) · [Between auction houses](capturas/actual/1920-oscuro/buy_between_ah.webp) · [Pro](capturas/actual/pro/pro_buy_flips.webp) · objetivo: [B · Flips](maquetas/png/B_buy.webp), [B · bloqueado](maquetas/png/B_blocked.webp)
 - En vista Simple no se ven Confidence, Return, Bad case ni Exit, aunque los filtros actúan sobre ellas (UX-020).
 - "Sells in time 100%" exagera la certeza; "Recent support" muestra el código crudo "supported"; la cabecera "Bought at resale" sale truncada [Captura] `buy_flips` (UX-039, UX-025, UX-024).
 - Las filas bloqueadas muestran beneficio y probabilidad como válidos (UX-004).

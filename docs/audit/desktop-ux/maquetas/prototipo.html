@@ -132,7 +132,7 @@ const DEALS=[
  {id:3820,name:"Stranglekelp",v:"buy",conf:"B",buy:96,max:99,resell:118,units:300,gain:3920,days:"~2 d",sup:"Sold at resale: 610 units / 24 h",state:"marginal",note:"Marginal: gain after cut 6 %"},
  {id:2449,name:"Earthroot",v:"skip",conf:"B",buy:37,max:59,resell:146,units:4302,gain:null,days:"—",sup:"Not enough recent volume at the resale price",state:"blocked"},
  {id:3355,name:"Wild Steelbloom",v:"skip",conf:"C",buy:61,max:70,resell:118,units:900,gain:null,days:"—",sup:"Price falling for 2 days",state:"blocked"},
- {id:4306,name:"Silk Cloth",v:"wait",conf:"C",buy:52,max:55,resell:71,units:400,gain:5010,days:"~4 d",sup:"Low confidence: 3 days of data",state:"lowconf"}];
+ {id:4306,name:"Silk Cloth",v:"wait",conf:"C",buy:52,max:55,resell:71,units:400,gain:null,days:"—",sup:"Low confidence: 3 days of data",state:"lowconf"}];
 const AUCTIONS=[
  {name:"Silk Cloth",q:"20 × 6",price:71,low:69,v:"repost",why:"Undercut by 2c · 40 min left",left:"40 min"},
  {name:"Mageweave Cloth",q:"20 × 10",price:118,low:118,v:"keep",why:"You are the cheapest",left:"11 h"},
@@ -140,10 +140,10 @@ const AUCTIONS=[
  {name:"Elixir of Agility",q:"1 × 8",price:4200,low:3900,v:"wait",why:"Expires in 2 h; reposting now costs 18s deposit",left:"2 h"},
  {name:"Earthroot",q:"402 × 10",price:146,low:41,v:"repost",why:"Target 1s46 has no recent sales · market 41c",left:"1 h"}];
 const QUEUE=[
- {name:"Mageweave Cloth",units:200,mode:"Live",price:"Price Broker decides at the AH",state:"Loaded in game",ok:1},
- {name:"Arthas' Tears",units:100,mode:"Minimum",price:"never below 2s 40c",state:"Loaded in game",ok:1},
- {name:"Elixir of Agility",units:8,mode:"Manual",price:"42s 00c (set 3 d ago)",state:"Pending /reload",ok:0,warn:"Price 3 days old"},
- {name:"Earthroot",units:4302,mode:"Live",price:"Price Broker decides at the AH",state:"Loaded in game",ok:1,note:"Advice now: WAIT (falling)"}];
+ {name:"Mageweave Cloth",mkt:"PvE Horde",units:200,mode:"Live",price:"Price Broker decides live at the AH",adv:'<span class="pos">SELL</span>',act:""},
+ {name:"Arthas' Tears",mkt:"PvE Horde",units:100,mode:"Minimum",price:'<span class="muted">empty</span> · your minimum 2s 40c',adv:'<span class="warn">WAIT · advice 2s 31c is 9c under your minimum</span>',act:"Use minimum price"},
+ {name:"Elixir of Agility",mkt:"PvE Alliance",units:8,mode:"Manual",price:'42s 00c <span class="warn">[!] set 3 d ago — check it (72 h)</span>',adv:'<span class="pos">SELL</span> <span class="muted">· live 40s 10c (yours +5 %)</span>',act:"Reconfirm"},
+ {name:"Earthroot",mkt:"PvE Horde",units:4302,mode:"Manual",price:'<span class="muted">empty</span> · your 1s 46c is 15 d old',adv:'<span class="warn">WAIT · price falling</span>',act:"See below",sel:1}];
 /* ---------- chrome ---------- */
 const SIDE={
  cur:[["Today","Ctrl+1"],["Sell","Ctrl+2"],["Buy","Ctrl+3"],["Results","Ctrl+4"],["Explore","Ctrl+5"],"APP",["Data & health",""],["Settings",""],["Help",""]],
@@ -156,13 +156,13 @@ function side(alt,on,badges={}){
   h+=`<div class="it ${it[0]===on?"on":""}"><span>${it[0]}</span>${b}</div>`}
  return h+'<div class="foot">Price Broker 2.12.0 ✓<br>Scanner 1.10.0 ✓</div></div>';}
 function ctx(state="ok"){
- const S={ok:['d-ok','Data 12 min','In-game 13:40','Sent to game 14:07 ✓'],
-  stale:['d-warn','Data 3 h 40 min old','In-game 10:02','Sent to game 10:05 ✓'],
-  sync:['d-bad','Data 12 min','In-game 13:40','Not sent: Data.lua write failed ✕'],
-  pend:['d-ok','Data 12 min','In-game 13:40','Saved · waiting for /reload …']}[state];
- return `<div class="ctx"><span class="dot ${S[0]}"></span><b>${S[1]}</b><span class="muted">·</span>${S[2]}<span class="muted">·</span><span class="${state==="sync"?"neg":state==="pend"?"info":""}">${S[3]}</span></div>`;}
+ const S={ok:['d-ok','Data 12 min (scan 14:02)','In-game 13:40','Written to Data.lua 14:07 — type /reload'],
+  stale:['d-warn','Data 3 h 40 min old (scan 10:34)','In-game 10:02','Written to Data.lua 10:05 — type /reload'],
+  sync:['d-bad','Data 12 min (scan 14:02)','In-game 13:40','Saved · Data.lua NOT written ✕'],
+  pend:['d-ok','Data 12 min (scan 14:02)','In-game 13:40','Written to Data.lua 14:07 — type /reload']}[state];
+ return `<div class="ctx"><span class="dot ${S[0]}"></span><b>${S[1]}</b><span class="muted">·</span>${S[2]}<span class="muted">·</span><span class="${state==="sync"?"neg":"info"}">${S[3]}</span></div>`;}
 function win({alt="B",on="Today",subs=null,subOn=null,content="",state="ok",badges={},extra=""}){
- const top= alt==="C"? "" : `<div class="topbar"><span class="muted">◀ ▶</span><div class="search">Search items, pages, settings…  ${alt==="B"?"Ctrl+K":"Ctrl+F"}</div><span class="chip house">PvE Horde · EU ▾</span>${ctx(state)}</div>`;
+ const top= alt==="C"? "" : `<div class="topbar"><span class="muted">◀ ▶</span><div class="search" style="flex-basis:260px">Search items, pages…  ${alt==="B"?"Ctrl+K":"Ctrl+F"}</div><span class="chip house">PvE Horde · EU ▾</span>${ctx(state)}</div>`;
  const sn= subs? `<div class="subnav">${subs.map(s=>`<span class="${s===subOn?"on":""}">${s}</span>`).join("")}</div>`:"";
  return `<div class="win"><div class="titlebar">Auction Forever 2.0 — ${alt==="A"?"Alternative A (conservative)":alt==="B"?"Alternative B (recommended)":"Alternative C (cockpit)"}<span class="dots">● ● ●</span></div>${top}
  <div class="body">${side(alt,on,badges)}<div class="main">${sn}<div class="page">${content}</div></div></div>${extra}<div class="fict">FICTITIOUS DATA</div></div>`;}
@@ -170,8 +170,8 @@ const v=x=>`<span class="v ${x}">${x.toUpperCase()}</span>`;
 const conf=c=>`<span class="conf ${c}" title="Confidence ${c}">${c}</span>`;
 /* ---------- tables ---------- */
 function dealsTable(sel=0,opts={}){
- const list=opts.held?DEALS.filter(d=>d.state==="blocked"||d.state==="lowconf"):DEALS.filter(d=>opts.all||d.state!=="blocked");const c=!!opts.compact;
- const rows=list.map((d,i)=>`<tr class="${i===sel?"sel":""} ${d.state==="blocked"?"dim":""}">
+ const list=opts.held?DEALS.filter(d=>d.state==="blocked"||d.state==="lowconf"):DEALS.filter(d=>opts.all||d.state==="ok"||d.state==="marginal");const c=!!opts.compact;
+ const rows=list.map((d,i)=>`<tr class="${i===sel?"sel":""} ${d.gain?"":"dim"}">
  <td>${v(d.v)}</td><td><b>${d.name}</b>${d.note?` <span class="warn">· ${d.note}</span>`:""}</td><td>${conf(d.conf)}</td>
  <td class="n">${g(d.buy)}</td><td class="n">${g(d.max)}</td><td class="n">${g(d.resell)}</td><td class="n">${d.units.toLocaleString("en")}</td>
  <td class="n ${d.gain?"pos":"muted"}">${d.gain?g(d.gain):"— not shown"}</td>${c?"":`<td>${d.days}</td><td class="${d.state==="blocked"?"neg":d.state==="lowconf"?"warn":"muted"}">${d.sup}</td>`}</tr>`).join("");
@@ -179,20 +179,21 @@ function dealsTable(sel=0,opts={}){
 function flipPanel(d,blocked){
  if(blocked) return `<div class="panel"><div class="lv">Detail · L2</div><h2>Earthroot ${conf("B")}</h2>
  <div>${v("skip")} <b class="neg">Not enough recent volume at the resale price</b></div>
- <div class="banner b-bad"><span class="ic">✕</span><span>Blocked by the recent-support check (since app 2.0.572). Nothing is sent to the game.</span></div>
+ <div class="banner b-bad"><span class="ic">✕</span><span>Blocked by the recent-support check (PR #148). Not prepared for the addon.</span></div>
  <div class="kv"><div>Pay at most</div><div>59c · lot 4,302</div><div>Resell target</div><div>1s 46c <span class="muted">(P90 of 14 days)</span></div>
  <div>Sold ≥ 1s 46c, 24 h</div><div class="neg">0 units</div><div>Median sale, 24 h</div><div>44c</div>
- <div>Price trend</div><div class="neg">1s 01c → 63c → 29c (3 days)</div><div>Data age</div><div>12 min</div></div>
+ <div>Price trend</div><div class="neg">1s 01c → 63c → 29c (3 days)</div><div>Data age</div><div>12 min (scan 14:02)</div></div>
  <div class="sect">What would change this</div><div class="muted">Enough units sold at ≥ 1s 46c in the last 24 h to cover the lot, or a lower resale target that still pays.</div>
  <div class="sect">Your exposure</div><div>You hold 4,302 Earthroot bought at 37c (15g 92s). See <a class="info">Sell › Positions</a>.</div>
- <div class="row" style="margin-top:auto"><button class="btn" disabled>Add to shopping list</button><button class="btn g">Open item sheet (L3) ›</button></div></div>`;
+ <div class="card" style="padding:6px 8px"><b>Manual exception</b><div class="muted" style="font-size:12px">"Add anyway" is your decision, not a recommendation. The block reason stays on the entry in the app and in AF-Buy.</div></div>
+ <div class="row" style="margin-top:auto;margin-bottom:16px"><button class="btn" disabled title="Blocked: see reason">Add to list</button><button class="btn">Add anyway…</button><button class="btn g">Item sheet ›</button></div></div>`;
  return `<div class="panel"><div class="lv">Detail · L2</div><h2>${d.name} ${conf(d.conf)}</h2>
  <div>${v("buy")} <b class="pos">Buy up to ${d.units} at ≤ ${g(d.max)}, resell at ${g(d.resell)}</b></div>
  <div class="kv"><div>Why</div><div>Listed ${Math.round((1-d.buy/d.resell)*100)} % under its usual price; sells back in ${d.days}</div>
  <div>Need</div><div>${g(d.max*d.units)} gold, 1 bag slot per 20</div><div>Gain after cut</div><div class="pos">${g(d.gain)} <span class="muted">(80 % chance ≥ ${g(d.gain*0.6)})</span></div>
  <div>Worst case</div><div class="warn">Resell at cost after 7 days: −${g(d.max*d.units*0.05)} (deposits + cut)</div>
  <div>Recent sales</div><div>${d.sup}</div><div>Changes if</div><div>Cheapest rises above ${g(d.max)} or volume drops by half</div>
- <div>Data age</div><div>12 min · checked again before export</div></div>
+ <div>Data age</div><div>12 min (scan 14:02) · re-checked at every export</div></div>
  <div class="bar"><i style="width:80%"></i></div><div class="muted" style="font-size:12px">Chance to sell all within ${d.days}: 80 %</div>
  <div class="row" style="margin-top:auto"><button class="btn p">Add to shopping list</button><button class="btn g">Item sheet ›</button></div></div>`;}
 /* ---------- screens ---------- */
@@ -218,7 +219,7 @@ def("Alternative A · conservative","A_buy","Buy › Flips",
  "<b>A · Buy</b>. Same Buy destination with sub-pages, but blocked rows never show profit and the automatic list is visible.",
  ()=>win({alt:"A",on:"Buy",subs:["Flips","Buy list","Purchases","Crafting","Crafting Shuffle","Watchlist"],subOn:"Flips",
  content:`<div class="row"><p class="h1">Flips</p><span class="sub">Cheap listings you can resell. <a>More</a></span><span class="grow"></span><span class="chip">Budget 60g ▾</span><span class="chip">Hide low confidence ✓</span></div>
- <div class="banner b-info"><span class="ic">[i]</span>4 flips are sent to the game automatically (Settings › Flipping). <button class="btn">See what is sent</button></div>
+ <div class="banner b-info"><span class="ic">[i]</span>Automatic flips are off (default). Only flips you add go to the buy list; 2 are prepared for the addon. <button class="btn">See what is prepared</button></div>
  ${dealsTable(0,{all:true})}`}));
 def("Alternative A · conservative","A_sell","Sell › My auctions",
  "<b>A · Sell</b>. My auctions with one decision column; repost advice explains its cause.",
@@ -231,35 +232,35 @@ function aucContent(){return `<div class="row"><p class="h1">My auctions</p><spa
 def("Alternative B · recommended","B_main","Main window + Today",
  "<b>B · Main window / Today</b>. Eight destinations, context bar with three sync signals, next best action, Fix now, business strip.",
  ()=>win({alt:"B",on:"Today",badges:{Today:3},content:`<div class="row"><p class="h1">Today</p><span class="sub">Saturday 20 Dec · Zuljin (Horde)</span></div>
- <div class="nba"><span class="v sell">SELL</span><div class="grow"><div class="t">Post 200 Mageweave Cloth at the AH</div><div class="muted">Sells in ~8 h at about 1s 18c · +2g 36s after cut · already in your sell queue</div></div><button class="btn p">Show in game list</button></div>
+ <div class="nba"><span class="v sell">SELL</span><div class="grow"><div class="t">Post 200 Mageweave Cloth at the AH</div><div class="muted">Sells in ~8 h at about 1s 18c · +2g 36s after cut · already in your sell queue</div></div><button class="btn p">Open Sell queue</button></div>
  <div class="grid2"><div class="card"><h3>Fix now <span class="warn">(2)</span></h3>
- <div class="row"><span class="warn">[!]</span><span class="grow">Elixir of Agility: queue price set 3 days ago</span><button class="btn">Review</button></div>
+ <div class="row"><span class="warn">[!]</span><span class="grow">Elixir of Agility: manual queue price is 3 days old</span><button class="btn">Review</button></div>
  <div class="row" style="margin-top:6px"><span class="warn">[!]</span><span class="grow">Earthroot: 4,302 held, target 1s 46c not selling</span><button class="btn">Decide</button></div></div>
  <div class="card"><h3>Business</h3><div class="kv"><div>Gold now</div><div><b>412g 18s</b></div><div>Realised profit 7 d</div><div class="pos">+38g 40s</div><div>Capital at work</div><div>61g 05s <span class="muted">(6 positions)</span></div><div>Cash flow 7 d</div><div>+12g 10s</div></div></div></div>
- <div class="row"><div class="sect grow">Sell now (3)</div><button class="btn">Review sell list…</button></div><div class="tw"><table><tr><th>Decision</th><th>Item</th><th>Why</th><th class="n">Gain after cut</th><th></th></tr>
- <tr><td>${v("repost")}</td><td>Silk Cloth</td><td>Undercut by 2c · 40 min left</td><td class="n pos">+12s</td><td><button class="btn">Add to queue (live price)</button></td></tr>
+ <div class="row"><div class="sect grow">Sell now (2)</div><button class="btn">Review sell list…</button></div><div class="tw"><table><tr><th>Decision</th><th>Item</th><th>Why</th><th class="n">Gain after cut</th><th></th></tr>
+ <tr><td>${v("repost")}</td><td>Silk Cloth (listed)</td><td>Undercut by 2c · 40 min left</td><td class="n pos">+12s</td><td><button class="btn">Open in My auctions ›</button></td></tr>
  <tr><td>${v("sell")}</td><td>Arthas' Tears (100 in bags)</td><td>Sells in ~6 h</td><td class="n pos">+1g 10s</td><td><button class="btn">Add to queue (live price)</button></td></tr></table></div>
- <div class="sect">Buy (2 ready · 4 held back)</div><div class="tw"><table><tr><th>Decision</th><th>Item</th><th>Why</th><th class="n">Gain after cut</th><th></th></tr>
- <tr><td>${v("buy")}</td><td>Arthas' Tears ${conf("A")}</td><td>31 % under usual · 1,240 sold at resale price / 24 h</td><td class="n pos">+1g 49s</td><td><button class="btn">Details</button></td></tr>
- <tr><td>${v("buy")}</td><td>Vision Dust ${conf("B")}</td><td>21 % under usual</td><td class="n pos">+47s</td><td><button class="btn">Details</button></td></tr></table></div>`}));
-def("Alternative B · recommended","B_buy","Buy › Deals (flip detail)",
- "<b>B · Buy › Deals</b> with the L2 detail panel: why, need, worst case, what would change the advice. Excellent (A), marginal and low-confidence examples.",
- ()=>win({alt:"B",on:"Buy",subs:["Deals","Shopping list"],subOn:"Deals",content:`<div class="row"><p class="h1">Deals</p><span class="sub">Cheap listings you can resell. Checked again before they are sent to the game.</span><span class="grow"></span><span class="chip">Flips ▾</span><span class="chip">Budget 60g · 3 picked</span></div>
- <div class="split"><div class="left">${dealsTable(0,{compact:1})}<div class="banner b-info"><span class="ic">[i]</span>2 deals held back (blocked or falling). <button class="btn">Show held back</button></div></div>${flipPanel(DEALS[0])}</div>`}));
-def("Alternative B · recommended","B_blocked","Flip detail: blocked (Earthroot)",
- "<b>B · Blocked flip</b> (Earthroot case). No profit figure, explicit reason, numbers that explain it, exposure link. Shown under Held back.",
- ()=>win({alt:"B",on:"Buy",subs:["Deals","Shopping list"],subOn:"Deals",content:`<div class="row"><p class="h1">Deals › Held back</p><span class="sub">Why each one is not offered.</span></div>
+ <div class="card row"><b>Flips</b><span class="grow">3 offered · 3 held back · best: Arthas' Tears ${conf("A")} · accept or reject them in Flips (the only opportunities inbox)</span><button class="btn">Open Flips ›</button></div>`}));
+def("Alternative B · recommended","B_buy","Buy › Flips (flip detail)",
+ "<b>B · Buy › Flips</b> (the only opportunities inbox, decision 2) with the L2 detail panel: why, need, worst case, what would change the advice. Excellent (A) and marginal examples; held back rows are a filter of the same list.",
+ ()=>win({alt:"B",on:"Buy",subs:["Flips","Shopping list"],subOn:"Flips",content:`<div class="row"><p class="h1">Flips</p><span class="sub">Cheap listings you can resell. Accepted flips are re-checked at every export.</span><span class="grow"></span><div class="lens"><span class="on">Offered 3</span><span>Held back 3</span></div><span class="chip">Resale ▾ Vendor · Between AH</span><span class="chip">Budget 60g</span></div>
+ <div class="split"><div class="left">${dealsTable(0,{compact:1})}<div class="banner b-info"><span class="ic">[i]</span>3 flips held back (blocked or low confidence). No profit is shown for them. <button class="btn">Show held back</button></div></div>${flipPanel(DEALS[0])}</div>`}));
+def("Alternative B · recommended","B_blocked","Flip detail: held back (Earthroot)",
+ "<b>B · Flips, Held back filter</b> (Earthroot case). No profit figure, explicit reason, numbers that explain it, exposure link, and \"Add anyway\" as a labelled manual exception (decision 7).",
+ ()=>win({alt:"B",on:"Buy",subs:["Flips","Shopping list"],subOn:"Flips",content:`<div class="row"><p class="h1">Flips</p><span class="sub">Held back: why each one is not offered.</span><span class="grow"></span><div class="lens"><span>Offered 3</span><span class="on">Held back 3</span></div></div>
  <div class="split"><div class="left">${dealsTable(0,{held:1,compact:1})}</div>${flipPanel(DEALS[3],true)}</div>`}));
 def("Alternative B · recommended","B_sell","Sell › My auctions",
  "<b>B · Sell › My auctions</b>. Earthroot row selected: repost advice explains that the target has no recent sales.",
  ()=>win({alt:"B",on:"Sell",subs:["My auctions","Inventory","Positions","Sell queue"],subOn:"My auctions",content:aucContent()}));
 def("Alternative B · recommended","B_queue","Sell › Sell queue",
- "<b>B · Sell queue</b>. Price mode per entry (Live / Minimum / Manual), age of a manual price, and the app → game state of each entry.",
+ "<b>B · Sell queue</b>. Market per row, price mode per entry (Live default / Minimum / Manual), decision 4 behaviour (empty price box on WAIT, logged \"Use my price\"), age of manual prices, and honest addon-file state.",
  ()=>win({alt:"B",on:"Sell",subs:["My auctions","Inventory","Positions","Sell queue"],subOn:"Sell queue",state:"pend",content:`<div class="row"><p class="h1">Sell queue</p><span class="sub">What Price Broker offers first at the AH. By default the price is decided live in the game.</span></div>
- <div class="banner b-info"><span class="ic">[…]</span>Saved and sent 14:07. Type <b>/reload</b> in the game to load it. <button class="btn">Why?</button></div>
- <div class="tw"><table><tr><th>#</th><th>Item</th><th class="n">Units</th><th>Price mode</th><th>Price</th><th>Advice now</th><th>In game</th><th></th></tr>
- ${QUEUE.map((q,i)=>`<tr><td>${i+1}</td><td>${q.name}</td><td class="n">${q.units.toLocaleString("en")}</td><td><span class="chip">${q.mode} ▾</span></td><td>${q.price}${q.warn?` <span class="warn">[!] ${q.warn}</span>`:""}</td><td>${q.note?`<span class="warn">${q.note}</span>`:'<span class="pos">SELL</span>'}</td><td class="${q.ok?"pos":"info"}">${q.ok?"✓ ":"… "}${q.state}</td><td><button class="btn g">Remove</button></td></tr>`).join("")}</table></div>
- <div class="card"><h3>Price modes</h3><div class="kv"><div>Live</div><div>Price Broker prices at the AH with live data. It can still say WAIT.</div><div>Minimum</div><div>Live, but never below your minimum.</div><div>Manual</div><div>Your exact price. Shows its age; warns after 72 h and asks again after 14 days. The game shows it as “your price”, with the live advice next to it.</div></div></div>`}));
+ <div class="banner b-info"><span class="ic">[i]</span>Saved 14:06 · written to Data.lua 14:07. Type <b>/reload</b> in the game to load it. <span class="muted">Whether the game loaded it is not shown yet (future PR D).</span></div>
+ <div class="tw"><table><tr><th>#</th><th>Item</th><th>Market</th><th class="n">Units</th><th>Price mode</th><th>Price used</th><th>Advice now</th><th></th></tr>
+ ${QUEUE.map((q,i)=>`<tr class="${q.sel?"sel":""}"><td>${i+1}</td><td>${q.name}</td><td>${q.mkt}</td><td class="n">${q.units.toLocaleString("en")}</td><td><span class="chip">${q.mode} ▾</span></td><td>${q.price}</td><td>${q.adv}</td><td>${q.act&&q.act!=="See below"?`<button class="btn">${q.act}</button>`:""}<button class="btn g">Remove</button></td></tr>`).join("")}</table></div>
+ <div class="card"><h3>Earthroot · Manual price on WAIT <span class="muted">(price box left empty)</span></h3><div class="kv"><div>Advice now</div><div class="warn">WAIT: price falling for 3 days; 0 sold at ≥ 1s 46c in 24 h</div><div>Your manual price</div><div>1s 46c · set 15 d ago · <span class="warn">older than 14 d: reconfirm before use</span></div><div>Market now</div><div>41c (your price is +1s 05c, +256 %)</div><div>Risk</div><div class="neg">Likely to expire unsold; each repost loses a deposit (lost so far: 86s 04c)</div></div>
+ <div class="row" style="margin-top:6px"><button class="btn">Use my price (logged in the Journal)</button><button class="btn">Switch to Live</button><span class="muted">Nothing changes until you choose. Your price is kept; it never switches to Live or drops silently.</span></div></div>
+ <div class="muted" style="font-size:12px"><b>Live</b> (default): Price Broker decides at the AH and can say WAIT. · <b>Minimum</b>: live, never below your minimum; if the advice is lower it shows WAIT + the gap. · <b>Manual</b>: set per entry, never a default; age shown, warning at 72 h, reconfirm after 14 d. “Suggested” is only a reference.</div>`}));
 def("Alternative B · recommended","B_inventory","Sell › Inventory",
  "<b>B · Inventory</b> (was In your bags). Origin, cost and age of what you hold; no Period selector; paper value labelled as not gold.",
  ()=>win({alt:"B",on:"Sell",subs:["My auctions","Inventory","Positions","Sell queue"],subOn:"Inventory",content:`<div class="row"><p class="h1">Inventory</p><span class="sub">What you hold on all characters, and whether to sell it.</span></div>
@@ -279,16 +280,18 @@ def("Alternative B · recommended","B_positions","Sell › Positions (investment
  <tr><td>Vision Dust</td><td><div class="steps"><span class="now">Bought</span><span>Posted</span><span>Sold</span></div></td><td class="n">60</td><td class="n">2g 46s</td><td class="n">5s 20c</td><td class="pos">✓ selling</td><td class="n pos">+47s</td><td>6 h</td></tr></table></div>
  <div class="card"><h3>Earthroot · what to do</h3><div class="muted">Target 1s 46c had 0 sales in 24 h; market 41c and falling. Options: keep in mail (no cost), post at the live price (≈ break-even after deposits), or wait for recovery. The app does not decide for you.</div></div>`}));
 def("Alternative B · recommended","B_shopping","Buy › Shopping list + purchases",
- "<b>B · Shopping list</b> (= AF-Buy in the game). Three origins, exactly what the game receives, and purchase tracking.",
- ()=>win({alt:"B",on:"Buy",subs:["Deals","Shopping list"],subOn:"Shopping list",content:`<div class="row"><p class="h1">Shopping list</p><span class="sub">Exactly what AF-Buy shows in the game.</span><span class="grow"></span><span class="muted">In game: ✓ loaded 14:09</span></div>
+ "<b>B · Shopping list</b> (= AF-Buy in the game, B1 view \"Prepared for addon\"). Manual, accepted flips, crafting, held back by you and automatic flips (off by default); counters by intent; no expiry on manual entries.",
+ ()=>win({alt:"B",on:"Buy",subs:["Flips","Shopping list"],subOn:"Shopping list",content:`<div class="row"><p class="h1">Shopping list</p><span class="sub">Prepared for addon: exactly what the next Data.lua contains for AF-Buy.</span><span class="grow"></span><span class="info">Written to Data.lua 14:07 — type /reload</span></div>
  <div class="tabs"><span class="on">To buy (5)</span><span>Purchases</span></div>
- <div class="sect">Added by you (1)</div><div class="tw"><table><tr><th>Item</th><th class="n">Pay at most</th><th class="n">Units</th><th class="n">Bought</th><th>Expires</th><th></th></tr>
- <tr><td>Swiftthistle</td><td class="n">55c</td><td class="n">40</td><td class="n">10</td><td>in 2 d</td><td><button class="btn g">Edit</button> <button class="btn g">Remove</button></td></tr></table></div>
- <div class="sect">Deals you accepted (2)</div><div class="tw"><table><tr><th>Item</th><th>Conf.</th><th class="n">Pay at most</th><th class="n">Units</th><th class="n">Bought</th><th>Checked</th><th>Expires</th></tr>
- <tr><td>Arthas' Tears</td><td>${conf("A")}</td><td class="n">1s 90c</td><td class="n">220</td><td class="n">0</td><td class="pos">✓ 14:05</td><td>in 5 h</td></tr>
- <tr><td>Vision Dust</td><td>${conf("B")}</td><td class="n">4s 25c</td><td class="n">60</td><td class="n">60 ✓</td><td class="pos">✓ 14:05</td><td>done</td></tr></table></div>
- <div class="sect">For crafting (2) <span class="muted">· never blocked by flip checks</span></div><div class="tw"><table><tr><th>Item</th><th>For</th><th class="n">Pay at most</th><th class="n">Units</th><th class="n">Bought</th></tr>
- <tr><td>Fadeleaf</td><td>Elixir of Agility ×8</td><td class="n">30c</td><td class="n">16</td><td class="n">0</td></tr><tr><td>Empty Vial</td><td>Elixir of Agility ×8</td><td class="n">vendor</td><td class="n">8</td><td class="n">0</td></tr></table></div>`}));
+ <div class="sect">Added by you (2) <span class="muted">· kept until you change them · age shown, no expiry</span></div><div class="tw"><table><tr><th>Item</th><th>Market</th><th class="n">Pay at most</th><th class="n">Authorised</th><th class="n">Bought</th><th class="n">Remaining</th><th>Added</th><th>Note</th><th></th></tr>
+ <tr><td>Swiftthistle</td><td>PvE Horde</td><td class="n">55c</td><td class="n">40</td><td class="n">10</td><td class="n">30</td><td>2 d ago</td><td class="muted">market 52c</td><td><button class="btn g">Edit</button><button class="btn g">Remove</button></td></tr>
+ <tr><td>Wild Steelbloom</td><td>PvE Horde</td><td class="n">70c</td><td class="n">100</td><td class="n">0</td><td class="n">100</td><td>1 h ago</td><td class="warn">[!] Added anyway · blocked: price falling 2 d</td><td><button class="btn g">Remove</button></td></tr></table></div>
+ <div class="sect">Flips you accepted (2) <span class="muted">· re-checked at every export · warning after 12 h</span></div><div class="tw"><table><tr><th>Item</th><th>Conf.</th><th class="n">Pay at most</th><th class="n">Recommended</th><th class="n">Authorised</th><th class="n">Bought</th><th class="n">Remaining</th><th>Re-checked</th></tr>
+ <tr><td>Arthas' Tears</td><td>${conf("A")}</td><td class="n">1s 90c</td><td class="n">220</td><td class="n">220</td><td class="n">0</td><td class="n">220</td><td class="pos">✓ export 14:07</td></tr>
+ <tr><td>Vision Dust</td><td>${conf("B")}</td><td class="n">4s 25c</td><td class="n">60</td><td class="n">60</td><td class="n">60 ✓</td><td class="n">0</td><td class="muted">done</td></tr></table></div>
+ <div class="sect">For crafting (1) <span class="muted">· never blocked by flip checks · own counter</span></div><div class="tw"><table><tr><th>Item</th><th>For</th><th class="n">Pay at most</th><th class="n">Authorised</th><th class="n">Bought</th></tr>
+ <tr><td>Fadeleaf</td><td>Elixir of Agility ×8</td><td class="n">30c</td><td class="n">16</td><td class="n">0</td></tr></table></div>
+ <div class="card"><div class="row"><b>Automatic flips: Off</b><span class="muted">(default, also on existing installs)</span><span class="grow"></span><button class="btn g">Settings ›</button></div><div class="muted" style="font-size:12px">If turned on, a flip enters only when all 7 hold: your market · confidence A · flip_ok · valid recent support (PR #148) · current data · within quantity and budget limits · not removed by you. It never raises a limit you set. Removed rows stay out until you add them again.</div></div>`}));
 def("Alternative B · recommended","B_item","Item sheet (Earthroot)",
  "<b>B · Item sheet</b> (L3). One decision line that agrees with every tab; terms strip always visible.",
  ()=>win({alt:"B",on:"Market",subs:["Items","Watchlist"],subOn:"Items",content:`<div class="row"><p class="h1">Earthroot</p>${conf("B")}<span class="chip">Following</span><span class="chip">Herb · commodity</span></div>
@@ -333,21 +336,22 @@ def("Alternative B · recommended","B_market","Market › Items (Explore)",
 def("Alternative B · recommended","B_data","Data › Status",
  "<b>B · Data › Status</b>. The three directions of the loop with one state each.",
  ()=>win({alt:"B",on:"Data",subs:["Status","Downloads","In-game scans","Addon sync","Log","Maintenance"],subOn:"Status",content:`<div class="row"><p class="h1">Status</p><span class="sub">Is everything flowing?</span></div>
- <div class="grid3"><div class="card"><h3><span class="dot d-ok"></span> Blizzard → app</h3><div>Prices downloaded 14:02 (12 min)</div><div class="muted">Next in 48 min · 1,204 requests today</div></div>
+ <div class="grid3"><div class="card"><h3><span class="dot d-ok"></span> Blizzard → app</h3><div>Scan used by the advice: 14:02 (12 min)</div><div class="muted">Advice computed 14:04 · next download in 48 min. Unknown scan time shows "age unknown".</div></div>
  <div class="card"><h3><span class="dot d-ok"></span> Game → app</h3><div>Imported 13:40 (scan + mail + journal)</div><div class="muted">425 decisions · 0 gaps</div></div>
- <div class="card"><h3><span class="dot d-info"></span> App → game</h3><div>Sent 14:07 · rev 42</div><div class="info">Loaded in game: rev 41 (13:38) — /reload pending</div></div></div>
- <div class="tw"><table><tr><th>List</th><th>Saved in app</th><th>Sent</th><th>Loaded in game</th><th>State</th></tr>
- <tr><td>Sell queue</td><td>rev 12 · 14:06</td><td>14:07</td><td>rev 11</td><td class="info">… waiting for /reload</td></tr>
- <tr><td>Shopping list</td><td>rev 30 · 13:30</td><td>13:31</td><td>rev 30</td><td class="pos">✓ loaded</td></tr>
- <tr><td>Craft list</td><td>rev 4 · 12-19</td><td>12-19</td><td>rev 4</td><td class="pos">✓ loaded</td></tr></table></div>`}));
+ <div class="card"><h3><span class="dot d-info"></span> App → game</h3><div>Written to Data.lua 14:07 — type /reload</div><div class="muted">Loaded in game: not shown yet (future PR D, not authorised)</div></div></div>
+ <div class="tw"><table><tr><th>List</th><th>Saved in app</th><th>Written to Data.lua</th><th>Loaded in game <span class="muted">(future PR D)</span></th><th>State</th></tr>
+ <tr><td>Sell queue</td><td>14:06</td><td>14:07</td><td class="muted">unknown</td><td class="info">Written — type /reload</td></tr>
+ <tr><td>Shopping list</td><td>13:30</td><td>14:07</td><td class="muted">unknown</td><td class="info">Written — type /reload</td></tr>
+ <tr><td>Craft list</td><td>12-19 18:10</td><td>14:07</td><td class="muted">unknown</td><td class="info">Written — type /reload</td></tr></table></div>
+ <div class="muted" style="font-size:12px">"Loaded in game" will appear only when the addon reports what it loaded (PR D). Until then the app says what it knows: saved, written, or not written.</div>`}));
 def("Alternative B · recommended","B_settings","Settings › Essentials",
- "<b>B · Settings › Essentials</b>. About ten choices in plain words; the rest in Advanced with search.",
+ "<b>B · Settings › Essentials</b>. A few choices in plain words; automatic flips off by default with the 7 conditions; Manual is never a default queue mode.",
  ()=>win({alt:"B",on:"Settings",subs:["Essentials","Preferences","Strategy","Advanced","Files & addons"],subOn:"Essentials",content:`<div class="row"><p class="h1">Essentials</p><span class="sub">The settings most players change. Everything else is in Advanced.</span></div>
  <div class="card col"><div class="row"><b style="width:280px">Your auction house</b><span class="chip house">PvE Horde · EU ▾</span></div>
- <div class="row"><b style="width:280px">Risk</b><span class="chip">Careful</span><span class="chip" style="background:var(--accent);color:var(--accent-fg)">Normal</span><span class="chip">Bold</span><span class="muted">changes 8 flip settings</span></div>
- <div class="row"><b style="width:280px">Deals sent to the game</b><span class="chip">Off</span><span class="chip" style="background:var(--accent);color:var(--accent-fg)">Only ones I accept</span><span class="chip">Confidence A automatically</span></div>
+ <div class="row"><b style="width:280px">Automatic flips to the shopping list</b><span class="chip" style="background:var(--accent);color:var(--accent-fg)">Off (default)</span><span class="chip">On, only when all 7 checks pass</span></div>
+ <div class="row"><span style="width:280px"></span><span class="muted" style="font-size:12px">your market · confidence A · flip_ok · valid recent support · current data · quantity and budget limits · not removed by you. Flips you accept by hand always work.</span></div>
  <div class="row"><b style="width:280px">Flip budget</b><span class="chip">60g</span></div>
- <div class="row"><b style="width:280px">Sell queue price by default</b><span class="chip" style="background:var(--accent);color:var(--accent-fg)">Live</span><span class="chip">Minimum</span></div>
+ <div class="row"><b style="width:280px">Sell queue price by default</b><span class="chip" style="background:var(--accent);color:var(--accent-fg)">Live</span><span class="chip">Minimum</span><span class="muted">Manual is set per entry, never as a default</span></div>
  <div class="row"><b style="width:280px">Theme</b><span class="chip">Dark</span><span class="chip">Light</span><span class="chip">System</span></div>
  <div class="row"><b style="width:280px">WoW folder</b><span class="muted">D:\\World of Warcraft\\_forever_ ✓</span></div></div>`}));
 def("Alternative B · recommended","B_accuracy","Lab › App accuracy",
@@ -359,15 +363,15 @@ def("Alternative B · recommended","B_accuracy","Lab › App accuracy",
 def("Alternative B · recommended","B_syncerr","State: sync error",
  "<b>B · Sync error state</b>. Data.lua could not be written: banner with cause and recovery, the game keeps the old list.",
  ()=>win({alt:"B",on:"Sell",subs:["My auctions","Inventory","Positions","Sell queue"],subOn:"Sell queue",state:"sync",content:`<div class="row"><p class="h1">Sell queue</p></div>
- <div class="banner b-bad"><span class="ic">[X]</span><div><b>Your changes are saved in the app but NOT sent to the game.</b><br><span class="muted">Data.lua could not be written (file in use). The game still has the list from 10:05 (rev 11), which includes Earthroot at a manual price.</span></div><button class="btn p">Retry now</button></div>
- <div class="tw"><table><tr><th>Item</th><th>In app (rev 12)</th><th>In game (rev 11)</th><th>Difference</th></tr>
+ <div class="banner b-bad"><span class="ic">[X]</span><div><b>Your changes are saved in the app, but Data.lua could not be written.</b><br><span class="muted">File in use. The addon file still holds the lists written at 10:05, which include Earthroot. After a /reload the game would use those.</span></div><button class="btn p">Retry now</button></div>
+ <div class="tw"><table><tr><th>Item</th><th>In app (saved 14:06)</th><th>In Data.lua (written 10:05)</th><th>Difference</th></tr>
  <tr><td>Mageweave Cloth</td><td>200 · Live</td><td>200 · Live</td><td class="muted">—</td></tr>
- <tr><td>Earthroot</td><td class="muted">removed</td><td>4,302 · Manual 1s 46c</td><td class="neg">still offered in game</td></tr></table></div>
+ <tr><td>Earthroot</td><td class="muted">removed</td><td>4,302 · Manual 1s 46c</td><td class="neg">still in the addon file</td></tr></table></div>
  <div class="muted">Retrying every 30 s. If it keeps failing: close WoW's AddOns folder in other programs, or see Data › Log.</div>`}));
 def("Alternative B · recommended","B_stale","State: old / insufficient data",
  "<b>B · Old data state</b>. 3 h 40 min old prices: banner, muted derived values, decisions suffixed, buy actions disabled with reason.",
- ()=>win({alt:"B",on:"Buy",subs:["Deals","Shopping list"],subOn:"Deals",state:"stale",content:`<div class="row"><p class="h1">Deals</p></div>
- <div class="banner b-warn"><span class="ic">[!]</span><b>Prices are 3 h 40 min old.</b> Deals are not sent to the game until new prices arrive.<button class="btn p">Download now</button></div>
+ ()=>win({alt:"B",on:"Buy",subs:["Flips","Shopping list"],subOn:"Flips",state:"stale",content:`<div class="row"><p class="h1">Flips</p></div>
+ <div class="banner b-warn"><span class="ic">[!]</span><b>Prices are 3 h 40 min old (newest scan used: 10:34).</b> Accepted flips are not prepared for the addon until new prices arrive.<button class="btn p">Download now</button></div>
  <div class="tw"><table><tr><th>Decision</th><th>Item</th><th class="n">Cheapest (old)</th><th class="n">Resell at</th><th class="n">Gain after cut</th><th></th></tr>
  ${DEALS.slice(0,3).map(d=>`<tr class="dim"><td>${v(d.v)} <span class="muted">(old data)</span></td><td>${d.name}</td><td class="n">${g(d.buy)}</td><td class="n">${g(d.resell)}</td><td class="n">~${g(d.gain)}</td><td><button class="btn" disabled title="Prices too old">Add</button></td></tr>`).join("")}
  <tr><td><span class="conf C">?</span></td><td>Silk Cloth</td><td colspan="3" class="muted">Not enough data: 3 days of history (needs 7)</td><td></td></tr></table></div>`}));
@@ -385,10 +389,10 @@ def("Alternative C · cockpit","C_today","Now (inbox)",
  <div class="tw"><table><tr><th>Decision</th><th>Item</th><th>Why</th><th class="n">Gain</th></tr>
  <tr><td>${v("wait")}</td><td>Elixir of Agility</td><td>Queue price 3 days old</td><td class="n muted">—</td></tr><tr class="sel"><td>${v("repost")}</td><td>Silk Cloth</td><td>Undercut by 2c</td><td class="n pos">+12s</td></tr>
  <tr><td>${v("sell")}</td><td>Mageweave Cloth</td><td>Sells ~8 h</td><td class="n pos">+2g 36s</td></tr><tr><td>${v("buy")}</td><td>Arthas' Tears</td><td>31 % under usual</td><td class="n pos">+1g 49s</td></tr></table></div></div>
- <div class="panel"><div class="lv">Item panel</div><h2>Silk Cloth</h2><div>${v("repost")} Undercut by 2c</div><div class="kv"><div>Your price</div><div>71c</div><div>Cheapest</div><div>69c</div><div>Time left</div><div>40 min</div></div><button class="btn p">Add to sell queue (live)</button></div></div>`));
-def("Alternative C · cockpit","C_buy","Workbench (Deals lens)",
- "<b>C · Workbench</b>. One master table with lenses; the Deals lens replaces Buy.",
- ()=>cwin("Workbench",`<div class="lens"><span class="on">Deals</span><span>Sell</span><span>Held back</span><span>Craft</span><span>Shuffle</span><span>Watchlist</span><span>Vendor</span><span>Cross-AH</span><span>All items</span></div><div class="split"><div class="left">${dealsTable(1,{compact:1})}</div>${flipPanel(DEALS[1])}</div>`));
+ <div class="panel"><div class="lv">Item panel</div><h2>Silk Cloth</h2><div>${v("repost")} Undercut by 2c</div><div class="kv"><div>Your price</div><div>71c</div><div>Cheapest</div><div>69c</div><div>Time left</div><div>40 min</div></div><button class="btn p">Open in My auctions</button></div></div>`));
+def("Alternative C · cockpit","C_buy","Workbench (Flips lens)",
+ "<b>C · Workbench</b>. One master table with lenses; the Flips lens replaces Buy.",
+ ()=>cwin("Workbench",`<div class="lens"><span class="on">Flips</span><span>Sell</span><span>Held back</span><span>Craft</span><span>Shuffle</span><span>Watchlist</span><span>Vendor</span><span>Cross-AH</span><span>All items</span></div><div class="split"><div class="left">${dealsTable(1,{compact:1})}</div>${flipPanel(DEALS[1])}</div>`));
 def("Alternative C · cockpit","C_sell","Book (sell side)",
  "<b>C · Book</b>. Positions, sell queue and shopping list in one ledger.",
  ()=>cwin("Book",`<div class="tabs"><span class="on">Positions</span><span>Trades</span><span>Shopping list</span><span>Sell queue</span><span>Purchases</span><span>Capital</span></div>

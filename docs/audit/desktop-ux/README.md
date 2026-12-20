@@ -1,0 +1,36 @@
+# Auditoría de UX de la app de escritorio Auction Forever (20-12-2026)
+
+Solo análisis, diseño y propuesta: no cambia código, base de datos ni algoritmos. Empieza por el
+[resumen ejecutivo](00_RESUMEN_EJECUTIVO.md). Informe relacionado e independiente:
+[45 · Integridad de las decisiones económicas y coherencia app ↔ addon](../45_INTEGRIDAD_DECISIONES/45_INTEGRIDAD_DECISIONES_ECONOMICAS.md).
+
+| Doc | Contenido |
+|---|---|
+| [00](00_RESUMEN_EJECUTIVO.md) | Resumen ejecutivo, decisiones para el PO y resumen para un segundo asesor |
+| [01](01_INVENTARIO.md) | Inventario de la app actual |
+| [02](02_AUDITORIA_IA.md) | Auditoría de la arquitectura de información |
+| [03](03_RECORRIDOS.md) | Recorridos J01–J28 |
+| [04](04_PANTALLAS.md) | Pantalla por pantalla, rúbrica 0–10 |
+| [05](05_TABLAS_Y_VISUALIZACION.md) | Tablas y visualización de datos |
+| [06](06_DECISION_ECONOMICA.md) | UX de la decisión económica, caso Earthroot, L1/L2/L3 |
+| [07](07_AJUSTES_DIAGNOSTICO.md) | Ajustes, diagnóstico y mantenimiento |
+| [08](08_ESCRITORIO_ACCESIBILIDAD.md) | Escritorio, resoluciones, escalado, teclado, accesibilidad, modo compacto |
+| [09](09_APP_ADDONS.md) | App ↔ addons |
+| [10](10_SISTEMA_VISUAL.md) | Sistema visual (tokens, componentes, estados) |
+| [11](11_TERMINOLOGIA.md) | Terminología y microcopy |
+| [12](12_ALTERNATIVAS.md) | Tres alternativas (A, B, C) y comparación |
+| [13](13_MAQUETAS_Y_PROTOTIPO.md) | Maquetas y prototipo navegable |
+| [14](14_BACKLOG_UX.md) | Backlog UX-001..045 (P0–P3) y ECO-01..12 |
+| [15](15_EXPERIENCIA_RECOMENDADA.md) | Experiencia recomendada |
+| [16](16_TRAZABILIDAD.md) | Trazabilidad función actual → destino |
+| [17](17_HOJA_DE_RUTA.md) | Hoja de ruta |
+| [18](18_PRUEBAS_Y_ACEPTACION.md) | Plan de pruebas de usabilidad y aceptación |
+| [19](19_REVISION_INDEPENDIENTE.md) | Revisión independiente (revisor F) y respuesta del equipo |
+
+**Material:**
+- [maquetas/prototipo.html](maquetas/prototipo.html): prototipo navegable (doble clic; "Compare with current"); imágenes en [maquetas/png/](maquetas/png/).
+- [capturas/actual/](capturas/actual/): 38 capturas reales de `main e010d83` con base de datos ficticia (1920 oscuro y claro, 1366, 125 %, Pro). Hechas en Linux offscreen: fuentes y escalado pueden diferir de Windows.
+- [especialistas/](especialistas/): informes A (IA), B (UX), C (visual), D (economía), E (escritorio). Se escribieron antes de tener capturas; donde dicen "no verificado en captura", las capturas posteriores confirmaron sus hallazgos principales (ver docs 01–05).
+- [herramientas/](herramientas/): `make_fake_db.py` (base de datos ficticia), `shoot.py` (capturas de todas las páginas), `render_mockups.js` (maquetas a imagen).
+
+Todos los datos de capturas y maquetas son **ficticios**.

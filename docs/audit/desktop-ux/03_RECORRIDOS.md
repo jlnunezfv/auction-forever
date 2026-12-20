@@ -70,7 +70,7 @@
 - **Actual:** cinco señales con umbrales distintos: luz de página (estado de proceso, no edad), "Data: hh:mm" en la barra de estado, tiles, línea "Prices sent" y tarjeta "In game" [Especialista B] J03. [Captura] `today_today`: tile "Download API never" junto a "Data: 2026-12-20 06:46".
 - **Estimación:** 0 clics + 2–3 tooltips; 5 sitios que leer.
 - **Riesgo:** Medio: confiar en datos viejos con luz verde.
-- **Objetivo B:** un único indicador en la barra superior: "● Data 12 min · In-game 13:40 · Sent 14:07 ✓".
+- **Objetivo B:** un único indicador en la barra superior: "● Data 12 min (scan 14:02) · In-game 13:40 · Written to Data.lua 14:07 — type /reload" ("Loaded in game" solo con el futuro PR D).
 - **Maqueta:** barra superior de [B · Today](maquetas/png/B_main.webp); estado degradado en [B · datos viejos](maquetas/png/B_stale.webp). UX-009.
 
 ### J04 · Actualizar los datos de la API
@@ -92,8 +92,8 @@
 - **Estimación:** 2–4 clics, 1–2 pantallas.
 - **Fricción:** tres recuentos distintos (badge, tarjeta de Today limitada a 10, página); sin búsqueda ni filtros de beneficio o coste; el orden por defecto no se puede recuperar [Especialista B] J06; [Especialista C] C-14.
 - **Riesgo:** Alto: creer que hay N flips cuando el juego recibirá otros.
-- **Objetivo B:** Buy › Deals con barra de filtros común, "Sort: best first ▾" y badge igual al recuento de la página.
-- **Maqueta:** [B · Buy › Deals](maquetas/png/B_buy.webp). UX-012, UX-038.
+- **Objetivo B:** Buy › Flips con barra de filtros común, "Sort: best first ▾" y badge igual al recuento de la página.
+- **Maqueta:** [B · Buy › Flips](maquetas/png/B_buy.webp). UX-012, UX-038.
 
 ### J07 · Evaluar el riesgo y la liquidez de una oportunidad
 - **Actual:** en vista Simple no se ven Confidence, Return, Bad case ni Exit; hay que activar Pro o ir a la ficha › Analysis [Código] `gui/page_lists.py:84-98`; [Captura] `buy_flips` frente a [Pro](capturas/actual/pro/pro_buy_flips.webp). "Sells in time 100%" transmite una certeza falsa [Captura] `buy_flips`.
