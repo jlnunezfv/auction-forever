@@ -239,10 +239,13 @@ def test_market_flips_carry_the_support_and_stay_off_the_buy_list(tmp_path, monk
     conn.row_factory = sqlite3.Row
 
     monkeypatch.setattr(flipping, "AUTO_BUY_LIST", True)
+    from auction_forever import buylist
+    monkeypatch.setattr(buylist, "AUTO_BUDGET", 10**9)
 
     def on_buy_list():
-        return any(r["itemID"] == ORE and r.get("source") == "flip"
-                   for r in broker_export.shopping(conn, "eu"))
+        # PR B1: the automatic list takes only the home market's flips with fresh data
+        sent, held = buylist.plan(conn, "eu", "pve_alliance", now)
+        return any(r["itemID"] == ORE and r.get("source") == "flip" for r in sent)
 
     def flip_row():
         kpis.compute_kpis(conn, "eu", now=now)
@@ -276,5 +279,10 @@ def test_market_flips_carry_the_support_and_stay_off_the_buy_list(tmp_path, monk
     targets["resell"] = 90                 # under the 1s the market sells at
     row = flip_row()
     assert row["flip_support"] == fs.SUPPORTED and row["flip_support_units"] >= 20
-    assert row["flip_ok"] == 1 and on_buy_list()
+    assert row["flip_ok"] == 1
+    # PR B1: the automatic list also needs confidence A (this small fixture grades C)
+    conn.execute("UPDATE item_kpis SET grade = 'A' WHERE scope = 'pve_alliance' AND item_id = ?",
+                 (ORE,))
+    conn.commit()
+    assert on_buy_list()
     conn.close()

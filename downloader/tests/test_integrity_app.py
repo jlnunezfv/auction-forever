@@ -26,13 +26,13 @@ Matrix (test id -> finding -> fixing PR):
   E0:F7             "Clear the queue" without confirmation              A1
   E0:market         queue entry saved for the shown market, not the
                     row's market                                        A1  (decision 14)
-  E0:B-default      automatic buy list ON by default                    B1  (decision 2)
+  E0:B-default      automatic buy list ON by default                    B1  fixed
   E0:B-filter       automatic buy list exports every flip_ok of every
-                    market, confidence B/C included                     B1  (decision 2)
+                    market, confidence B/C included                     B1  fixed
   E0:D              deleted manual entry reappears as an automatic flip
-                    with a larger max price / more units                B1  (decision 10)
+                    with a larger max price / more units                B1  fixed
   E0:B1-notice      methodology does not say the automatic list is off
-                    by default                                          B1  (decision 13)
+                    by default                                          B1  fixed
   E0:C-sq-remove    sell queue remove does not re-export                C1
   E0:C-sq-clear     sell queue clear does not re-export                 C1
   E0:C-bl-remove    buy list remove does not re-export                  C1
@@ -335,21 +335,49 @@ def test_guard_queue_entry_without_price_travels_without_price(env):
 
 
 # -- B / D: the automatic buy list --------------------------------------------------------
-def flips(conn):
-    kpi(conn, 2449, grade="C", price_24h_80=145, p50=120, flip_ok=1, flip_max_buy=59,
-        flip_units=4302, flip_resell=146, flip_profit=400000)
+def fresh_markets(conn, at=NOW - H):
+    """Both markets scanned at `at` (the data age of the automatic flips)."""
+    for house, faction, kind in ((1, "horde", "pve"), (2, "alliance", "pvp")):
+        conn.execute("INSERT OR REPLACE INTO houses (region, house_id, name, faction,"
+                     " server_type) VALUES (?,?,?,?,?)", (REGION, house, f"H{house}", faction,
+                                                          kind))
+        conn.execute("INSERT INTO snapshots (region, house_id, taken_at, auctions)"
+                     " VALUES (?,?,?,1)", (REGION, house, at))
+    conn.commit()
+
+
+def flips(conn, earthroot_grade="C"):
+    """Three clear flips with recent support, computed after a scan of an hour
+    ago: an Earthroot-like lot (grade C by default), a B of another market and
+    an A of the home market."""
+    fresh_markets(conn)
+    at = NOW - H // 2
+    kpi(conn, 2449, grade=earthroot_grade, price_24h_80=145, p50=120, flip_ok=1,
+        flip_max_buy=59, flip_units=4302, flip_resell=146, flip_profit=400000,
+        flip_support="supported", computed_at=at)
     kpi(conn, 3818, scope=OTHER, grade="B", price_24h_80=600, p50=580, flip_ok=1,
-        flip_max_buy=300, flip_units=900, flip_resell=590, flip_profit=200000)
+        flip_max_buy=300, flip_units=900, flip_resell=590, flip_profit=200000,
+        flip_support="supported", computed_at=at)
     kpi(conn, 2447, grade="A", price_24h_80=20, p50=18, flip_ok=1, flip_max_buy=10,
-        flip_units=50, flip_resell=19, flip_profit=4000)
+        flip_units=50, flip_resell=19, flip_profit=4000, flip_support="supported",
+        computed_at=at)
+
+
+@pytest.fixture
+def auto_on(monkeypatch):
+    """The automatic list turned on, with a budget that fits every flip."""
+    from auction_forever import buylist
+    monkeypatch.setattr(flipping, "AUTO_BUY_LIST", True)
+    monkeypatch.setattr(buylist, "AUTO_BUDGET", 10**9)
+    monkeypatch.setattr(flipsupport, "ENABLED", True)
 
 
 def exported(conn, source=None):
     return [(r["market"], r["itemID"], r["maxPrice"], r["units"], r["source"])
-            for r in be.shopping(conn, REGION) if source is None or r["source"] == source]
+            for r in be.shopping(conn, REGION, HOME, NOW)
+            if source is None or r["source"] == source]
 
 
-@e0("B-default", "B1")
 def test_B_automatic_buy_list_is_off_by_default():
     """Decision 2: off by default, also in existing installations (a config
     without the key, see the guard below, gets the default)."""
@@ -357,22 +385,20 @@ def test_B_automatic_buy_list_is_off_by_default():
     assert tuning.clean({})["flip_auto_buy_list"] is False
 
 
-@e0("B-filter", "B1")
-def test_B_automatic_buy_list_when_on_takes_only_home_market_confidence_A(env, monkeypatch):
+def test_B_automatic_buy_list_when_on_takes_only_home_market_confidence_A(env, auto_on):
     """Decision 2: when turned on, only what passes every guarantee at once:
     own market, confidence A, flip_ok (and recent support, fresh data...)."""
-    monkeypatch.setattr(flipping, "AUTO_BUY_LIST", True)
     flips(env.conn)
     assert [(m, i) for m, i, *_ in exported(env.conn, "flip")] == [(HOME, 2447)]
 
 
-@e0("D", "B1")
-def test_D_deleted_manual_entry_does_not_come_back_as_a_flip(env, monkeypatch):
+def test_D_deleted_manual_entry_does_not_come_back_as_a_flip(env, auto_on):
     """Decision 10: deleting an entry means 'I no longer want this trade':
     the automatic flip of the same key does not reappear (59c x 4,302 after a
-    manual 40c x 100)."""
-    monkeypatch.setattr(flipping, "AUTO_BUY_LIST", True)
-    flips(env.conn)
+    manual 40c x 100). The flip is confidence A here, so only the exclusion
+    keeps it away."""
+    flips(env.conn, earthroot_grade="A")
+    assert (HOME, 2449, 59, 4302, "flip") in exported(env.conn)
     store = WatchlistStore(env.path)
     store.add_shopping(REGION, HOME, 2449, "", 40, 100, 80, note="my decision")
     assert (HOME, 2449, 40, 100, "list") in exported(env.conn)
@@ -380,15 +406,13 @@ def test_D_deleted_manual_entry_does_not_come_back_as_a_flip(env, monkeypatch):
     assert not [r for r in exported(env.conn) if r[1] == 2449]
 
 
-def test_guard_manual_entry_wins_over_the_flip_of_the_same_key(env, monkeypatch):
+def test_guard_manual_entry_wins_over_the_flip_of_the_same_key(env, auto_on):
     """Guard (decision 10): while the manual entry exists the flip never widens it."""
-    monkeypatch.setattr(flipping, "AUTO_BUY_LIST", True)
-    flips(env.conn)
+    flips(env.conn, earthroot_grade="A")
     WatchlistStore(env.path).add_shopping(REGION, HOME, 2449, "", 40, 100, 80)
     assert [r for r in exported(env.conn) if r[1] == 2449] == [(HOME, 2449, 40, 100, "list")]
 
 
-@e0("B1-notice", "B1")
 def test_B1_methodology_says_the_automatic_list_is_off_by_default():
     """Decisions 2 and 13: the methodology explains the change where it
     describes the flips sent to the buy list."""
