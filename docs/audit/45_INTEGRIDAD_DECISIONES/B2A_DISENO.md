@@ -240,7 +240,7 @@ La fase 1 está en main (`beec461`, app 2.0.619, PB 2.13.0). B2a se crea **desde
 | Q | Decisión del PO | Cómo queda en el diseño |
 |---|---|---|
 | Q1 | Quitar y volver a añadir = intención nueva; editar (precio, cantidad, reexportar) conserva identidad y compras; al volver a añadir se muestran las compras anteriores; una intención nueva **nunca** reinicia el gasto del periodo | `buy_intents` (§3.1). `add_shopping` reutiliza la intención abierta de la IK; solo `remove_shopping` la cierra. El diálogo de añadir muestra "Bought N under the previous entry (fecha)". El gasto del periodo se calcula por compra (§4.2), nunca por intención: abrir intención no lo toca |
-| Q2 | 7 días desde la **última aparición válida**; dentro de 7 días conserva identidad y consumo; después puede ser nueva, pero **la caducidad sola no reautoriza una compra completa** si hay compras relevantes o exposición; datos ausentes o errores de sincronización no cuentan como desaparición; exclusiones vigentes | `last_valid_at` se actualiza solo en exportaciones correctas con datos frescos (A0) en las que el cálculo de flips se ejecutó. Una exportación fallida, un mercado viejo o un periodo sin exportar **no avanzan** el reloj de ausencia (se mide en "exportaciones válidas sin el flip" y en días, ambas condiciones). Tras 7 días, la intención nueva **hereda como base** lo consumido de la anterior si esta tuvo compras en los últimos 30 días (sin datos de exposición hasta B2b; B2b sustituirá los 30 días por la exposición abierta real). Exclusiones intactas (B1) |
+| Q2 | 7 días desde la **última aparición válida**; dentro de 7 días conserva identidad y consumo; después puede ser nueva, pero **la caducidad sola no reautoriza una compra completa** si hay compras relevantes o exposición; datos ausentes o errores de sincronización no cuentan como desaparición; exclusiones vigentes | `last_valid_at` se actualiza solo en exportaciones correctas con datos frescos (A0) en las que el cálculo de flips se ejecutó. Una exportación fallida, un mercado viejo o un periodo sin exportar **no avanzan** el reloj de ausencia (se mide en "exportaciones válidas sin el flip" y en días, ambas condiciones). Tras 7 días, la intención nueva **hereda como base todo lo comprado en ese objeto** (por intenciones automáticas y por entradas tuyas; un total que cerrar una intención nunca reduce), **sin límite de tiempo** (decisión 3 del PO, 20-12 20:16; `CARRY_DAYS` eliminado), y **nunca autoriza más** que la intención a la que sustituye (revisión 4, P1-1 y P2-8). Solo B2b, con la exposición abierta real, podrá liberar unidades. Exclusiones intactas (B1) |
 | Q3 | Crafting como hoy; riesgos y propuesta aparte | Sin cambios en crafting. Documento separado `B2A_CRAFTING_RIESGOS.md` |
 | Q4 | Ventana móvil 24 h (7 días configurable), presupuesto inicial 0g, por cuenta + región (todos los personajes y mercados), nada lo reinicia, pendientes y desconocidas reservan, nunca negativo ni ampliable por reexportación; tres conceptos separados | Ajustes `flip_auto_spend_cap` (0g) y `flip_auto_spend_window` (24 h \| 7 d). §4.2 con la corrección de §11. Cambio de ventana: §13. Los tres conceptos se muestran con nombres distintos: "Export limit" (B1, por exportación), "Spent in the last 24 h" (B2a, acumulado), "Open exposure" (B2b) |
 | Q5 | Bloqueo preventivo ante bajada de oro sin explicar hasta reconciliar o fin de ventana; motivo, importe, fecha y condición; sin falsos positivos por gastos conocidos; un nuevo inicio de sesión no prolonga; manual y crafting siguen | §14 |
@@ -314,7 +314,7 @@ Por orden: (1) identidad `buyId`, filas nuevas de `buyLog`, acuse `buyAck` y rec
 
 ## 18. Implementación (PR #165, borrador) y revisión independiente
 
-Rama `claude/integrity-b2a-intent-counters`, PR #165 en borrador. Los flips automáticos siguen bloqueados (#159). No hay subida de versión.
+Rama `claude/integrity-b2a-intent-counters`, PR #165 en borrador. Los flips automáticos siguen bloqueados (#159). Versión del addon: Price Broker Forever **2.14.0** (subida autorizada por el PO el 20-12 20:16, R-04).
 
 **Revisión independiente (primera vuelta): REQUEST CHANGES.** Encontró dos P0 y seis P1, todos corregidos en esta rama.
 
@@ -344,7 +344,7 @@ Rama `claude/integrity-b2a-intent-counters`, PR #165 en borrador. Los flips auto
   - Los textos explican el caso de una carpeta WTF copiada.
 
 **Residuales documentados:**
-- **CARRY_DAYS = 30.** Si un flip lleva más de 30 días sin compras, una caducidad puede volver a autorizar todas sus unidades. La exposición real (posiciones abiertas) se añadirá en B2b. Pendiente de decisión del PO.
+- ~~**CARRY_DAYS = 30.**~~ **Resuelto por la decisión 3 del PO (20-12 20:16):** eliminado. El paso del tiempo nunca vuelve a autorizar una compra automática completa (ver §18.4).
 - **Carpeta WTF copiada a otro ordenador.** Conserva el mismo id de instalación y no se puede distinguir. El límite solo es estricto si compra automáticamente uno de los dos.
 - **Varias regiones en una misma cuenta.** Las filas de la otra región no se confirman nunca y pueden llegar a provocar la pausa por registro lleno.
 - **Volver a una versión anterior de la app.** Una app anterior volvería a crear el índice completo `ix_my_buys_key` y reimportaría las filas que tienen id como filas sin id.
@@ -366,3 +366,17 @@ Informe: `revisiones/B2A_revision_3_final.md` (veredicto **APROBADO CON OBSERVAC
 | P2-3, P2-6, P2-7, P2-8, P2-9 | Documentados como riesgos residuales (P2-3 requiere prueba en el juego; P2-6 `GetServerTime()` y P2-7 consumo por intención desde la app, para B2b). |
 
 Orden de actualización cuando se publique B2a: **primero la app** (o ambas con el juego cerrado); antes de restaurar SavedVariables, abrir la app y dejar que importe.
+
+
+### 18.4 Segundo asesor (R-01..R-07), decisión 3 y cuarta revisión independiente
+
+La conciliación punto por punto (veredicto, evidencia, pruebas y estado) está en `B2A_CONCILIACION_R01_R07.md`. Resumen de lo que cambió en el diseño:
+
+- **Decisión 3 (CARRY_DAYS):** eliminado. Todo lo comprado en un objeto se arrastra a la siguiente intención automática sin límite de tiempo, y la nueva nunca autoriza más que la anterior.
+- **R-01:** una compra de 2.13 abierta durante la migración y respondida «failed» devuelve sus unidades a la base migrada (100 / 60 / 20 → 40 si falla, 20 si llega).
+- **R-02:** solo cuenta como ausencia el tiempo entre dos cargas válidas seguidas (como mucho 24 h de separación).
+- **R-07:** la clave antigua `ix_my_buys_key` se mantiene en todas las filas; dos compras con id iguales al segundo pasan al segundo siguiente libre; `bought_at` = hora de Confirm.
+- **Cuarta revisión (APROBADO CON OBSERVACIONES, 0 P0 / 2 P1 / 11 P2), corregida:**
+  - P1-1: una entrada tuya borrada ya no autoriza flips; el total comprado por objeto (`intentUsed`) solo baja por una compra fallida.
+  - P1-2: un hueco nuevo después de restaurar SavedVariables continúa el incidente que la app reenvía (nunca lo oculta); la app guarda cada incidente abierto por su inicio y suma los distintos.
+  - P2-1, P2-2, P2-3, P2-4, P2-6, P2-7, P2-8, P2-10, P2-11 corregidos; P2-5 (este documento) actualizado; P2-9 (bajar de versión con una compra abierta) queda en la guía de reversión.
