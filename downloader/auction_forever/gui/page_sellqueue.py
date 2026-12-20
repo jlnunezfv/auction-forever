@@ -44,13 +44,13 @@ class SellQueuePage(Page):
                              " or In your bags and choose Add to sell queue.")
         bar = QHBoxLayout()
         remove = QPushButton("Remove selected")
-        remove.clicked.connect(lambda: [self._remove(r, refresh=False)
-                                        for r in self.table.selected()] and self.refresh())
+        remove.clicked.connect(self._remove_selected)
         clear = QPushButton("Clear the queue")
         clear.clicked.connect(self._clear)
         send = QPushButton("Send to Price Broker now", objectName="Primary")
         send.setToolTip("Write the prices and the queue for the addon now (in the game type"
-                        " /reload to load them)")
+                        " /reload to load them). Every change of the queue is also sent by"
+                        " itself a moment after it is saved.")
         send.clicked.connect(self._send)
         self.note = label(muted=True)
         # PO decision 9 (report 45): stored prices are kept, not sent
@@ -74,6 +74,13 @@ class SellQueuePage(Page):
         self.table.set_rows(rows)
         self.note.setText(f"{len(rows)} in the queue" if rows else "")
         self.prices_note.setVisible(any(r.get("price") for r in rows))
+
+    def _remove_selected(self) -> None:
+        rows = self.table.selected()
+        with self.shared.sync.batch():   # one export for them all (report 45 C1)
+            for r in rows:
+                self._remove(r, refresh=False)
+        self.refresh()
 
     def _remove(self, row: dict, refresh: bool = True) -> None:
         self.shared.store.remove_from_sell_queue(self.data.region, row["market"],
@@ -107,8 +114,9 @@ class SellQueuePage(Page):
     def _send(self) -> None:
         settings = self.shared.window.pages.get("settings") if self.shared.window else None
         if settings is not None:
-            settings.send_broker_prices(lambda ok, text: self.note.setText(
-                "Sent: type /reload in the game." if ok else f"Not sent: {text}"))
+            settings.send_broker_prices(lambda ok, text, *_kind: self.note.setText(
+                "Sent: Data.lua written; type /reload in the game to load it." if ok
+                else f"Not sent: {text}"))
 
     def main_table(self):
         return self.table

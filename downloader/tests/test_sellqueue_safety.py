@@ -211,14 +211,15 @@ def test_listed_auction_rows_lead_to_my_auctions_instead_of_the_queue(env):
     assert queue_rows(env.conn) == []
 
 
-def test_the_message_of_the_send_names_where_the_item_went(env):
-    """Review of PR A1, P2-3: the send's message (it comes after the add's)
-    still says which auction house's queue the item went to."""
+def test_the_message_of_the_add_names_where_the_item_went(env):
+    """Review of PR A1, P2-3: the add says which auction house's queue the
+    item went to. Since PR C1 every list is sent by the list synchronisation,
+    whose message ("Your lists are sent...") is about all the lists."""
     kpi(env.conn, 2449, price_24h_80=145, p50=120)
     sh = shared_stub(env, [])
     sh.queue_to_sell(2449, "", 10, market=OTHER)
-    sent = [t for t in sh.said if "Sell queue sent to Price Broker Forever" in t]
-    assert sent and sent[0].startswith("Added to the sell queue of PvP Alliance."), sh.said
+    assert any(t.startswith("Added to the sell queue of PvP Alliance,") for t in sh.said), \
+        sh.said
 
 
 def test_a_stored_price_is_never_put_on_a_rearmed_entry(env):

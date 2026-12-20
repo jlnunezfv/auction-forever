@@ -700,32 +700,53 @@ def today_start() -> int:
 
 
 class WatchlistStore:
-    """Adds, changes and removes watched items (the window's only writes)."""
+    """Adds, changes and removes watched items (the window's only writes).
 
-    def __init__(self, db_path: Path, late=None):
+    Every write returns True when it is saved (committed) and False when it
+    waits in LateWrites (another process was writing): never say "saved"
+    before. A change of a list Price Broker Forever gets (sell queue, buy
+    list, craft list: listsync.py) calls on_lists_saved() once it is saved
+    at once; a late one is reported by LateWrites.done(ok) instead."""
+
+    def __init__(self, db_path: Path, late=None, on_lists_saved=None):
         from .background import LateWrites
 
         self.db_path = Path(db_path)
         # Writes that would make the window wait (a job is writing) are
         # made in the background instead (background.LateWrites).
         self.late = late or LateWrites()
+        self.on_lists_saved = on_lists_saved
 
-    def _write(self, sql: str, args=()) -> None:
+    def _write(self, sql, args=(), what: str = "") -> bool:
+        """One statement, or a list of (sql, args) in one transaction. True
+        when saved now, False when it waits (made later, in order)."""
         from . import background
 
-        if self.late.pending():  # keep the order of the changes
-            self.late.put(self.db_path, sql, args)
-            return
+        statements = sql if isinstance(sql, list) else [(sql, args)]
+        if self.late.pending():  # keep the order of the changes (the one in flight too)
+            self.late.put(self.db_path, sql, args, what)
+            return False
         conn = dbfiles.connect(self.db_path, timeout=background.WINDOW_WRITE_SECONDS)
         try:
             with conn:
-                conn.execute(sql, args)
+                for one_sql, one_args in statements:
+                    conn.execute(one_sql, one_args)
         except sqlite3.OperationalError as exc:
             if not background.is_busy_error(exc):
                 raise
-            self.late.put(self.db_path, sql, args)
+            self.late.put(self.db_path, sql, args, what)
+            return False
         finally:
             conn.close()
+        return True
+
+    def _list_write(self, statements: list, what: str) -> bool:
+        """A change of a list sent to the addon, in one transaction; the
+        export is asked for once it is saved (listsync.py)."""
+        saved = self._write(statements, what=what)
+        if saved and self.on_lists_saved is not None:
+            self.on_lists_saved()
+        return saved
 
     def add_event(self, day: str, label_text: str) -> None:
         """An event (patch, phase...) marked on the item charts (12.8)."""
@@ -755,48 +776,53 @@ class WatchlistStore:
     # -- buy list, purchases and paper trades (Portfolio) -------------------
     def add_shopping(self, region: str, market: str, item_id: int, suffix: str,
                      max_price: int, units: int | None = None, resell: int | None = None,
-                     note: str = "") -> None:
+                     note: str = "") -> bool:
         """Put an item on the buy list sent to the Buy tab of Price Broker Forever.
         Adding it yourself ends an exclusion of the same key (buylist.py)."""
         from . import buylist
-        self._write(buylist.UNEXCLUDE_SQL,
-                    buylist.unexclude_args(region, market, item_id, suffix or ""))
-        self._write("INSERT OR REPLACE INTO my_shopping (region, market, item_id, suffix,"
-                    " max_price, units, resell, note, added_at) VALUES (?,?,?,?,?,?,?,?,?)",
-                    (region, market, item_id, suffix or "", int(max_price),
-                     units, resell, note, int(time.time())))
+        return self._list_write([
+            (buylist.UNEXCLUDE_SQL, buylist.unexclude_args(region, market, item_id,
+                                                           suffix or "")),
+            ("INSERT OR REPLACE INTO my_shopping (region, market, item_id, suffix,"
+             " max_price, units, resell, note, added_at) VALUES (?,?,?,?,?,?,?,?,?)",
+             (region, market, item_id, suffix or "", int(max_price), units, resell, note,
+              int(time.time())))], "an addition to the buy list")
 
-    def remove_shopping(self, region: str, market: str, item_id: int, suffix: str = "") -> None:
+    def remove_shopping(self, region: str, market: str, item_id: int, suffix: str = "") -> bool:
         """Take an entry off the buy list. It means "I no longer want this
         trade": the automatic flip of the same key is excluded (buylist.py,
         report 45 decision 10)."""
         from . import buylist
-        self._write(buylist.EXCLUDE_SQL,
-                    buylist.exclude_args(region, market, item_id, suffix or ""))
-        self._write("DELETE FROM my_shopping WHERE region = ? AND market = ? AND item_id = ?"
-                    " AND suffix = ?", (region, market, item_id, suffix or ""))
+        return self._list_write([
+            (buylist.EXCLUDE_SQL, buylist.exclude_args(region, market, item_id, suffix or "")),
+            ("DELETE FROM my_shopping WHERE region = ? AND market = ? AND item_id = ?"
+             " AND suffix = ?", (region, market, item_id, suffix or ""))],
+            "a removal from the buy list")
 
     # -- sell queue (sellqueue.py), sent to the sell tab of Price Broker Forever
     def add_to_sell_queue(self, region: str, market: str, item_id: int, suffix: str = "",
-                          units: int | None = None) -> None:
+                          units: int | None = None) -> bool:
         """Put an item at the end of the sell queue of `market` (units None =
         all you hold; never a price: the addon decides it live). An item
         already queued is kept as it is, unless it was posted already: then
         it is queued again (sellqueue.ADD_SQL)."""
         from . import sellqueue
-        self._write(sellqueue.ADD_SQL,
-                    sellqueue.add_args(region, market, item_id, suffix, units))
+        return self._list_write([(sellqueue.ADD_SQL,
+                                  sellqueue.add_args(region, market, item_id, suffix, units))],
+                                "an addition to the sell queue")
 
     def remove_from_sell_queue(self, region: str, market: str, item_id: int,
-                               suffix: str = "") -> None:
+                               suffix: str = "") -> bool:
         from . import sellqueue
-        self._write(sellqueue.REMOVE_SQL, (region, market, int(item_id), suffix or ""))
+        return self._list_write([(sellqueue.REMOVE_SQL,
+                                  (region, market, int(item_id), suffix or ""))],
+                                "a removal from the sell queue")
 
-    def save_test_plan(self, row: tuple) -> None:
+    def save_test_plan(self, row: tuple) -> bool:
         """10G.2-B: a test session prepared in the Validation Center
         (testcenter.prepare); the newest one is sent to the game."""
         from . import testcenter
-        self._write(testcenter.PLAN_SQL, row)
+        return self._list_write([(testcenter.PLAN_SQL, row)], "a test session")
 
     # -- 10G.2-C: evidence packages, independent reviews, PO acceptance ----
     def save_evidence_package(self, row: tuple) -> None:
@@ -814,13 +840,13 @@ class WatchlistStore:
         from . import verdicts
         self._write(verdicts.ACCEPTANCE_SQL, args)
 
-    def clear_sell_queue(self, region: str, market: str | None = None) -> None:
+    def clear_sell_queue(self, region: str, market: str | None = None) -> bool:
         """Empty the sell queue (of one market, or of every market)."""
         from . import sellqueue
         if market:
-            self._write(sellqueue.CLEAR_MARKET_SQL, (region, market))
-        else:
-            self._write(sellqueue.CLEAR_SQL, (region,))
+            return self._list_write([(sellqueue.CLEAR_MARKET_SQL, (region, market))],
+                                    "clearing the sell queue")
+        return self._list_write([(sellqueue.CLEAR_SQL, (region,))], "clearing the sell queue")
 
     def add_buy(self, region: str, market: str, item_id: int, suffix: str, quantity: int,
                 unit_price: int, paper: bool = False, target_price: int | None = None,
@@ -834,25 +860,36 @@ class WatchlistStore:
                      1 if paper else 0, target_price, note))
 
     # -- craft list (crafting.py) ---------------------------------------------
-    def set_craft(self, region: str, market: str, recipe_id: int, crafts: int) -> None:
+    def set_craft(self, region: str, market: str, recipe_id: int, crafts: int) -> bool:
         """Craft a recipe this many times (0 = take it off the craft list)."""
         if crafts <= 0:
-            self._write("DELETE FROM craft_queue WHERE region = ? AND market = ? AND"
-                        " recipe_id = ?", (region, market, recipe_id))
-        else:
-            self._write("INSERT OR REPLACE INTO craft_queue (region, market, recipe_id, crafts,"
-                        " added_at) VALUES (?,?,?,?,?)",
-                        (region, market, recipe_id, int(crafts), int(time.time())))
+            return self._list_write([("DELETE FROM craft_queue WHERE region = ? AND market = ?"
+                                      " AND recipe_id = ?", (region, market, recipe_id))],
+                                    "a removal from the craft list")
+        return self._list_write([("INSERT OR REPLACE INTO craft_queue (region, market,"
+                                  " recipe_id, crafts, added_at) VALUES (?,?,?,?,?)",
+                                  (region, market, recipe_id, int(crafts), int(time.time())))],
+                                "a change of the craft list")
 
-    def clear_crafts(self, region: str, market: str) -> None:
-        self._write("DELETE FROM craft_queue WHERE region = ? AND market = ?", (region, market))
+    def clear_crafts(self, region: str, market: str) -> bool:
+        return self._list_write([("DELETE FROM craft_queue WHERE region = ? AND market = ?",
+                                  (region, market))], "clearing the craft list")
 
-    def set_craft_buyers(self, region: str, chars) -> None:
-        """The characters whose Broker Buy tab gets the craft materials (none = all)."""
-        self._write("DELETE FROM craft_buyers WHERE region = ?", (region,))
-        for c in chars:
-            self._write("INSERT OR IGNORE INTO craft_buyers (region, character) VALUES (?, ?)",
-                        (region, str(c)))
+    def set_craft_buyers(self, region: str, chars) -> bool:
+        """The characters whose Broker Buy tab gets the craft materials (none =
+        all). One transaction: an export never sees the list half changed
+        (no buyer would mean every character)."""
+        statements = [("DELETE FROM craft_buyers WHERE region = ?", (region,))]
+        statements += [("INSERT OR IGNORE INTO craft_buyers (region, character) VALUES (?, ?)",
+                        (region, str(c))) for c in chars]
+        return self._list_write(statements, "the craft buyers")
+
+    def settings_changed(self, rev: int) -> bool:
+        """Remember that the settings Data.lua is written with changed
+        (listsync.py): an export made with older settings no longer replaces
+        a newer one."""
+        from . import listsync
+        return self._write(listsync.SETTINGS_SQL, (int(rev),), "the settings revision")
 
     def remove_buy(self, buy_id: int) -> None:
         self._write("DELETE FROM my_buys WHERE id = ?", (buy_id,))

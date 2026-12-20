@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog,
                                QVBoxLayout, QWidget)
 
 from .. import flipbudget, fmt
-
+from .core import saved_text
 from .page import Page
 from .page_item import AlertDialog
 from .page_portfolio import trade
@@ -274,7 +274,11 @@ class OpportunitiesPage(Page):
         return panel
 
     def _budget_changed(self, *_a) -> None:
-        self.prefs["flip_budget"] = self.budget.value() * 10000
+        budget = self.budget.value() * 10000
+        changed = budget != int(self.prefs["flip_budget"] or 0)
+        self.prefs["flip_budget"] = budget
+        if changed:
+            self.shared.settings_changed()   # Data.lua's budget (report 45 C1)
         self.prefs["flip_budget_hours"] = int(self.horizon.currentData() or 0)
         self._pick()
 
@@ -318,13 +322,16 @@ class OpportunitiesPage(Page):
             self.pick_done.setText("Select one or more rows first.")
             return
         region, market = self.data.region, self.shared.ctx.market
-        for r in rows:
-            self.shared.store.add_shopping(region, market, r["item_id"], r.get("suffix") or "",
-                                           int(r["flip_max_buy"]), int(r["pick_units"]),
-                                           int(r["flip_resell"]) if r.get("flip_resell")
-                                           else None, note="budget picker")
+        with self.shared.sync.batch():   # one export for them all (report 45 C1)
+            for r in rows:
+                self.shared.store.add_shopping(region, market, r["item_id"],
+                                               r.get("suffix") or "", int(r["flip_max_buy"]),
+                                               int(r["pick_units"]),
+                                               int(r["flip_resell"]) if r.get("flip_resell")
+                                               else None, note="budget picker")
         self.shared.mark_dirty("portfolio")
-        self.pick_done.setText(f"{len(rows)} added to the buy list (Buy, Buy list).")
+        self.pick_done.setText(f"{len(rows)} added to the buy list (Buy, Buy list)."
+                               f" {saved_text(self.shared.store)}")
 
     def _style(self, row):
         c = colors()

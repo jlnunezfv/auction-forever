@@ -931,5 +931,7 @@ class MainWindow(QMainWindow):
         if hide is not None and hide():
             event.ignore()
             self.hide()
+        elif not self.shared.quit_check(self):   # report 45 C1: pending changes
+            event.ignore()
         else:
             event.accept()

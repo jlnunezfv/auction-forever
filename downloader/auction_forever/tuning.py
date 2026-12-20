@@ -106,6 +106,7 @@ BE = "auction_forever.broker_export"
 SC = "auction_forever.saleclock"
 GL = "auction_forever.goldledger"
 SY = "auction_forever.syncstate"
+LS = "auction_forever.listsync"
 AU = "auction_forever.addonupdate"
 SH2 = "auction_forever.synchealth"
 WM = "auction_forever.wonmails"
@@ -907,6 +908,29 @@ PARAMS: tuple[Param, ...] = (
           " same database, one at a time. A write waits this long for the one going on;"
           " after that it fails and is tried again at the next run. Used by new"
           " connections (restart to apply everywhere).", ((W, "BUSY_SECONDS", 1),)),
+    Param("list_sync_delay_seconds", "work", "Send a changed list to the addon after"
+          " (seconds)", 2.0, "float", 0, 60, "After you change the sell queue, the buy list,"
+          " the craft list or a setting the addon gets (budget, your auction house, Settings),"
+          " the app waits this long, then writes Price Broker Forever's Data.lua once for all"
+          " the changes made meanwhile (a change still being saved is waited for). Type"
+          " /reload in the game to load it.", ((LS, "DELAY_SECONDS", 1),)),
+    Param("list_sync_retry_seconds", "work", "Try a failed send to the addon again after"
+          " (seconds)", 30.0, "float", 5, 3600, "When Data.lua could not be written (the"
+          " game holds the file, the database is busy, the statistics are being prepared),"
+          " the status bar says so and the app tries again this often until it is written.",
+          ((LS, "RETRY_SECONDS", 1),)),
+    Param("list_sync_stale_warn_after", "work", "Say a send to the addon was left out after"
+          " (times in a row)", 3, "int", 1, 100, "An export is left out when another one made"
+          " from newer data (the statistics, another copy of the app) was written meanwhile;"
+          " the app then checks whether your changes are in that file and sends them again if"
+          " not. Left out this many times in a row with your changes still missing, the status"
+          " bar says so and the app tries again only every \"Try a failed send to the addon"
+          " again after\" seconds.", ((LS, "STALE_WARN_AFTER", 1),)),
+    Param("list_sync_quit_wait_seconds", "work", "On Quit, wait for changes being saved up to"
+          " (seconds)", 10.0, "float", 0, 120, "Quitting while a change of yours waits for the"
+          " database (another task is writing) waits this long for it, then writes Data.lua"
+          " once more; what is still not saved or not sent is named and you choose whether to"
+          " quit.", ((LS, "QUIT_WAIT_SECONDS", 1),)),
     Param("log_seconds", "work", "Log line of a running task every (seconds)", 5, "int", 1,
           120, "While a long task runs, the Log page gets a line this often with what it is"
           " doing and for how long.", ((W, "LOG_SECONDS", 1),)),

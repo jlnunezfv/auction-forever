@@ -192,8 +192,11 @@ class SimpleView(QWidget):
 
     def _budget_changed(self, copper: int) -> None:
         if not self._busy:
+            changed = int(copper) != int(self.page.prefs["flip_budget"] or 0)
             self.page.prefs["flip_budget"] = int(copper)
             self.page.shared.mark_dirty("opportunities")
+            if changed:
+                self.page.shared.settings_changed()   # Data.lua's budget (report 45 C1)
 
     def _addons_changed(self, text: str) -> None:
         if self.addons.text() != text:

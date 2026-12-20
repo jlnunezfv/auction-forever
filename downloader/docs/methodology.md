@@ -364,7 +364,8 @@ reads it at the next /reload).
 **Buying in the game** (Broker Buy tab, Price Broker Forever 1.5.0): the buy list (the
 items you add with Add to the buy list, craft reagents and, only when turned on, automatic
 flips) reaches the addon with the
-price data after a download; type /reload in the game to load it. Choosing an item searches
+price data after a download and a moment after every change you make (section 48); type /reload
+in the game to load it. Choosing an item searches
 the auction house by item ID; when that finds nothing (gear with a random suffix such as
 "of the Bandit" has other item keys) the item is looked up by name and each variant listed
 is searched, keeping the listings whose name has the entry's suffix. Each step waits at most
@@ -2909,7 +2910,7 @@ problems (section 41); "no problem detected" is not completeness, and integrity 
 test acceptance
 6Receipt publishedappa Data.lua whose receipt listed the
 run's current revision (publication history). Data.lua is written after a download's
-statistics (or Send to addon), so imported evidence waits for the next price update
+statistics, after a change of your lists or settings (section 48) or with Send to addon, so imported evidence waits for the next price update
 7Receipt loaded by the gameapp, latethe game's own record of
 its next load names the data generation it loaded; the app sees it only after the next save
 and import
@@ -3143,3 +3144,62 @@ Price Broker Forever then says the age is **unknown** ("[?]") and treats it as s
 as fresh. The next statistics run records it. A price file written by an app before this
 version says nothing about scans: Price Broker Forever then shows, as before, when the file was
 written, labelled "exported ... ago".
+
+## 48. Your lists reach the addon: when Data.lua is written (report 45 C1)
+
+Price Broker Forever gets your **sell queue**, **buy list** (with its exclusions),
+**craft list** (with its buyers) and the prepared test session from Data.lua, together with
+the settings they are worked out with (the budget of the budget picker, your auction house and
+everything in Settings, such as the automatic buy list and the flip rules). Every change of any
+of them is written to Data.lua by itself: add, edit, remove, clear and the bulk buttons, and a
+saved Settings change, a new budget or another auction house. The app waits
+2 seconds after a change, then writes Data.lua once for all the
+changes made meanwhile. The Send buttons write the same file with the same function, budget
+included.
+
+**What the app says, and when.** Saved only once the database confirmed the change.
+When another task is writing (a download, the statistics, the addon import), the change
+waits to be saved: it is made in the background in the order you made your changes (a
+later remove never overtakes an earlier add, also while the earlier one is being written), and
+Data.lua is written after it. Sent only once Data.lua was replaced. The app never says the
+game loaded it: the game reads Data.lua only at login or /reload, so it says "type /reload".
+A change that could not be saved (the database stayed busy for five tries) is named in the
+status bar as not saved and not sent: make it again. When Data.lua cannot be written (the game
+holds the file, the statistics are being prepared, the database is busy), the status bar and
+Settings say "Saved in the app; NOT sent" with the reason, the previous file stays as it was, and
+the app tries again every 30 seconds until it is written.
+
+**An old export never replaces a newer one.** Three writers can write Data.lua: the window,
+the statistics run (a separate process, which keeps the settings it started with to the end) and a
+second copy of the app. Every export carries a stamp: the revision of the lists (raised by the
+database itself with every change, whoever makes it), the revision of the settings it was made
+with, and the revision of the statistics it reads (a count of their publications, raised each
+time new statistics are published: a counter, not the clock, so setting the computer's clock
+back never makes newer statistics look older). It reads its stamp first and then
+the data, in one read transaction. Right before the file is replaced it takes the write lock of
+the database (a lock between processes), compares its stamp with the one of the last Data.lua
+written (and its settings revision with the newest one saved) and, if any part is older, leaves
+the newer file in place and writes nothing; otherwise
+it replaces the file and records its stamp (and the next generation) in the same transaction.
+A process reads the settings revision before it loads its settings and keeps it with them
+(the window, a statistics run it starts, the console mode): a change saved meanwhile makes that
+process's exports count as older, never newer. An export whose settings revision is unknown
+counts as the oldest.
+So a statistics run that started before you changed a setting cannot overwrite the Data.lua
+written with the new setting; the window then writes the run's new statistics with the new
+settings itself. The stamp is also in Data.lua (exportRev).
+
+**When the window's export is left out.** It then checks whether the newer file already
+holds your changes: if so, the status bar says your lists are sent (with the time that file was
+written); if not, it sends again. Left out 3 times in a row with
+your changes still missing, the status bar says "NOT sent to the addon yet" and the app tries
+again every 30 seconds. Quit says "NOT sent" when its last export
+was left out and Data.lua still misses something.
+
+**Quitting.** Quit waits up to 10 seconds for changes
+still waiting to be saved and writes Data.lua once more if it misses anything; what is still not
+saved or not sent is named and you choose whether to quit. Changes saved but not sent are sent
+when the app starts again.
+
+Not covered yet (later work): whether the game has loaded a given Data.lua (it can only be
+seen after its next save and import), and the state of each entry in the game.

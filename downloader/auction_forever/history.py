@@ -309,6 +309,10 @@ class HistoryDB:
         self._migrate()
         self.conn.commit()
         migrations.apply(self.conn)
+        # report 45 C1: the revision of the lists sent to the addon (listsync.py)
+        from . import listsync
+        listsync.ensure_schema(self.conn)
+        self.conn.commit()
 
     @property
     def _main_schema(self) -> str:
@@ -882,8 +886,12 @@ class HistoryDB:
         """Refresh the per item selling statistics (see kpis.py).
         progress(done, total, text) tells how far it got (see kpis.compute_kpis)."""
         from . import kpis
+        from . import listsync
         written = kpis.compute_kpis(self.conn, region, progress=progress)
-        self.set_meta("kpis_v2_computed_at", str(int(datetime.now().timestamp())))
+        with self._tx():
+            self.conn.execute("INSERT OR REPLACE INTO meta VALUES ('kpis_v2_computed_at', ?)",
+                              (str(int(datetime.now().timestamp())),))
+            listsync.bump_stats(self.conn)   # report 45 C1: a counter, not the clock
         return written
 
     def needs_kpis(self) -> bool:

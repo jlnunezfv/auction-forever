@@ -32,7 +32,8 @@ SKIP_TABLES = ("meta", "kpi_rollup_state", "auction_reopenings", "lifecycle_base
                "tc_package", "tc_review", "tc_acceptance",
                "sync_import_log", "sync_publish_log",   # 10G.2-D: additive history
                "my_won_mails",   # 10G.4-B: purchase evidence, read by no statistic or export
-               "buy_exclusions")  # report 45 B1: additive, empty in this story (no removal)
+               "buy_exclusions",  # report 45 B1: additive, empty in this story (no removal)
+               "list_sync")   # report 45 C1: revisions of the lists and of Data.lua written
 SKIP_COLUMNS = ("computed_at", "download_seconds", "changed_at", "started_at", "published_at",
                 "available_at")
 # item_kpis columns added after the golden commit (additive, report 44: the

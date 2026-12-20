@@ -443,8 +443,11 @@ def test_the_remove_messages_say_the_flip_stays_away(monkeypatch):
     PortfolioPage._clear_shopping(page)
     assert len(asked) == 2 and all(buylist.exclusion_note() in t for t in asked)
     info: list = []
-    page = NS(shared=NS(store=NS(remove_shopping=lambda *a: None)), data=NS(region=REGION),
-              shop_info=NS(setText=info.append), refresh=lambda: None)
+    from contextlib import nullcontext
+    page = NS(shared=NS(store=NS(remove_shopping=lambda *a: None,
+                                 late=NS(pending=lambda: 0)),
+                        sync=NS(batch=nullcontext)),
+              data=NS(region=REGION), shop_info=NS(setText=info.append), refresh=lambda: None)
     PortfolioPage._remove_entries(page, rows)
     assert buylist.exclusion_note() in info[0]
 

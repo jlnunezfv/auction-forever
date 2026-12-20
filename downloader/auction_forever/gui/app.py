@@ -14,7 +14,7 @@ from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QSystemTrayIcon
 
 from .. import (addonjob, background, backup, compact, dbfiles, fmt, freshness,
-                homehouse, statsjob)
+                homehouse, listsync, statsjob)
 from .. import settings as settings_paths
 from .. import tuning
 from ..background import JobProcess, Runner, WorkGate
@@ -59,7 +59,10 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
     app.setWindowIcon(icon)
 
     state = {}
-    state["cfg"], state["problems"] = load_valid_config(cfg_file)
+    # report 45 C1: the settings revision is read before the settings and kept
+    # with them (listsync.load_settings)
+    state["cfg"], state["problems"], settings_rev = listsync.load_settings(
+        load_valid_config, cfg_file, lambda c: c.data_path(base) / "history.db")
     cfg = state["cfg"]
     # Three independent background jobs, each in its own process
     # (background.py): downloads, statistics, addon import.
@@ -87,7 +90,7 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
     apply_theme(app, prefs["theme"])
 
     tray_ok = QSystemTrayIcon.isSystemTrayAvailable()
-    shared = Shared(db_path, prefs, region=cfg.region)
+    shared = Shared(db_path, prefs, region=cfg.region, settings_rev=settings_rev)
     logging.getLogger("auction_forever").addHandler(UiLogHandler(shared))  # the Log page
     shared.wowhead_seconds = cfg.wowhead_seconds
     window: MainWindow | None = None
@@ -123,6 +126,10 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
         state["cfg"] = new_cfg
         state["problems"] = []
         tuning.apply(new_cfg.analysis)
+        # report 45 C1: Data.lua is written with these settings now; an export
+        # made with the ones before (a statistics run started earlier) never
+        # replaces it
+        shared.settings_changed()
         shared.set_log_seconds(background.LOG_SECONDS)
         scheduler.reload(make_downloader(new_cfg), new_cfg.interval_minutes)
         shared.wowhead_seconds = new_cfg.wowhead_seconds
@@ -258,8 +265,12 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
             report(text, done, total)
 
     def stats_work(cancel):
+        # report 45 C1: the revision first, then the settings (a change saved in
+        # between makes the run's export older, never newer, than it is)
+        settings_rev = shared.sync.settings_rev
         return stats_job.run({"db_path": str(db_path), "cfg": state["cfg"],
-                              "base_dir": str(base)}, progress=stats_progress, cancel=cancel)
+                              "base_dir": str(base), "settings_rev": settings_rev},
+                             progress=stats_progress, cancel=cancel)
 
     def stats_done(result, error: str) -> None:
         report = stats_state["report"]
@@ -277,6 +288,9 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
         status(result.text())
         if result.more_pending:
             runners["stats"].request()
+        # report 45 C1: its export may have been left out (settings changed
+        # meanwhile) or have failed: the window sends what Data.lua misses
+        shared.sync.check()
         shared.data_changed.emit()  # the new statistics are published: read them again
         notify_flips_and_alerts()
 
@@ -369,6 +383,7 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
             broker_imported()
             shared.mark_dirty("crafting")
             shared.mark_dirty("shuffle")
+        shared.sync.check()   # the import changed a list (report 45 C1): send it
         if getattr(result, "note_line", ""):
             shared.add_log(f"{time.strftime('%H:%M:%S')}  {result.note_line}")
         if getattr(result, "tsm_line", ""):
@@ -549,6 +564,9 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
             job.stop()
 
     def quit_app():
+        # report 45 C1: changes still being saved or not sent yet: flush or ask
+        if not shared.quit_check(window):
+            return
         stop_background()
         if shared.crawler is not None:
             shared.crawler.stop()
@@ -736,6 +754,7 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
     def backfilled(fixed) -> None:
         if fixed:
             shared.data_changed.emit()
+        shared.sync.check()   # changes saved before the last quit and not sent
         # Statistics left by a download that was stopped, or never computed.
         runners["stats"].request()
 

@@ -22,6 +22,7 @@ statistics from item_kpis (Formulas & methodology (methodology.py)).
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import math
@@ -33,7 +34,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import decisionjournal, luacheck, markets, selltiming, synchealth, testcenter
+from . import decisionjournal, listsync, luacheck, markets, selltiming, synchealth, testcenter
 from . import sellmodel as sm
 from .suffixes import BONUS_SUFFIXES
 
@@ -131,6 +132,7 @@ class ExportResult:
     items: int
     generated_at: int
     constants: int = 0   # different values in Data.lua (the game refuses > 262,143)
+    stamp: listsync.Stamp | None = None   # what it was made from (report 45 C1)
 
     def text(self) -> str:
         when = time.strftime("%Y-%m-%d %H:%M", time.localtime(self.generated_at))
@@ -322,8 +324,10 @@ def flip_target_settings() -> dict:
 
 
 def collect(conn: sqlite3.Connection, region: str, preferred_home: str = "",
-            now: float | None = None, budget: int = 0) -> dict:
-    """Everything Data.lua holds, as a dict."""
+            now: float | None = None, budget: int = 0, prune: bool = True) -> dict:
+    """Everything Data.lua holds, as a dict. prune=False: the sell queue's
+    posted entries are left out without being deleted (export() prunes them
+    before its read transaction)."""
     now = int(now or time.time())   # one data generation (generatedAt, sync.gen)
     cols = ", ".join(c for _, c in FIELDS)
     by_market: dict[str, dict] = {}
@@ -385,7 +389,7 @@ def collect(conn: sqlite3.Connection, region: str, preferred_home: str = "",
         # net, profit and expected gold the addon works out
         "cut": {"faction": float(sm.CUT_FACTION), "neutral": float(sm.CUT_NEUTRAL)},
         "craftFloor": craft_floor(conn, region, home_market(conn, region, preferred_home)),
-        "sellQueue": sell_queue(conn, region),
+        "sellQueue": sell_queue(conn, region, prune),
         # Broker Buy header: the budget of the budget picker (Buy, Flips)
         "budget": max(0, int(budget or 0)),
         # PR 6 (decision journal): the app writing this file (each market
@@ -439,18 +443,25 @@ def _journal_part(fn, conn, region, empty):
         return empty
 
 
-def sell_queue(conn: sqlite3.Connection, region: str) -> list[dict]:
-    """The sell queue (sellqueue.py), in order; posted entries are taken off first."""
+def sell_queue(conn: sqlite3.Connection, region: str, prune: bool = True) -> list[dict]:
+    """The sell queue (sellqueue.py), in order; posted entries are taken off
+    first (prune) and never sent."""
     from . import sellqueue
-    try:
-        sellqueue.prune_posted(conn, region)
-    except sqlite3.Error as exc:   # read-only or busy: send it as it is
-        log.warning("The sell queue could not be pruned: %s", exc)
+    if prune:
+        _prune_queue(conn, region)
     try:
         return sellqueue.export_entries(conn, region)
     except sqlite3.Error as exc:
         log.warning("The sell queue could not be read: %s", exc)
         return []
+
+
+def _prune_queue(conn: sqlite3.Connection, region: str) -> None:
+    from . import sellqueue
+    try:
+        sellqueue.prune_posted(conn, region)
+    except sqlite3.Error as exc:   # read-only or busy: the posted entries are left out
+        log.info("The sell queue could not be pruned: %s", exc)
 
 
 def craft_floor(conn: sqlite3.Connection, region: str, market: str) -> dict:
@@ -518,6 +529,9 @@ def to_lua(data: dict) -> str:
         "PriceBrokerForever_AppData = {",
         f"  formatVersion = {data['formatVersion']},",
         f"  generatedAt = {data['generatedAt']},",
+        # report 45 C1 (listsync.py): what this file was made from
+        *([f"  exportRev = {{ lists = {int(r['lists'])}, settings = {int(r['settings'])},"
+           f" stats = {int(r['stats'])} }},"] if (r := data.get("exportRev")) else []),
         *(["  snapshotTimes = true,"] if data.get("snapshotTimes") else []),
         f"  region = {_lua_string(data['region'])},",
         f"  homeMarket = {_lua_string(data['homeMarket'])},",
@@ -657,10 +671,24 @@ def _write_atomic(path: Path, text: str) -> None:
         raise
 
 
-def write(folder: Path, data: dict) -> int:
+def _write_temp(path: Path, text: str) -> str:
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=path.name, suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(text)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+    return tmp
+
+
+def write(folder: Path, data: dict, guard=None) -> int:
     """Writes the .toc and Data.lua into `folder` (created if needed). Only
     these two files are written; nothing else in the folder is touched.
-    Returns the number of different values in Data.lua (luacheck)."""
+    Both are written aside first; guard() (listsync.commit_guard) is held
+    while they replace the old ones (Data.lua last), so the check that no
+    newer file was written and the replacement are one step between
+    processes. Returns the number of different values in Data.lua (luacheck)."""
     problem = check_folder(folder)
     if problem:
         raise ExportError(problem)
@@ -673,18 +701,47 @@ def write(folder: Path, data: dict) -> int:
         raise ExportError("The new prices were not written (the game could not load them),"
                           " so the game keeps the last good file: " + checked.problem)
     folder.mkdir(exist_ok=True)
-    _write_atomic(folder / "Data.lua", text)
-    _write_atomic(folder / f"{DATA_ADDON}.toc",
-                  toc_text(interface_of(folder.parent), data["generatedAt"]))
+    toc = folder / f"{DATA_ADDON}.toc"
+    temps = [_write_temp(folder / "Data.lua", text)]
+    try:
+        temps.append(_write_temp(toc, toc_text(interface_of(folder.parent),
+                                               data["generatedAt"])))
+        with (guard() if guard is not None else contextlib.nullcontext()):
+            os.replace(temps[1], toc)
+            os.replace(temps[0], folder / "Data.lua")
+    finally:
+        for tmp in temps:
+            Path(tmp).unlink(missing_ok=True)
     return checked.constants
 
 
 def export(conn: sqlite3.Connection, region: str, folder: Path | None,
-           preferred_home: str = "", now: float | None = None, budget: int = 0) -> ExportResult:
+           preferred_home: str = "", now: float | None = None, budget: int = 0,
+           settings_rev: int | None = None) -> ExportResult:
+    """Writes Data.lua: the one export function of the app (statistics job,
+    Send buttons, every change of a list or setting: listsync.py).
+
+    settings_rev: the revision of the settings this process works with (None:
+    the newest recorded). The stamp is read first, then the data, in one read
+    transaction; the file is replaced only if no Data.lua made from newer
+    inputs was written meanwhile (listsync.StaleExport otherwise: the newer
+    file is kept, nothing is recorded as failed)."""
     problem = check_folder(folder)
     if problem:
         raise ExportError(problem)
-    data = collect(conn, region, preferred_home, now, budget)
+    _prune_queue(conn, region)   # a write: before the read transaction
+    began = not conn.in_transaction
+    if began:
+        conn.execute("BEGIN")
+    try:
+        stamp = listsync.read_stamp(conn, settings_rev)
+        data = collect(conn, region, preferred_home, now, budget, prune=False)
+    finally:
+        if began and conn.in_transaction:
+            conn.commit()
+    if stamp is not None:
+        data["exportRev"] = {"lists": stamp.lists, "settings": stamp.settings,
+                             "stats": stamp.stats}
     if not data["markets"]:
         # Never replace good prices with an empty file.
         raise ExportError("There are no selling statistics yet (they are computed after a"
@@ -692,8 +749,11 @@ def export(conn: sqlite3.Connection, region: str, folder: Path | None,
                           " The prices are sent by themselves once they are ready; the"
                           " previous prices, if any, are kept.")
     try:
-        constants = write(folder, data)
-    except (ExportError, OSError) as exc:
+        constants = write(folder, data, lambda: listsync.commit_guard(conn, stamp))
+    except listsync.StaleExport as exc:
+        log.info("Price Broker Forever: Data.lua not replaced: %s", exc)
+        raise
+    except (ExportError, OSError, sqlite3.Error) as exc:
         synchealth.record_publication(conn, data, str(exc) or type(exc).__name__)
         raise
     synchealth.record_publication(conn, data)   # 10G.2-D: state 6 is observed here
@@ -706,7 +766,8 @@ def export(conn: sqlite3.Connection, region: str, folder: Path | None,
                 for m in data["markets"].values())
     log.info("Price Broker Forever: %d items in %d markets written to %s (%d of %d Lua values)",
              items, len(data["markets"]), folder, constants, luacheck.MAX_CONSTANTS)
-    return ExportResult(folder, len(data["markets"]), items, data["generatedAt"], constants)
+    return ExportResult(folder, len(data["markets"]), items, data["generatedAt"], constants,
+                        stamp)
 
 
 def journal(conn: sqlite3.Connection, region: str, now: float | None = None) -> int:
@@ -826,16 +887,23 @@ def status_text(info: dict) -> str:
 
 
 def export_after_download(conn: sqlite3.Connection, cfg, base: Path | None,
-                          data_dir: Path) -> ExportResult | None:
+                          data_dir: Path, settings_rev: int | None = None) -> ExportResult | None:
     """Called after the statistics of a download are computed. Never raises:
-    a problem is logged and remembered for the Settings page."""
+    a problem is logged and remembered for the Settings page. settings_rev:
+    the revision of the settings the run started with (a change made in the
+    window meanwhile makes this export older: it is left out, and the window
+    sends the new statistics with the new settings)."""
     if not getattr(cfg, "broker_enabled", True):
         return None
     folder = data_folder(cfg.broker_data_path, cfg.wow_addons_path)
     if folder is None:
         return None  # not set up: nothing to do, not an error
     try:
-        result = export(conn, cfg.region, folder, preferred_home(base), budget=flip_budget(base))
+        result = export(conn, cfg.region, folder, preferred_home(base), budget=flip_budget(base),
+                        settings_rev=settings_rev)
+    except listsync.StaleExport as exc:   # not a failure: a newer file is there
+        log.info("Price Broker Forever: %s", exc)
+        return None
     except (ExportError, OSError, sqlite3.Error) as exc:
         log.warning("Price Broker Forever: prices not written: %s", exc)
         save_status(data_dir, None, str(exc))

@@ -446,17 +446,27 @@ class Runner:
 # -- writes of the window -------------------------------------------------------
 class LateWrites:
     """Writes the window could not make at once (another process was writing):
-    made in one background thread, in order, waiting as long as needed, then
-    done() is called (in that thread)."""
+    made in one background thread, in order, waiting as long as needed.
+
+    pending() counts every write not finished yet, the one the thread is
+    making included (report 45, independent review 2.4: a write taken off the
+    queue is still pending, so a later change cannot overtake it). Once the
+    queue is empty, done(ok) is called (in that thread): ok is False when a
+    write of the batch was given up (the database stayed busy for 5 tries, or
+    another error); what it was is kept in failures() until taken."""
 
     def __init__(self, done: Callable | None = None):
-        self.done = done or (lambda: None)
+        self.done = done or (lambda _ok: None)
         self._queue: queue.Queue = queue.Queue()
         self._thread: threading.Thread | None = None
         self._lock = threading.Lock()
+        self._failed: list[str] = []
+        self._batch_ok = True
 
-    def put(self, db_path, sql: str, args=()) -> None:
-        self._queue.put((db_path, sql, args))
+    def put(self, db_path, sql, args=(), what: str = "") -> None:
+        """One write: `sql` with `args`, or a list of (sql, args) made in one
+        transaction. `what` names it if it fails ("a sell queue change")."""
+        self._queue.put((db_path, sql, args, what))
         with self._lock:
             if self._thread is None or not self._thread.is_alive():
                 self._thread = threading.Thread(target=self._loop, name="late-writes",
@@ -464,52 +474,74 @@ class LateWrites:
                 self._thread.start()
 
     def pending(self) -> int:
-        return self._queue.qsize()
+        """Writes queued or being made (not finished)."""
+        return self._queue.unfinished_tasks
+
+    def failures(self, take: bool = True) -> list[str]:
+        """What the writes given up were (oldest first); taken unless take=False."""
+        with self._lock:
+            out = list(self._failed)
+            if take:
+                self._failed.clear()
+        return out
 
     def wait(self, timeout: float = 10) -> bool:
-        """For tests: True once everything queued was written."""
+        """True once everything queued was written (or given up)."""
         end = time.monotonic() + timeout
         while time.monotonic() < end:
             if self._queue.unfinished_tasks == 0:
                 return True
             time.sleep(0.02)
+        return self._queue.unfinished_tasks == 0
+
+    def _write(self, db_path, sql, args) -> bool:
+        import sqlite3
+
+        statements = sql if isinstance(sql, list) else [(sql, args)]
+        for _attempt in range(5):
+            try:
+                from . import dbfiles  # addon.db: your lists
+                conn = dbfiles.connect(db_path, timeout=BUSY_SECONDS)
+                try:
+                    with conn:
+                        for one_sql, one_args in statements:
+                            conn.execute(one_sql, one_args)
+                finally:
+                    conn.close()
+                return True
+            except sqlite3.OperationalError as exc:
+                if not is_busy_error(exc):
+                    raise
+                log.info("A change of yours waits for the database (%s)", exc)
+        log.warning("A change of yours could not be saved: the database stayed busy")
         return False
 
     def _loop(self) -> None:
-        import sqlite3
-
         while True:
             try:
-                db_path, sql, args = self._queue.get(timeout=5)
+                db_path, sql, args, what = self._queue.get(timeout=5)
             except queue.Empty:
                 return
             try:
-                for attempt in range(5):
-                    try:
-                        from . import dbfiles  # addon.db: your lists
-                        conn = dbfiles.connect(db_path, timeout=BUSY_SECONDS)
-                        try:
-                            with conn:
-                                conn.execute(sql, args)
-                        finally:
-                            conn.close()
-                        break
-                    except sqlite3.OperationalError as exc:
-                        if "locked" not in str(exc) and "busy" not in str(exc):
-                            raise
-                        log.info("A change of yours waits for the database (%s)", exc)
-                else:
-                    log.warning("A change of yours could not be saved: the database stayed"
-                                " busy")
-                if self._queue.qsize() == 0:
-                    try:
-                        self.done()
-                    except Exception:
-                        log.exception("After a late write")
+                ok = self._write(db_path, sql, args)
             except Exception:
                 log.exception("A change of yours could not be saved")
-            finally:
-                self._queue.task_done()
+                ok = False
+            with self._lock:
+                if not ok:
+                    self._failed.append(what or "a change")
+                    self._batch_ok = False
+                batch_ok = self._batch_ok
+            # finished before done() runs: pending() inside done() is 0 when
+            # nothing else waits
+            self._queue.task_done()
+            if self._queue.unfinished_tasks == 0:
+                with self._lock:
+                    self._batch_ok = True
+                try:
+                    self.done(batch_ok)
+                except Exception:
+                    log.exception("After a late write")
 
 
 def is_busy_error(exc: BaseException) -> bool:

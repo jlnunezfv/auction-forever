@@ -18,7 +18,7 @@ from PySide6.QtWidgets import (QAbstractButton, QButtonGroup, QCheckBox, QComboB
                                QLabel, QLayout, QLineEdit, QMessageBox, QPushButton, QScrollArea,
                                QSpinBox, QStackedWidget, QTabWidget, QVBoxLayout, QWidget)
 
-from .. import addon_install, broker_export, datamove, dbfiles, ingame, tuning
+from .. import addon_install, broker_export, datamove, dbfiles, ingame, listsync, tuning
 from ..config import FACTIONS, HELP, NESTED_HELP, REGIONS, RULESET_TYPES, WOWHEAD_MIN_SECONDS
 from .page import Page
 from .settings_analysis import DOT, AnalysisTab, matches
@@ -564,55 +564,88 @@ class SettingsPage(Page):
 
     def send_broker_prices(self, on_done=None) -> None:
         """Write the prices and the buy and craft lists for Price Broker Forever;
-        on_done(ok, text) when it ends (or cannot start)."""
-        tell = on_done or (lambda _ok, _text: None)
+        on_done(ok, text, kind) when it ends (or cannot start). The one export
+        of the window: the Send buttons and every change of a list or setting
+        (listsync.py) come here, always with the budget of the budget picker.
+        kind (listsync): written, stale (a newer Data.lua is there), stale_settings,
+        busy (try again later), setup (folder) or failed."""
+        tell = on_done or (lambda *_a: None)
+        job = self._export_job()
+        if isinstance(job, tuple):
+            tell(*job)
+            return
+        self.broker_status.setText("Writing the prices...")
+
+        def done(result):
+            self._show_broker()
+            ok, text, _kind = result
+            if not ok:
+                self.broker_status.setText("Not sent: " + text)
+            tell(*result)
+
+        def broke(message):
+            self.broker_status.setText(message)
+            tell(False, message, listsync.FAILED)
+
+        self.shared.run_task("Sending prices to Price Broker Forever", job, done, broke,
+                             text="writing the prices")
+
+    def export_now(self) -> tuple:
+        """send_broker_prices on this thread, for the last export before the
+        app quits: (ok, text, kind)."""
+        job = self._export_job()
+        if isinstance(job, tuple):
+            return job
+        result = job(None)
+        self._show_broker()
+        return result
+
+    def _export_job(self):
+        """work(report) -> (ok, text, kind) for the current settings, or
+        (False, problem, kind) when it cannot start."""
         folder = self._broker_folder()
         problem = broker_export.check_folder(folder)
         if problem:
             self.broker_status.setText(problem)
-            tell(False, problem)
-            return
+            return False, problem, listsync.SETUP
         if self.shared.busy("Preparing the database"):
-            tell(False, "the app is still preparing the database; the addon gets the data by"
-                        " itself when it finishes.")
             self.broker_status.setText(
                 "The app is still preparing the database (see the status bar): the selling"
                 " statistics are being computed. The prices are sent to the addon by"
                 " themselves when it finishes.")
-            return
+            return (False, "the app is still preparing the database; the addon gets the data by"
+                           " itself when it finishes.", listsync.BUSY)
         get = self.shared.actions.get("config")
         region = get().region if get else "eu"
         home = self.prefs["home_market"]
+        try:   # report 45 F3: every export of the window keeps the budget
+            budget = int(self.prefs["flip_budget"] or 0)
+        except (KeyError, TypeError, ValueError):
+            budget = 0
+        sync = getattr(self.shared, "sync", None)
+        # read here, on the window's thread, before the export reads anything
+        settings_rev = sync.settings_rev if sync is not None else None
         db_path = self.data.db_path
-        self.broker_status.setText("Writing the prices...")
 
         def work(_report):
             import sqlite3
             try:
                 conn = dbfiles.connect_ro(db_path, timeout=30)
                 try:
-                    result = broker_export.export(conn, region, folder, home)
+                    result = broker_export.export(conn, region, folder, home, budget=budget,
+                                                  settings_rev=settings_rev)
                 finally:
                     conn.close()
+            except listsync.StaleExport as exc:   # not a failure: a newer file is there
+                if exc.settings:
+                    return False, str(exc), listsync.STALE_SETTINGS
+                return False, str(exc), listsync.STALE
             except (broker_export.ExportError, OSError, sqlite3.Error) as exc:
                 broker_export.save_status(db_path.parent, None, str(exc))
-                return False, str(exc)
+                return False, str(exc), listsync.FAILED
             broker_export.save_status(db_path.parent, result)
-            return True, result.text()
-
-        def done(result):
-            self._show_broker()
-            ok, text = result
-            if not ok:
-                self.broker_status.setText("Not sent: " + text)
-            tell(ok, text)
-
-        def broke(message):
-            self.broker_status.setText(message)
-            tell(False, message)
-
-        self.shared.run_task("Sending prices to Price Broker Forever", work, done, broke,
-                             text="writing the prices")
+            return True, result.text(), listsync.WRITTEN
+        return work
 
     def check_broker(self) -> None:
         """Like the scanner's button: installed version, newest version, update?"""
@@ -1037,8 +1070,11 @@ class SettingsPage(Page):
 
     def _home_market_picked(self, _index=None) -> None:
         market = self.home_market.currentData() or ""
+        changed = market != (self.prefs["home_market"] or "")
         self.prefs["home_market"] = market
         self.shared.set_context(market or self.data.home_market())
+        if changed and hasattr(self.shared, "settings_changed"):
+            self.shared.settings_changed()   # Data.lua's homeMarket (report 45 C1)
 
     def values(self, cfg):
         """A copy of cfg with the values of the form."""
