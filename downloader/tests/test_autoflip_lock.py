@@ -191,6 +191,27 @@ def test_your_entries_crafting_and_accepted_flips_are_still_sent(env, settings_o
     assert sorted((r["itemID"], r["source"]) for r in rows) == [(12, "list"), (13, "list")]
 
 
+def test_crafting_reagents_still_go_through_the_plan(env, settings_on, monkeypatch):
+    from auction_forever import crafting
+    craft = {"market": HOME, "itemID": 20, "suffix": "", "maxPrice": 50, "units": 8,
+             "resell": None, "source": "craft"}
+    monkeypatch.setattr(crafting, "shopping_entries", lambda conn, region: ([dict(craft)], []))
+    now = now_flip(env, now=1_797_700_000)
+    rows = be.shopping(env.conn, REGION, HOME, now)
+    assert [(r["itemID"], r["source"]) for r in rows] == [(20, "craft")]
+
+
+def test_the_budget_picker_still_reaches_the_game(env, tmp_path, settings_on):
+    """The manual budget picker (Buy, Flips) only sets the Broker Buy header
+    budget; it is written as before and adds no automatic entry."""
+    folder = addons(tmp_path) / be.DATA_ADDON
+    folder.mkdir()
+    now = now_flip(env)
+    be.export(env.conn, REGION, folder, HOME, now=now, budget=123456)
+    lua = (folder / "Data.lua").read_text()
+    assert "  budget = 123456," in lua.splitlines() and lua_flips(lua) == 0
+
+
 def test_an_automatic_entry_is_never_turned_into_your_own(env, settings_on):
     """Nothing copies a held-back automatic flip into your buy list: it stays
     a held-back flip, and my_shopping only has what you added."""
@@ -214,10 +235,14 @@ def test_settings_show_the_option_disabled_with_the_reason():
         w = tab.editors["flip_auto_buy_list"]
         assert w.isEnabled() is False
         texts = [lb.text() for lb in tab.findChildren(QLabel) if lb.objectName() == "autoflip_locked"]
-        assert texts == [autoflip_lock.LOCKED_TEXT]
-        tab.set_values({"flip_auto_buy_list": True})
-        assert tab.values()["flip_auto_buy_list"] is True    # the stored value is kept
-        assert tab.editors["flip_auto_budget"].isEnabled()   # the rest stays editable
+        assert texts[0] == autoflip_lock.LOCKED_TEXT and len(texts) == 3
+        assert not tab.editors["flip_auto_budget"].isEnabled()     # inert while locked
+        assert not tab.editors["flip_auto_max_age"].isEnabled()
+        assert "flip_auto_buy_list" not in tab.notes   # no "turn that check on to use it"
+        tab.set_values({"flip_auto_buy_list": True, "flip_auto_budget": 5000})
+        vals = tab.values()
+        assert vals["flip_auto_buy_list"] is True and vals["flip_auto_budget"] == 5000  # kept
+        assert tab.editors["flip_exclude_days"].isEnabled()   # the rest stays editable
     finally:
         tab.deleteLater()
         app.processEvents()

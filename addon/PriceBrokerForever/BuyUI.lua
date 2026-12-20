@@ -975,7 +975,8 @@ function BuyUI:Refresh()
         local itemAuction = s.state == "done" and s.isCommodity == false and Buy.CheapestItemAuction(s) or nil
         local base = s.state == "done" and not p and not locked and
             ((s.isCommodity == true and #s.auctions > 0) or itemAuction ~= nil)
-        local problem = base and (BuyUI.QtyProblem(s, d.qty:GetText()) or Buy.AutoBlocked(s.entry, now)) or nil
+        -- report 45 §18 lock / review R-02 age first: the reason shown even with no quantity yet
+        local problem = Buy.AutoBlocked(s.entry, now) or (base and BuyUI.QtyProblem(s, d.qty:GetText())) or nil
         d.buy:SetEnabled(base and not problem)
         d.buy:SetText("Ask price")
         local show = { buy = true, hint = true }

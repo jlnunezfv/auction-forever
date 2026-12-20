@@ -93,7 +93,33 @@ class ConfirmTest(LockCase):
         self.assertEqual(self.refused_codes()[-1], "autoLocked")
 
 
+class ItemAuctionTest(LockCase):
+    def test_an_item_auction_is_locked_too(self):
+        """Non-commodity auctions (PlaceBid) go through the same check."""
+        self.scan_age(10 * 60)
+        self.lua.execute("Mock.commodity[2589] = false")
+        e = self.select(2589, "flip")
+        self.assertEqual(self.buy.AutoBlocked(e)[0], self.buy.LOCKED_TEXT)
+        self.buy.current.state, self.buy.current.isCommodity = "done", False
+        ok, msg = self.buy.Start(self.buy, "1")
+        self.assertFalse(ok)
+        self.assertEqual(msg, self.buy.LOCKED_TEXT)
+        self.assertEqual(self.steps(), [])
+
+
 class NotAffectedTest(LockCase):
+    def test_your_own_entry_confirms_with_the_lock_on(self):
+        self.scan_age(10 * 60)
+        self.select(2592, "list")
+        self.lua.execute("Mock.results[2592] = { { unitPrice = 800, quantity = 40 } }")
+        self.lua.execute('Mock.FireEvent("COMMODITY_SEARCH_RESULTS_UPDATED", 2592)')
+        ok, msg = self.buy.Start(self.buy, "1")
+        self.assertTrue(ok, msg)
+        self.quote(800, 1)
+        ok, msg = self.buy.Confirm(self.buy)
+        self.assertTrue(ok, msg)
+        self.assertIn("confirm", self.steps())
+
     def test_your_own_entry_still_buys(self):
         self.scan_age(10 * 60)
         self.select(2592, "list")                            # Wool Cloth, added by you

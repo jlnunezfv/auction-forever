@@ -9,6 +9,13 @@ Buy, Sell and Auctions:
   added in the app and the reagents of your craft list) and buys them only
   at or under their price limit.
 
+**Automatic flips are locked for now** (report 45 §18, product owner
+decision of 20 Dec 2026): the app no longer sends them, and an automatic entry
+of an older Data.lua still loaded shows **LOCKED** and cannot be asked for
+(Ask price) or confirmed, whatever its data age. A Data.lua cannot lift the
+lock (Buy.AUTO_FLIPS_LOCKED). Your own entries, the flips you add yourself in
+the app and the craft materials are bought as before.
+
 It also records the recipes of the professions you open and the prices of
 the vendors you visit, for the app's Crafting page (see Crafting data for the
 app below), and saves what your characters hold (bags, bank, mail) and what you buy,
@@ -249,7 +256,7 @@ the price to post at:
 The list has a section per kind of entry, each under its title: **Your buy
 list** (what you added in the app; it stays until you remove it there),
 **Craft materials** and **Flips found by the app** (the clear flips of the
-last download; they change with every download). Craft materials show only
+last download; they change with every download; locked for now, see above). Craft materials show only
 on the characters chosen in the app (Crafting page, **Buy list for**; none
 chosen = every character); on the others the load message counts them.
 

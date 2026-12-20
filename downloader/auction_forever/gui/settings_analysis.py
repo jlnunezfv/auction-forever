@@ -76,7 +76,7 @@ def _get(p: tuning.Param, w: QWidget):
 
 
 # Settings that autoflip_lock.LOCKED makes inert: shown disabled with the reason
-LOCKED_KEYS = ("flip_auto_buy_list",)
+LOCKED_KEYS = ("flip_auto_buy_list", "flip_auto_budget", "flip_auto_max_age")
 
 # key -> (other key, text shown under it while the other bool setting is off)
 LIMITED_BY = {
@@ -141,11 +141,13 @@ class AnalysisTab(QWidget):
             if p.key in LOCKED_KEYS and autoflip_lock.LOCKED:
                 # report 45 §18: kept visible, disabled, with the reason; the value is kept
                 w.setEnabled(False)
-                locked = label(autoflip_lock.LOCKED_TEXT, wrap=True)
+                locked = label(autoflip_lock.LOCKED_TEXT if p.key == LOCKED_KEYS[0] else
+                               "Locked with \"Send clear flips to the Buy tab by themselves\""
+                               " (see there); your value is kept.", wrap=True)
                 locked.setStyleSheet(f"color: {colors()['orange']};")
                 locked.setObjectName("autoflip_locked")
                 lay.addWidget(locked)
-            if p.key in LIMITED_BY:
+            if p.key in LIMITED_BY and not (p.key in LOCKED_KEYS and autoflip_lock.LOCKED):
                 note = label(wrap=True)
                 note.setStyleSheet(f"color: {colors()['orange']};")
                 note.hide()

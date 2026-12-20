@@ -454,8 +454,9 @@ def flips(conn, earthroot_grade="C"):
 
 
 @pytest.fixture
-def auto_on(monkeypatch):
-    """The automatic list turned on, with a budget that fits every flip."""
+def auto_on(monkeypatch, unlocked):
+    """The automatic list turned on, with a budget that fits every flip, and
+    the lock of report 45 §18 lifted (these tests check the rules behind it)."""
     monkeypatch.setattr(flipping, "AUTO_BUY_LIST", True)
     monkeypatch.setattr(buylist, "AUTO_BUDGET", 10**9)
     monkeypatch.setattr(flipsupport, "ENABLED", True)
