@@ -73,13 +73,15 @@ def add(conn: sqlite3.Connection, region: str, market: str, item_id: int, suffix
         units: int | None = None, price: int | None = None, now: float | None = None) -> None:
     """Add an item (see ADD_SQL). `price` only stores a price for a new entry,
     as versions before report 45 did (tests, legacy data): it is never sent
-    to the addon and never replaces the price of an entry already queued."""
+    to the addon, never replaces the price of an entry already queued and is
+    never put on an entry queued again (re-armed: armed_at is set)."""
     with conn:
         before = conn.total_changes
         conn.execute(ADD_SQL, add_args(region, market, item_id, suffix, units, now))
         if price and conn.total_changes > before:
             conn.execute("UPDATE my_sell_queue SET price = ? WHERE region = ? AND market = ?"
-                         " AND item_id = ? AND suffix = ? AND price IS NULL",
+                         " AND item_id = ? AND suffix = ? AND price IS NULL"
+                         " AND armed_at IS NULL",
                          (int(price), region, market, int(item_id), suffix or ""))
 
 
@@ -145,16 +147,17 @@ def export_entries(conn: sqlite3.Connection, region: str) -> list[dict]:
     """The queue as the addon reads it (Data.lua `sellQueue`), in order.
     Never a price (PO decision 9): the addon decides it live. `added` is the
     time the entry was armed, from which the addon counts the units posted
-    (so a re-armed entry is not taken as done by the posts before it)."""
+    (so a re-armed entry is not taken as done by the posts before it).
+    `units` is the entry's TOTAL, never the units left: the addon subtracts
+    what it posted since `added` itself (Queue.lua Posted / UnitsLeft /
+    IsDone), so subtracting here too would count those posts twice
+    (independent review of PR A1, P1-1)."""
     out = []
     for r in entries(conn, region)[:MAX_EXPORT]:
         if is_done(r):
             continue
-        units = r["units"]
-        if units and r["posted"]:
-            units = max(1, units - r["posted"])
         out.append({"market": r["market"], "itemID": int(r["item_id"]),
-                    "suffix": r["suffix"] or "", "units": units, "price": None,
+                    "suffix": r["suffix"] or "", "units": r["units"], "price": None,
                     "added": int(r["armed_at"]), "name": r["name"]})
     return out
 
