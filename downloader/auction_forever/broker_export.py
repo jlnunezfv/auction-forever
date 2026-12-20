@@ -323,6 +323,15 @@ def flip_target_settings() -> dict:
     return {"maxAgeH": float(flipsupport.TARGET_MAX_AGE_H)}
 
 
+def auto_flip_settings() -> dict:
+    """Review R-02: the age limit of automatic flips (buylist.AUTO_MAX_AGE_H),
+    checked again by Price Broker at Ask price and at Confirm, so an automatic
+    flip cannot be bought after its market data grew older than the limit while
+    the Data.lua stayed loaded."""
+    from . import buylist
+    return {"maxAgeH": float(buylist.AUTO_MAX_AGE_H)}
+
+
 def collect(conn: sqlite3.Connection, region: str, preferred_home: str = "",
             now: float | None = None, budget: int = 0, prune: bool = True) -> dict:
     """Everything Data.lua holds, as a dict. prune=False: the sell queue's
@@ -380,6 +389,7 @@ def collect(conn: sqlite3.Connection, region: str, preferred_home: str = "",
         "gear": gear_settings(),
         "wall": wall_settings(),
         "flipTarget": flip_target_settings(),
+        "autoFlip": auto_flip_settings(),
         "markets": by_market,
         "shopping": shopping(conn, region, preferred_home, now),
         "craftVendor": craft_vendor(conn, region),
@@ -563,6 +573,9 @@ def to_lua(data: dict) -> str:
     ft = data.get("flipTarget")
     if ft:
         lines.append(f"  flipTarget = {{ maxAgeH = {float(ft['maxAgeH']):g} }},")
+    af = data.get("autoFlip")
+    if af:
+        lines.append(f"  autoFlip = {{ maxAgeH = {float(af['maxAgeH']):g} }},")
     lines.append("  markets = {")
     for key in sorted(data["markets"], key=markets.order):
         m = data["markets"][key]
