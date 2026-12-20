@@ -815,6 +815,11 @@ PriceBrokerForever_AppData.shopping = {
   { market = "pve_horde", itemID = 15000, suffix = "of the Bandit", maxPrice = 10000, units = 1,
     resell = 31494, name = "Pathfinder Hat", source = "list" },
 }
+-- review R-02: the buy list of a current app states the scan time of each
+-- market (PR A0), which the automatic flips' age limit needs
+PriceBrokerForever_AppData.snapshotTimes = true
+PriceBrokerForever_AppData.markets.pve_horde.marketSnapshotAt = 1767225600 - 1800
+PriceBrokerForever_AppData.markets.pvp_horde.marketSnapshotAt = 1767225600 - 1800
 """
 
 

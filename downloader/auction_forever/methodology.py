@@ -316,7 +316,11 @@ always sent and never blocked by a flip check. Turned on again, a flip is sent o
 passes every guarantee at once: your own auction house ("My auction house"), confidence A,
 clear (flip_ok), recent support of the resale price confirmed (below; with that check off no
 flip is sent), market data no older than {v("flip_auto_max_age")} (the auction scan the
-statistics run read, section 47, the same age Price Broker shows; unknown: not sent), a known
+statistics run read, section 47, the same age Price Broker shows; unknown: not sent; Price
+Broker checks this age again when you click Ask price and Confirm, because a Data.lua stays
+loaded until the next /reload: an automatic flip whose data have since grown older, or whose
+age it cannot tell, is not bought, review R-02; your own entries and crafting reagents are not
+affected; this is the age of the evidence, not the 30 s a game quote may be confirmed), a known
 number of units, within
 {v("flip_auto_budget")} (most to pay x units of the automatic flips on the list at one time,
 highest expected profit first; it caps what is on the list at once, not a daily spend; 0 = none

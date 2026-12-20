@@ -40,6 +40,11 @@ Buy.INFLIGHT_WAIT = 60  -- seconds to wait for the game's answer before the outc
 Buy.COUNT_KEEP_DAYS = 30  -- unit counters of entries gone from the list are dropped after this
 Buy.QUOTE_MAX_AGE = 30  -- seconds a commodity quote may be confirmed after it arrived
 Buy.MAX_TRACE = 300     -- entries of the buy trace (PriceBrokerForeverDB.buyTrace)
+-- Review R-02: an automatic flip (source "flip") is bought only while the
+-- market data it was computed from are at most this old (hours): the app's
+-- AppData.autoFlip.maxAgeH (Settings, Flipping), 6 h when the file has none.
+-- This is the age of the economic evidence, not the 30 s of a game quote.
+Buy.AUTO_MAX_AGE_H = 6
 
 -- The buy trace (2.4.1, Phase 0 PR 2): every step of a purchase and every
 -- refusal of a guard, in the order the game answered, so a manual test can be
@@ -512,6 +517,11 @@ function Buy:Start(quantity)
     if s.state ~= "done" then
         return false, "Still searching the auction house."
     end
+    local tooOld = Buy.AutoExpired(s.entry)
+    if tooOld then
+        Buy.Trace("refused", { item = s.entry.itemID, why = "autoAge" })
+        return false, tooOld
+    end
     if s.isCommodity == false then
         local a = Buy.CheapestItemAuction(s)
         if not a then
@@ -547,17 +557,47 @@ function Buy:Start(quantity)
     return true, "Asking the game for the price..."
 end
 
+-- Review R-02: why an automatic flip may not be bought now (nil: it may, or it
+-- is not an automatic flip). The app checks the age of the market data at
+-- export; a Data.lua stays loaded until the next /reload, so the age is checked
+-- again here, at Ask price and at Confirm. Your own entries ("list") and the
+-- crafting materials ("craft") are not affected (they show the age only).
+-- Unknown age (an older app's file without scan times, or no scan time for
+-- the market) counts as too old.
+function Buy.AutoExpired(e, now)
+    if not (e and e.source == "flip") then
+        return nil
+    end
+    now = now or time()
+    local app = ns.Data:App()
+    local limitH = tonumber(app and type(app.autoFlip) == "table" and app.autoFlip.maxAgeH)
+        or Buy.AUTO_MAX_AGE_H
+    local age, kind = ns.Data:MarketAge(e.market, now)
+    if kind ~= "scan" or not age then
+        return string.format("Automatic flip: the age of its market data is unknown (limit %g h)."
+            .. " Not bought: update the app's data, then /reload.", limitH)
+    end
+    if age > limitH * 3600 then
+        return string.format("Automatic flip: its market data are older than the limit of %g h"
+            .. " (%s old). Not bought: update the app's data, then /reload.", limitH, ns.FormatAge(age))
+    end
+    return nil
+end
+
 -- Step 2: buy at the quoted price (only when it is within the limit).
 function Buy:Confirm()
     local p = self.pending
     if not (p and p.state == "quoted") then
         return false, "Click Ask price first."
     end
-    local why
+    local why, whyCode
     if p.unitPrice > p.entry.maxPrice or p.total > p.entry.maxPrice * p.quantity then
         why = "The price went over your limit."
     elseif p.kind ~= "item" and time() - (p.at or 0) > Buy.QUOTE_MAX_AGE then
         why = string.format("The price was asked more than %d s ago: click Ask price again.", Buy.QUOTE_MAX_AGE)
+    elseif Buy.AutoExpired(p.entry) then
+        why = Buy.AutoExpired(p.entry)   -- review R-02: it may have aged since Ask price
+        whyCode = "autoAge"
     else
         local remaining = Buy.Remaining(p.entry)
         if remaining and p.quantity > remaining then
@@ -565,7 +605,7 @@ function Buy:Confirm()
         end
     end
     if why then
-        Buy.Trace("refused", TraceOf(p, { why = why }))
+        Buy.Trace("refused", TraceOf(p, { why = whyCode or why }))
         Buy.lastMessage = why
         self:Cancel()
         return false, why

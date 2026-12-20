@@ -213,6 +213,11 @@ function BuyUI.Decision(s, now)
     if s.state ~= "done" then
         return { verb = "SEARCHING", kind = "pending", why = "Searching the auction house", sub = "" }
     end
+    local tooOld = Buy.AutoExpired(e, now)
+    if tooOld then   -- review R-02
+        return { verb = "TOO OLD", kind = "warning", why = tooOld,
+                 sub = "Your own entries and crafting materials are not affected." }
+    end
     if e.units and Buy.Remaining(e) == 0 then
         return { verb = "DONE", kind = "ok", why = string.format("%d of %d bought for this entry", e.units, e.units),
                  sub = "If the app raises the units, it opens again." }
@@ -965,7 +970,7 @@ function BuyUI:Refresh()
         local itemAuction = s.state == "done" and s.isCommodity == false and Buy.CheapestItemAuction(s) or nil
         local base = s.state == "done" and not p and not locked and
             ((s.isCommodity == true and #s.auctions > 0) or itemAuction ~= nil)
-        local problem = base and BuyUI.QtyProblem(s, d.qty:GetText()) or nil
+        local problem = base and (BuyUI.QtyProblem(s, d.qty:GetText()) or Buy.AutoExpired(s.entry, now)) or nil
         d.buy:SetEnabled(base and not problem)
         d.buy:SetText("Ask price")
         local show = { buy = true, hint = true }

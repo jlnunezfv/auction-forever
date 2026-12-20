@@ -618,7 +618,9 @@ PARAMS: tuple[Param, ...] = (
     Param("flip_auto_max_age", "flip", "Automatic flips: market data at most", 6.0, "hours",
           0.5, 48, "An automatic flip goes only when the auction scan its statistics run"
           " read is at most this old (the same age Price Broker shows). Unknown age (data"
-          " computed before the app recorded it): not sent.",
+          " computed before the app recorded it): not sent. Price Broker checks this age"
+          " again at Ask price and Confirm, so a flip loaded earlier is not bought once its"
+          " data are older.",
           ((BL, "AUTO_MAX_AGE_H", 1),)),
     Param("flip_exclude_days", "flip", "Removed from the buy list: keep its flip away for",
           0, "days", 0, 365,
