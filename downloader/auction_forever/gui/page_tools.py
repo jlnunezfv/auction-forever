@@ -108,7 +108,7 @@ class ToolsPage(Page):
         self.archive_days.setToolTip("Only the raw downloads older than this (0 = all dates)")
         archive.clicked.connect(
             lambda: shared.action("archive_market_data", self.archive_days.value()))
-        layout.addWidget(_group(
+        archive_box = _group(
             "Archive historical market data",
             "Moves the raw downloads (.json.gz) of the auction houses of a faction that are"
             " not yours (same houses as above: only factions whose house is chosen in"
@@ -117,8 +117,14 @@ class ToolsPage(Page):
             " size, free space there) and asks to confirm. Each file is copied, checked"
             " (sha256) and recorded in manifest.jsonl before its original is removed; nothing"
             " is overwritten and nothing is deleted for good (README.txt in the archive says"
-            " how to put files back). The database is not changed.",
-            archive, self.archive_days))
+            " how to put files back). The database is not changed. Raw downloads of every"
+            " house older than 'Archive raw downloads after' (Settings) are moved there"
+            " automatically after each download.",
+            archive, self.archive_days)
+        self.archive_status = label(muted=True, wrap=True)
+        self.archive_status.setVisible(False)
+        archive_box.layout().addWidget(self.archive_status)
+        layout.addWidget(archive_box)
         self.archive_button = archive
 
         restore = QPushButton("Restore from archive...")
@@ -216,8 +222,8 @@ class ToolsPage(Page):
         Col("size_db", "Size in database", "mb",
             "Estimated space of its price rows in history.db"),
         Col("size_raw", "Raw file", "mb", "Size of its raw .json.gz file in the data folder"
-            " (empty when the file was archived, see Archive historical market data, or"
-            " deleted, see 'Delete raw downloads after' in Settings)"),
+            " (empty when the file was moved to the archive: by Archive historical market"
+            " data, or after the days of 'Archive raw downloads after' in Settings)"),
         Col("size", "Total size", "mb"),
     ]
 
@@ -229,8 +235,11 @@ class ToolsPage(Page):
             " adds the realm houses of the same server type and faction up into one auction"
             " house; they are only shown separately here). Select"
             " one or several rows (Ctrl+click, Shift+click) and delete them. Deleting a"
-            " download removes its prices from history.db and its raw .json.gz file; the"
-            " auctions it saw stay (they were also in the scans before and after it).",
+            " download removes its prices from history.db and moves its raw .json.gz file"
+            " to the archive folder (Settings > Archive folder; checked copy, manifest), so"
+            " the raw data is never lost; if the archive cannot take it, it stays in the data"
+            " folder. The auctions it saw stay (they were also in the scans before and after"
+            " it).",
             muted=True, wrap=True))
         row = QHBoxLayout()
         self.dl_faction = QComboBox()
@@ -372,13 +381,14 @@ class ToolsPage(Page):
                 self, "Delete downloads",
                 f"Delete {len(picked):,} download(s) of {houses:,} realm house(s)?\n\n"
                 f"From {span}, {self._size_text(sum(r['size'] for r in picked))}.\n\n"
-                "Their prices are removed from the history and their raw files are deleted.",
+                "Their prices are removed from the history. Their raw files are moved to the"
+                " archive folder (never deleted; Restore from archive puts them back).",
                 QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
             return
         if QMessageBox.warning(
                 self, "Delete downloads: are you sure?",
-                f"This cannot be undone. The {len(picked):,} download(s) will be lost for"
-                " good.\n\nReally delete them?",
+                f"The prices of the {len(picked):,} download(s) are removed from the database"
+                " for good (their raw files stay in the archive).\n\nReally delete them?",
                 QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
             return
         self.shared.action("delete_downloads", [r["id"] for r in picked])
@@ -405,7 +415,19 @@ class ToolsPage(Page):
             self.shared.store.remove_event(*item.data(Qt.UserRole))
             self._show_events()
 
+    def _show_archive_status(self) -> None:
+        """The last automatic archiving (archive-status.json, written by the download)."""
+        from .. import archive
+
+        try:
+            text = archive.status_text(self.data.db_path.parent)
+        except Exception:  # noqa: BLE001 - only a status line
+            text = ""
+        self.archive_status.setText(text)
+        self.archive_status.setVisible(bool(text))
+
     def refresh(self) -> None:
+        self._show_archive_status()
         self._show_crawler()
         self._show_events()
         self._load_downloads()

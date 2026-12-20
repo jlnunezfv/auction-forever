@@ -463,7 +463,16 @@ class Downloader:
         if exported:
             storage.write_latest(self.data_dir, self.cfg.region, exported, now,
                                  self.cfg.addon_export_path, stats)
-        storage.prune_snapshots(self.data_dir, self.cfg.keep_snapshots_days, now)
+        if self.cfg.keep_snapshots_days > 0:
+            # After the raw files were renamed to their final names: the files of this
+            # download (today's folder) and any .tmp are never touched. Capped per run.
+            from . import archive
+
+            self.progress.set_phase("archiving old raw downloads")
+            storage.prune_snapshots(
+                self.data_dir, self.cfg.keep_snapshots_days, now,
+                archive.archive_folder(self.data_dir, self.cfg.archive_dir, self.base_dir),
+                self.history.conn if self.history else None)
         if self.history:
             self.history.prune_auctions(self.cfg.keep_auction_days, now)
             self.history.prune_ingame(self.cfg.keep_ingame_days, now)

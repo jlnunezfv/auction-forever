@@ -198,10 +198,17 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
     def delete_downloads(scan_ids: list[int]):
         status(f"Deleting {len(scan_ids):,} download(s)...")
 
+        from .. import archive
+
+        root = archive.archive_folder(data_dir, state["cfg"].archive_dir, base)
+
         def work(report):
-            scans, files = scheduler.delete_downloads(db_path, scan_ids, data_dir, report)
-            return (f"Deleted {scans:,} download(s)"
-                    + (f" and {files:,} raw file(s)." if files else "."))
+            scans, files = scheduler.delete_downloads(db_path, scan_ids, data_dir, report,
+                                                      archive_root=root)
+            text = f"Deleted {scans:,} download(s) from the database."
+            if files is not None and files.eligible:
+                text += " Raw files: " + files.text()
+            return text
 
         shared.run_task(f"Deleting {len(scan_ids):,} download(s)", work,
                         lambda text: (status(text), shared.data_changed.emit()))
@@ -317,10 +324,10 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
                 QMessageBox.information(window, title, text)
                 return
             if cfg.keep_snapshots_days > 0:
-                text += (f"\n\nNote: 'Delete raw downloads after' is {cfg.keep_snapshots_days}"
-                         " day(s): restored files older than that are deleted from the data"
-                         " folder again after the next download (the archive keeps them). Set"
-                         " it to keep all (0) first to keep them there.")
+                text += (f"\n\nNote: 'Archive raw downloads after' is {cfg.keep_snapshots_days}"
+                         " day(s): restored files older than that are moved back to the"
+                         " archive after the next download. Set it to 0 (keep in the data"
+                         " folder) first to keep them there.")
             if QMessageBox.question(
                     window, title, text + "\n\nCopy these files back?",
                     QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:

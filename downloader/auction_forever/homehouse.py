@@ -341,9 +341,10 @@ class DeletionPreview:
                      " history, stats and addon databases together). These backups are never"
                      " deleted by the app; remove old ones by hand when you no longer need"
                      " them. The raw .json.gz files are not touched by this action.")
-        lines.append("Note: Settings > Files > \"Delete raw downloads after\" (keep_snapshots_days)"
-                     " still deletes every raw download older than that many days after each"
-                     " download, of every house; 0 keeps them all.")
+        lines.append("Note: Settings > Downloads > \"Archive raw downloads after\""
+                     " (keep_snapshots_days) moves every raw download older than that many"
+                     " days, of every house, to the archive folder after each download (never"
+                     " deleted); 0 keeps them all in the data folder.")
         return "\n".join(lines)
 
 

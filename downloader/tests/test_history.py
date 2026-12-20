@@ -251,8 +251,13 @@ def test_list_and_delete_downloads(tmp_path):
     db.close()
 
     sched = Scheduler(lambda: None, 15)
-    assert sched.delete_downloads(tmp_path / "history.db", [middle, 999], tmp_path) == (1, 1)
-    assert not raw_file(tmp_path, "eu", 110, int(times[1].timestamp())).exists()
+    scans, files = sched.delete_downloads(tmp_path / "history.db", [middle, 999], tmp_path)
+    assert scans == 1 and files.archived == 1 and not files.kept
+    # the raw file is archived (PO 20-12, archive instead of delete), not deleted
+    gone = raw_file(tmp_path, "eu", 110, int(times[1].timestamp()))
+    assert not gone.exists()
+    archived = (tmp_path / "archive" / "market-data" / gone.relative_to(tmp_path))
+    assert archived.read_bytes() == b"x" * 1000
     assert raw_file(tmp_path, "eu", 110, int(times[0].timestamp())).exists()
     db = HistoryDB(tmp_path / "history.db")
     left = [r["taken_at"] for r in list_downloads(db.conn, tmp_path)]
@@ -278,7 +283,7 @@ def test_deleting_downloads_reports_its_steps(tmp_path):
     texts = [s[0] for s in steps]
     assert texts[0] == "removing their prices" and steps[0][2] == 2
     assert "combining the faction totals of those hours again" in texts
-    assert texts[-1] == "deleting the raw files"
+    assert texts[-1] == "moving the raw files to the archive"
     # A download running: it says it is waiting first.
     steps.clear()
     import threading

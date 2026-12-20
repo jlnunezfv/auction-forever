@@ -70,7 +70,19 @@ disk, rights, interruption) the original stays, and a re-run is safe. Nothing is
 overwritten (an identical file is recorded, not copied twice; a different file with the same
 name is kept beside it), the database is not changed and archived files are never deleted by
 the app; README.txt in the archive explains how to put files back (archive.restore checks the
-sha256 of every restored copy). A faction with no in-game scan yet keeps all
+sha256 of every restored copy). <b>Archive raw downloads after</b> (Settings, keep_snapshots_days,
+default 3 days; product owner decision of 20 Dec 2026: archive instead of delete) moves the raw
+downloads of every house older than that many days (by UTC day folder; never today's folder, never
+a .tmp or .part file) to the same archive folder after each download, with the same checked copy
+and manifest record (reason: retention); empty day folders are then removed (only when empty). Each
+run moves at most 500 files or works about a minute, oldest first; the rest follows after the next
+downloads. Database management &gt; Delete selected... removes the rows from the database and moves
+their raw files to the archive the same way. If the archive cannot take a file (invalid archive
+folder, not enough free space, a failed copy, the archive in use by another run) the original stays
+in the data folder and Maintenance shows why: a raw download is never deleted instead. Only one run
+writes to the archive at a time (the download and the maintenance actions never run together, and
+every writer holds an operating-system lock on .archive.lock in the archive folder, released when
+its process ends). 0 keeps every raw download in the data folder. A faction with no in-game scan yet keeps all
 its houses together (they are needed to find yours). Thin houses
 borrow strength from their market with a shrinkage weight (12.1):</p>
 {f("x = (n x_house + K x_market) / (n + K)")}

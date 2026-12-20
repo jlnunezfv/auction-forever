@@ -107,13 +107,16 @@ class Scheduler:
                 db.close()
 
     def delete_downloads(self, db_path, scan_ids: list[int], data_dir=None,
-                         progress=None) -> tuple[int, int]:
-        """Delete stored downloads (scans) and their raw files.
+                         progress=None, archive_root=None):
+        """Delete stored downloads (scans) from the database and move their raw
+        files to the archive `archive_root` (history.delete_raw_files: never
+        deleted; a file the archive cannot take stays in the data folder).
 
-        Returns (downloads deleted, raw files deleted). progress(text, done,
-        total) reports each step. Blocks while a download runs; call it from
-        a worker thread.
+        Returns (downloads deleted, archive.MoveResult or None without data_dir).
+        progress(text, done, total) reports each step. Blocks while a download
+        runs; call it from a worker thread.
         """
+        from . import archive
         from .history import HistoryDB, delete_raw_files
 
         with self.locked(progress):
@@ -125,11 +128,15 @@ class Scheduler:
                     scans += db.conn.execute(
                         "SELECT id, region, house_id, taken_at FROM snapshots"
                         f" WHERE id IN ({','.join('?' * len(chunk))})", chunk).fetchall()
+                houses = archive.house_markets(db.conn) if data_dir and scans else {}
                 if scans:
                     db.delete_scans([s[0] for s in scans], progress)
-                if progress and data_dir:
-                    progress("deleting the raw files", None, None)
-                files = delete_raw_files(data_dir, [s[1:] for s in scans]) if data_dir else 0
+                files = None
+                if data_dir:
+                    if progress:
+                        progress("moving the raw files to the archive", None, None)
+                    files = delete_raw_files(data_dir, [s[1:] for s in scans], archive_root,
+                                             houses)
                 return len(scans), files
             finally:
                 db.close()
