@@ -254,3 +254,11 @@ Detalle a corregir al implementar: `verify_archive` hoy corre dentro de `schedul
 | Casa del usuario | Horda 114 | `02_DATA_QUALITY_REPORT.md:12`; nota *home-house* | Settings > Your auction houses |
 | Registro de manifiesto | ≈ 0,7 KB (+ `.bak`) | `archive.py` `_record`, `_append_manifest`, `_backup_due` | Tamaño de `manifest.jsonl` / nº de líneas |
 | Sin recompresión | — | `archive.py` docstring y `_copy_verified` | — |
+
+## Corrección con datos reales (20-12-2026, lectura solo de consulta)
+
+La carpeta `snapshots` real contiene solo descargas de la casa 114 (Horda PvE), cada 30 min:
+461 ficheros en 20 días, 1,4 GB, **~65 MB/día ≈ 2 GB/mes ≈ 24 GB/año**. La estimación anterior
+para "solo tu casa" (≈ 10,5 GB/año) se quedaba corta en ~2,3×: cada descarga pesa ~2,7 MB, no
+~1,2 MB. Además `keep_snapshots_days` está en 0 en la instalación real (nada se borraba ni se
+archiva). Con 3 días, el primer archivado movería 372 ficheros / 1,12 GB (datos del 20-12).

@@ -32,6 +32,7 @@
 | P2 | 17 | UX-024 a UX-040 |
 | P3 | 4 | UX-041 a UX-044 |
 | **Total** | **44** | agrupan ~110 hallazgos de los especialistas A–E |
+| Iniciativas del PO | 2 | UX-045 Investment monitoring, UX-046 Gestión del almacenamiento (solo backlog) |
 
 ---
 
@@ -227,6 +228,40 @@ A estudiar:
 
 Encaja con Sell › Positions de la alternativa B ([maqueta](maquetas/png/B_positions.webp)) y con
 UX-005/UX-019. No modifica algoritmos económicos sin una decisión aparte. Depende de ECO-04 (FIFO).
+
+### UX-046 · Gestión del almacenamiento (solo backlog; implementación NO autorizada)
+
+Pedido por el PO el 20-12-2026 tras la fase 1 (las descargas en bruto ya no se borran: se archivan).
+Ningún cambio de código, ajustes ni datos hasta una decisión aparte.
+
+**Pantalla propuesta:** Data › Storage (en la IA objetivo de UX-PO-01), con un resumen en Today
+solo cuando haya una alerta.
+
+| Bloque | Qué muestra | Fuente |
+|---|---|---|
+| Base de datos | Tamaño de `history.db`, `addon.db`, `stats.db` (+ `-wal`), por tabla las 10 mayores | `dbstat`/tamaño de fichero, solo lectura |
+| Descargas recientes | Ficheros y GB en `snapshots` (los últimos `keep_snapshots_days` días) | listado de la carpeta |
+| Archivo histórico | Ficheros, GB, primera/última fecha, unidad y carpeta; estado del último archivado | `manifest.jsonl`, `archive-status.json` |
+| Copias de seguridad | Nº, GB, la más antigua conservada, cuál es anterior a la última migración | `backups/status.json` |
+| Crecimiento | GB/mes de cada bloque (media de los últimos 30 días) y estimación a 12 meses | serie diaria guardada por la app |
+| Espacio libre | Libre en la unidad de datos, de copias y de archivo | `shutil.disk_usage` |
+| Alertas | Aviso preventivo cuando, al ritmo actual, una unidad se llene en < 90 días o quede < 10 % libre; aviso fuerte a < 30 días o < 5 GB | cálculo anterior |
+| Traslado | "Move archive to another drive…": copia + SHA-256 + manifiesto nuevo, el original solo se quita tras verificar; reanudable | `archive.py` (mismo patrón que el archivado) |
+| Integridad | "Verify archive" programable (p. ej. semanal) y `integrity_check` de la última copia; informe con fecha | `archive.verify`, `backup` |
+| Recuperación | Guía y botón "Restore from archive" por rango de fechas; prueba de restauración en una carpeta temporal | `archive.restore` |
+
+**Datos reales de referencia (20-12-2026, solo lectura):** D: 296 GB libres de 932 GB;
+`history.db` 4,6 GB, `addon.db` 2,5 GB, `stats.db` 0,75 GB; `snapshots` 1,4 GB (20 días de la casa
+114, ~65 MB/día ≈ 24 GB/año de archivo); `backups` 34 GB; `work` 9,9 GB (pruebas antiguas).
+
+**A decidir:** umbrales de alerta; si las copias de seguridad entran en el cálculo de alertas;
+limpieza guiada de carpetas de trabajo; qué hacer con los restos `.tmp` antiguos (hoy solo se
+informan); si `latest/` debe dejar de conservar casas que ya no se descargan (hoy guarda para
+siempre las de antes del 02-12; la app no lo lee).
+
+**Aceptación:** los totales coinciden con el explorador de Windows (± 1 %); una alerta aparece
+con una unidad simulada casi llena; un traslado interrumpido se reanuda sin perder ni duplicar
+ficheros; "Verify" detecta un fichero alterado.
 
 ## Clasificación transversal
 
