@@ -20,6 +20,9 @@ Matrix (test id -> finding -> fixing PR):
                      arrives with another source (manual -> flip)    B2 (phase 2) (decisions 8, 10)
   E0:D-resave        re-saving a manual entry (new added) starts the
                      counter again                                   B2 (phase 2) (decision 8)
+                     (interim: the app keeps added_at when an entry
+                     is edited, downloader/tests/test_dresave_keep_added.py;
+                     the addon still restarts on any new added)
   E0:D-flipback      a flip that leaves the list and comes back
                      starts its counter again                        B2 (phase 2) (decision 8)
   E0:F9-reexport     age from generatedAt: a re-export of old data
