@@ -86,6 +86,10 @@ class Config:
     # Where the automatic database backups go (backup.py). Empty = <data>/backups.
     # Another drive is safer (and needed when the data drive is nearly full).
     backup_dir: str = ""
+    # Where "Archive historical market data" (Maintenance, archive.py) moves the raw
+    # downloads of the other auction houses. Empty = <data>/archive/market-data.
+    # Another drive is fine; archived files are never deleted by the app.
+    archive_dir: str = ""
     # Raw snapshots (.json.gz) older than this are deleted. 0 keeps everything.
     keep_snapshots_days: int = 3
     # Price/sales history in data/history.db (SQLite).
@@ -188,6 +192,8 @@ HELP = {
     "home_houses": "Your own auction house of each faction (house id); 0 = automatic, the one"
                    " your in-game scans match. The other houses of the faction are other servers",
     "data_dir": "Folder for the downloaded data; a relative path is inside the app folder",
+    "archive_dir": "Folder for the archive of historical market data (Maintenance > Archive"
+                   " historical market data); empty = archive/market-data inside the data folder",
     "keep_snapshots_days": "Delete raw downloads (.json.gz) older than this many days; 0 = keep all",
     "history_enabled": "Keep the price and sales history in data/history.db",
     "keep_auction_days": "Delete single ended auctions from the history after this many days"

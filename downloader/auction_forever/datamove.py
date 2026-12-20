@@ -224,12 +224,33 @@ def _check_database(old: Path, new: Path, progress: Callable, count_rows: bool =
         raise RuntimeError("The copied database does not hold the same downloads.")
 
 
-def delete_folder(folder: Path, keep: Path, progress: Callable | None = None) -> int:
-    """Delete the old data folder (never `keep`, the folder in use, nor a
-    folder containing it). Returns the bytes freed."""
+def delete_problem(folder: Path, keep: Path, also_keep=()) -> str:
+    """Why the old data folder `folder` cannot be deleted ("" when it can): it is
+    `keep` (the folder in use) or contains it, or one of `also_keep` (the archive
+    of market data, the backups) is inside it or contains it."""
     folder, keep = Path(folder).resolve(), Path(keep).resolve()
     if _inside(keep, folder) or _inside(folder, keep):
-        raise RuntimeError("That folder holds the data in use; it is not deleted.")
+        return "That folder holds the data in use; it is not deleted."
+    for other in also_keep:
+        if not other:
+            continue
+        other = Path(other).resolve()
+        if _inside(other, folder) or _inside(folder, other):
+            return (f"That folder holds {other}, which is still in use (the archive or backup"
+                    " folder in Settings); it is not deleted. Change that setting (or move"
+                    " that folder elsewhere) first.")
+    return ""
+
+
+def delete_folder(folder: Path, keep: Path, progress: Callable | None = None,
+                  also_keep=()) -> int:
+    """Delete the old data folder (never `keep`, the folder in use, nor a
+    folder containing it; nothing when a folder of `also_keep` lies inside it,
+    see delete_problem). Returns the bytes freed."""
+    problem = delete_problem(folder, keep, also_keep)
+    if problem:
+        raise RuntimeError(problem)
+    folder = Path(folder).resolve()
     progress = progress or (lambda _t, _d=None, _n=None: None)
     entries = list(_walk(folder))
     freed = 0

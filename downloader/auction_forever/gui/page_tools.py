@@ -101,6 +101,47 @@ class ToolsPage(Page):
             " by themselves.",
             others))
 
+        archive = QPushButton("Archive historical market data...")
+        self.archive_days = QSpinBox(minimum=0, maximum=3650, value=0, suffix=" days",
+                                     prefix="older than ")
+        self.archive_days.setSpecialValueText("all dates")
+        self.archive_days.setToolTip("Only the raw downloads older than this (0 = all dates)")
+        archive.clicked.connect(
+            lambda: shared.action("archive_market_data", self.archive_days.value()))
+        layout.addWidget(_group(
+            "Archive historical market data",
+            "Moves the raw downloads (.json.gz) of the auction houses of a faction that are"
+            " not yours (same houses as above: only factions whose house is chosen in"
+            " Settings) to the archive folder (Settings > Archive folder), optionally only"
+            " the older ones. Shows first exactly what would move (files, houses, period,"
+            " size, free space there) and asks to confirm. Each file is copied, checked"
+            " (sha256) and recorded in manifest.jsonl before its original is removed; nothing"
+            " is overwritten and nothing is deleted for good (README.txt in the archive says"
+            " how to put files back). The database is not changed.",
+            archive, self.archive_days))
+        self.archive_button = archive
+
+        restore = QPushButton("Restore from archive...")
+        self.restore_houses = QLineEdit(placeholderText="houses, e.g. 113, 120 (empty = all)")
+        self.restore_from = QLineEdit(placeholderText="from YYYY-MM-DD")
+        self.restore_to = QLineEdit(placeholderText="to YYYY-MM-DD")
+        restore.clicked.connect(lambda: shared.action(
+            "restore_archive", self.restore_houses.text(), self.restore_from.text(),
+            self.restore_to.text()))
+        verify = QPushButton("Verify archive")
+        verify.clicked.connect(lambda: shared.action("verify_archive"))
+        layout.addWidget(_group(
+            "Restore or verify the archive",
+            "Restore copies archived raw downloads of your region back to the data folder"
+            " (optionally only some auction houses or dates). Shows first what would be"
+            " copied and asks to confirm; the archive keeps its files, every copy is checked"
+            " (sha256) and nothing in the data folder is replaced. Archived files without a"
+            " manifest record are found by their names. Verify checks every archived file"
+            " against manifest.jsonl (missing, damaged or unrecorded files, damaged manifest"
+            " lines) and changes nothing.",
+            restore, self.restore_houses, self.restore_from, self.restore_to, verify))
+        self.restore_button = restore
+
         clear = QPushButton("Clear database...", objectName="Danger")
         clear.clicked.connect(self._confirm_clear)
         layout.addWidget(_group(
@@ -174,8 +215,9 @@ class ToolsPage(Page):
         Col("download_seconds", "Took", "dur", "How long downloading the house took"),
         Col("size_db", "Size in database", "mb",
             "Estimated space of its price rows in history.db"),
-        Col("size_raw", "Raw file", "mb", "Size of its raw .json.gz file (empty when the file"
-            " was already deleted, see 'Keep raw downloads' in Settings)"),
+        Col("size_raw", "Raw file", "mb", "Size of its raw .json.gz file in the data folder"
+            " (empty when the file was archived, see Archive historical market data, or"
+            " deleted, see 'Delete raw downloads after' in Settings)"),
         Col("size", "Total size", "mb"),
     ]
 
@@ -302,7 +344,7 @@ class ToolsPage(Page):
         self._show_busy()
 
     def _database_busy(self) -> bool:
-        return any(t.title.startswith(("Deleting", "Clearing", "Unify"))
+        return any(t.title.startswith(("Deleting", "Clearing", "Unify", "Archiving"))
                    for t in self.shared.tasks.values())
 
     def _show_busy(self) -> None:
@@ -313,6 +355,9 @@ class ToolsPage(Page):
         self.dl_delete.setText("Please wait..." if busy else "Delete selected...")
         if self.clear_button is not None:
             self.clear_button.setEnabled(not busy)
+        for name in ("archive_button", "restore_button"):
+            if getattr(self, name, None) is not None:
+                getattr(self, name).setEnabled(not busy)
 
     def _confirm_delete_downloads(self) -> None:
         picked = self.selected_downloads()

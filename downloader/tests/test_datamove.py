@@ -62,3 +62,24 @@ def test_bad_targets_are_refused(tmp_path):
     with pytest.raises(RuntimeError):
         datamove.move_data(old, full)
     assert (full / "something.txt").exists()  # a refused target is left as it was
+
+
+def test_delete_old_copy_never_deletes_the_archive_or_the_backups_inside_it(tmp_path):
+    """Review P1-3: archive_dir / backup_dir set to a folder inside the old data
+    folder: "Delete old copy" refuses and deletes nothing."""
+    old, new = tmp_path / "old", tmp_path / "new"
+    (old / "archive").mkdir(parents=True)
+    (old / "archive" / "manifest.jsonl").write_text("{}\n")
+    (old / "my-backups").mkdir()
+    (old / "my-backups" / "b.db").write_bytes(b"b")
+    new.mkdir()
+    for keep in ([old / "archive"], [old / "my-backups"], [tmp_path]):
+        assert "still in use" in datamove.delete_problem(old, new, keep)
+        with pytest.raises(RuntimeError, match="still in use"):
+            datamove.delete_folder(old, new, also_keep=keep)
+        assert (old / "archive" / "manifest.jsonl").exists()
+        assert (old / "my-backups" / "b.db").exists()
+    # archive and backups elsewhere (or not set): the old copy is deleted
+    assert datamove.delete_problem(old, new, [new / "archive" / "market-data", "", None]) == ""
+    datamove.delete_folder(old, new, also_keep=[new / "archive" / "market-data", new / "b"])
+    assert not old.exists()
