@@ -1,4 +1,4 @@
-# B2a: contadores por intención, exclusiones y gasto acumulado. Diseño (no autorizado para implementación)
+# B2a: contadores por intención, exclusiones y gasto acumulado. Diseño (revisión 2: decisiones del PO aplicadas, implementación autorizada 20-12 17:18)
 
 Fecha: 20-12-2026. Sustituye a las secciones 1.1, 2.1 y 2.2 de `FASE2_DISENO.md` en lo que toca a B2a. Base de código leída: la cima de la pila de la fase 1, `claude/integrity-r2-buy-expiry` (`e64b9a1`, worktree `/home/user/wt/r2`), que contiene `origin/main` (`e010d83`). Simulación de presupuesto: `sim_b2a_budget.py` (salida en `sim_b2a_budget.out`).
 
@@ -228,3 +228,123 @@ Los tres E0 de B2 (D-source, D-resave y D-flipback) pierden su `expectedFailure`
 - **Q5:** ¿se acepta bloquear los flips automáticos durante la ventana tras una bajada de oro sin explicar (cuelgue del juego, §4.3)?
 - **Q6:** ¿las compras manuales de reventa (no automáticas) cuentan contra el límite de gasto de los flips automáticos? Propuesta: no; solo se muestran.
 - **Q7:** "Set already bought: N" e "Include them" (§3.3) cambian lo consumido a mano. ¿Requieren confirmación doble o basta un registro de auditoría?
+
+---
+
+# Revisión 2 (20-12-2026, tras las decisiones del PO de las 17:18): diseño aprobado para implementación
+
+La fase 1 está en main (`beec461`, app 2.0.619, PB 2.13.0). B2a se crea **desde main** (§8, segundo caso) en la rama `claude/integrity-b2a-intent-counters`, PR en Draft. El bloqueo de #159 se mantiene durante todo B2a; fusionar B2a **no** lo levanta (solo B2a + B2b terminados, revisados y tu autorización expresa).
+
+## 10. Decisiones Q1-Q7 aplicadas al diseño
+
+| Q | Decisión del PO | Cómo queda en el diseño |
+|---|---|---|
+| Q1 | Quitar y volver a añadir = intención nueva; editar (precio, cantidad, reexportar) conserva identidad y compras; al volver a añadir se muestran las compras anteriores; una intención nueva **nunca** reinicia el gasto del periodo | `buy_intents` (§3.1). `add_shopping` reutiliza la intención abierta de la IK; solo `remove_shopping` la cierra. El diálogo de añadir muestra "Bought N under the previous entry (fecha)". El gasto del periodo se calcula por compra (§4.2), nunca por intención: abrir intención no lo toca |
+| Q2 | 7 días desde la **última aparición válida**; dentro de 7 días conserva identidad y consumo; después puede ser nueva, pero **la caducidad sola no reautoriza una compra completa** si hay compras relevantes o exposición; datos ausentes o errores de sincronización no cuentan como desaparición; exclusiones vigentes | `last_valid_at` se actualiza solo en exportaciones correctas con datos frescos (A0) en las que el cálculo de flips se ejecutó. Una exportación fallida, un mercado viejo o un periodo sin exportar **no avanzan** el reloj de ausencia (se mide en "exportaciones válidas sin el flip" y en días, ambas condiciones). Tras 7 días, la intención nueva **hereda como base** lo consumido de la anterior si esta tuvo compras en los últimos 30 días (sin datos de exposición hasta B2b; B2b sustituirá los 30 días por la exposición abierta real). Exclusiones intactas (B1) |
+| Q3 | Crafting como hoy; riesgos y propuesta aparte | Sin cambios en crafting. Documento separado `B2A_CRAFTING_RIESGOS.md` |
+| Q4 | Ventana móvil 24 h (7 días configurable), presupuesto inicial 0g, por cuenta + región (todos los personajes y mercados), nada lo reinicia, pendientes y desconocidas reservan, nunca negativo ni ampliable por reexportación; tres conceptos separados | Ajustes `flip_auto_spend_cap` (0g) y `flip_auto_spend_window` (24 h \| 7 d). §4.2 con la corrección de §11. Cambio de ventana: §13. Los tres conceptos se muestran con nombres distintos: "Export limit" (B1, por exportación), "Spent in the last 24 h" (B2a, acumulado), "Open exposure" (B2b) |
+| Q5 | Bloqueo preventivo ante bajada de oro sin explicar hasta reconciliar o fin de ventana; motivo, importe, fecha y condición; sin falsos positivos por gastos conocidos; un nuevo inicio de sesión no prolonga; manual y crafting siguen | §14 |
+| Q6 | Las manuales no consumen el presupuesto automático; se muestran aparte; entran en la exposición de B2b; una compra manual que satisface una intención evita la recompra automática | Gasto automático = solo compras con `auto = true`. Consumo de la intención `resale` = compras manuales **y** automáticas de esa IK (§3.2), así que una compra manual descuenta las unidades de la intención automática. Las compras hechas fuera de Price Broker (interfaz de Blizzard) no se conocen: limitación documentada |
+| Q7 | Auditoría obligatoria; sin doble confirmación sistemática; confirmación específica (antes → después) solo si la corrección **aumenta** la capacidad de compra; nunca borrar historial ni reducir el gasto del periodo | Tabla `buy_intent_audit(region, intent_id, action, before, after, at, note)`. "Set already bought" y "Include them" solo cambian `base` de la intención. El gasto del periodo se calcula de compras, no de `base`, así que ninguna corrección lo reduce |
+
+## 11. Doble cuenta de la compra pendiente en Confirm (análisis pedido)
+
+**Riesgo confirmado en la redacción anterior:** §4.2 metía la compra abierta en `U` y además sumaba `p.total`. Si la comprobación de Confirm se hace **después** de `Buy.Open(p)` (que es donde nace el id), `p` estaría dos veces: 10 (previo) + 10 (p en U) + 10 (p.total) = 30 > 20 → se rechazaría una compra legítima. Si se hace antes, no hay doble cuenta, pero el diseño no lo fijaba.
+
+**Regla definitiva (una sola función):**
+```
+AutoSpent(now, exclude) = Σ total de U con at ≥ now − window, sin el id `exclude`
+Ask price:  AutoSpent(now, nil)      + q.total ≤ cap     (q = cotización, aún sin id)
+Confirm:    AutoSpent(now, p.id)     + p.total ≤ cap     (p.id ya asignado o por asignar; se excluye siempre)
+Restante:   max(0, cap − AutoSpent(now, nil))
+```
+- Una compra cuenta como mucho una vez: `U` es una unión **por id** (app ∪ buyLog local ∪ compra abierta) y la candidata se excluye por su propio id antes de sumar su total.
+- Solo puede haber una compra abierta (`buyOpen`): un segundo Confirm mientras `p` está abierta se rechaza ("A purchase is already waiting for the game's answer"), y tras la respuesta `p` ya está en `U`.
+- Si la cotización cambia entre Ask y Confirm (`COMMODITY_PRICE_UPDATED`), se comprueba otra vez con el total nuevo.
+
+**Prueba obligatoria:** presupuesto 20g, gasto previo 10g, compra pendiente de 10g → Confirm pasa **una vez**; el restante queda en **0g**; un segundo Confirm (doble clic o nueva cotización) se rechaza; tras `/reload` con la compra UNKNOWN y luego registrada en `buyLog` con el mismo id, el restante sigue en 0g (no -10g, no 10g).
+
+## 12. Presupuesto compartido entre instalaciones (análisis pedido)
+
+**Qué permite la arquitectura actual:** cada instalación (un `PriceBrokerForeverDB` por cuenta de WoW y PC, id `db.dj.install`) solo conoce las compras de las otras cuando la app las ha importado, ha exportado un Data.lua nuevo y esa instalación ha hecho `/reload`. No hay canal en tiempo real.
+
+**Escenario:** dos instalaciones reciben un Data.lua con 20g disponibles y compran antes de intercambiar registros → cada una ve 20g y puede gastar 20g: **40g contra un límite de 20g. Un límite global estricto no se puede garantizar** con esta arquitectura, y no se declarará garantizado.
+
+**Solución adoptada (segura):** **una única instalación autorizada para compras automáticas.**
+- Ajuste de la app `flip_auto_install` (id de instalación, elegido de las instalaciones que la app ya ha visto importar). Vacío = **ninguna** autorizada → las compras automáticas no se permiten en ninguna (falla cerrado).
+- Data.lua exporta `autoSpend.install`. El addon cuya `db.dj.install` no coincide rechaza Ask/Confirm automáticos con "Automatic purchases are allowed only on installation <id corto>". Las manuales y crafting no cambian.
+- **Estado incompatible → bloqueo:** si la app importa compras automáticas de **dos** instalaciones distintas dentro de la ventana, o dos filas con el mismo `buyId` y contenido distinto (SavedVariables copiadas a otro PC: mismo `install` dos veces), exporta `cap` efectivo 0 hasta que lo resuelvas en la app (acción con auditoría).
+- **Garantía real que se declara:** el límite es estricto **dentro de la instalación autorizada**, salvo una compra perdida por un cuelgue antes de escribir (§14, se bloquea al detectarlo). Copiar la carpeta WTF a otro PC se detecta **después**, al importar; se documenta como límite.
+
+## 13. Cambios de ventana, de presupuesto y de reloj
+- **Bajar el presupuesto por debajo de lo gastado:** restante 0, nunca negativo.
+- **Subir el presupuesto:** cambio explícito en Ajustes, con auditoría; nunca por reexportar.
+- **24 h → 7 d:** el gasto se recalcula sobre 7 días (el addon conserva filas automáticas acusadas al menos 7 días; la app exporta 7 días de compras). Solo puede reducir el restante.
+- **7 d → 24 h:** un cambio de configuración no puede liberar presupuesto: durante 7 días desde el cambio se aplica la ventana larga (`window_effective = max(nueva, antigua)` hasta `changedAt + antigua`).
+- **Reloj del juego hacia atrás** más de 5 min respecto a la compra más reciente: compras automáticas bloqueadas. Reloj hacia delante: la ventana se desliza (no se puede detectar un adelanto deliberado; queda documentado).
+- **Datos antiguos:** un Data.lua viejo no amplía nada: las compras locales cuentan siempre; R-02 ya bloquea flips con datos de más de 6 h.
+
+## 14. Bajada de oro sin explicar (Q5)
+- Base existente: `Ledger.OnEnterWorld` ya compara el oro al entrar con el de la última salida guardada del personaje y escribe una fila `untracked` con la diferencia.
+- **Incidente:** `untracked < −max(1g, 2 % del oro)` en un personaje **y** la sesión anterior de ese personaje no terminó con un `logout` guardado (cuelgue o cierre forzado: el último registro del personaje no es `logout`), o la diferencia es mayor que la mayor compra automática posible (`cap`). Los gastos conocidos quedan fuera porque se registran en el Ledger antes de guardar.
+- **Efecto:** `db.autoIncident = { at, char, amount }` (un solo incidente abierto; se guarda la primera hora y **no** se reinicia en cada inicio de sesión: la referencia de oro pasa a ser la actual tras detectarlo). El importe **reserva presupuesto** como compra desconocida y las compras automáticas quedan bloqueadas hasta que pase la ventana desde `at` o lo reconcilies en la app ("No automatic purchase was lost", con auditoría). Texto: "Automatic purchases paused: Xg left <char> without a record on <fecha> (the game may have closed before saving). Resumes on <fecha> or when you confirm in the app."
+- Manual y crafting siguen disponibles.
+
+## 15. Migración desde versiones anteriores sin información suficiente
+Como §3.3: `base_status = unknown` bloquea solo el flip automático de esa IK; manual con aviso; "Set already bought" lo desbloquea (auditado, confirmación si aumenta capacidad).
+
+## 16. Pruebas de regresión añadidas (además de §6)
+| # | Caso | Esperado |
+|---|---|---|
+| 30 | Reexportación tras compra de 15g con presupuesto 20g (con y sin importar antes) | Restante 5g en ambos casos |
+| 31 | Doble cuenta en Confirm: 20g, previo 10g, pendiente 10g | Confirma una vez; restante 0g; segundo Confirm rechazado; tras UNKNOWN→registrada, 0g |
+| 32 | Compras parciales y edición | 100 autorizadas, 60 compradas, edición → 40; ampliar a 200 → 140 |
+| 33 | Desaparición y reaparición | Dentro de 7 días válidos: mismo id, consumo intacto; ausencia por exportaciones fallidas no cuenta; tras 7 días con compras recientes: base heredada |
+| 34 | Compras desconocidas tras cuelgue | Incidente, reserva y bloqueo; un segundo inicio de sesión no lo prolonga; manual permitido |
+| 35 | Importación duplicada y fuera de orden | Mismo `buyId` dos veces → una fila; orden inverso → mismo resultado |
+| 36 | Cambio de personaje y de mercado | Mismo gasto (cuenta + región); consumo por mercado |
+| 37 | Reloj hacia atrás y datos antiguos | Bloqueo con reloj atrás; Data.lua viejo no amplía |
+| 38 | Presupuesto por debajo de lo gastado | Restante 0 |
+| 39 | Ventana 24 h ↔ 7 d | §13 (7d→24h no libera durante 7 días) |
+| 40 | Migración sin información | `unknown`: automático bloqueado, manual con aviso |
+| 41 | Dos instalaciones | Solo la autorizada compra; dos instalaciones con compras automáticas → cap 0; mismo id con contenido distinto → cap 0 |
+
+## 17. Alcance de la implementación (PR Draft de B2a)
+Por orden: (1) identidad `buyId`, filas nuevas de `buyLog`, acuse `buyAck` y recorte que respeta el acuse; (2) app: migración 35 (`buy_intents`, `buy_intent_audit`, `buy_log_gaps`, columnas de `my_buys`), importación por id; (3) intenciones y contador por IK en app y addon (E0:D-source, D-resave, D-flipback dejan de ser xfail); (4) gasto del periodo con §11-§13 e instalación autorizada §12; (5) incidente de oro §14; (6) migración §3.3/§15; (7) Exclusiones (pantalla) y textos. Todo con los flips automáticos bloqueados (#159), probado levantando el bloqueo solo dentro de los tests, como en la fase 1.
+
+## 18. Implementación (PR #165, borrador) y revisión independiente
+
+Rama `claude/integrity-b2a-intent-counters`, PR #165 en borrador. Los flips automáticos siguen bloqueados (#159). No hay subida de versión.
+
+**Revisión independiente (primera vuelta): REQUEST CHANGES.** Encontró dos P0 y seis P1, todos corregidos en esta rama.
+
+- **P0-1. Ids reutilizados tras restaurar SavedVariables.**
+  - El addon nunca da un id que la app ya tenga (`Intent.SeqFloor`).
+  - El gasto se cuenta por id y hora de Confirm, y se toma el total mayor.
+  - En la app, el mismo id con otra hora o con otro contenido es un conflicto. Los conflictos ya no se truncan.
+  - Hay un botón para confirmar que se han revisado, con confirmación antes/después y registro en la auditoría.
+- **P0-2. Umbral del incidente de oro.**
+  - Ahora es de 1g en absoluto, nunca un porcentaje del oro.
+  - Solo se aplica en la instalación autorizada y con un límite mayor que 0.
+  - Solo cuenta al entrar al juego o al hacer /reload.
+  - Una compra abierta solo explica el oro del mismo personaje.
+- **P1-1 y P1-2. Unidades arrastradas.** Se conservan tras varias caducidades, y también para los contadores migrados de 2.13 (que ahora tienen `lastBuy`).
+- **P1-3. Entradas anteriores a B2a quitadas y vueltas a añadir.** Pasan a ser una intención nueva (se detecta porque su `added` es más reciente). Un id de intención cerrado nunca vuelve a abrirse en 0.
+- **P1-4. Pausa por registro lleno.** La pausa se recalcula en cada carga y se levanta sola cuando la app confirma las compras.
+- **P1-5. Subir el límite en Ajustes.** Pide una confirmación que muestra el antes y el después. El primer cambio desde los valores por defecto (0 / 24 h) también queda en la auditoría.
+- **P1-6. Total de la compra.** Se usa el total real que registra el addon, en la nueva columna `my_buys.total`.
+- **P2.**
+  - Un precio nuevo después de Confirm reserva el importe más alto.
+  - Al confirmar se comprueba el máximo que puede costar la compra.
+  - `AUCTION_HOUSE_SHOW_ERROR` devuelve las unidades a la intención correcta.
+  - La caducidad cuenta desde la primera carga válida en la que falta el flip.
+  - Cada nuevo hueco de oro necesita su propia confirmación.
+  - El estado del incidente en la app tiene en cuenta que la ventana ha pasado.
+  - La auditoría del cambio de instalación lee el valor anterior en la base de datos.
+  - Los textos explican el caso de una carpeta WTF copiada.
+
+**Residuales documentados:**
+- **CARRY_DAYS = 30.** Si un flip lleva más de 30 días sin compras, una caducidad puede volver a autorizar todas sus unidades. La exposición real (posiciones abiertas) se añadirá en B2b. Pendiente de decisión del PO.
+- **Carpeta WTF copiada a otro ordenador.** Conserva el mismo id de instalación y no se puede distinguir. El límite solo es estricto si compra automáticamente uno de los dos.
+- **Varias regiones en una misma cuenta.** Las filas de la otra región no se confirman nunca y pueden llegar a provocar la pausa por registro lleno.
+- **Volver a una versión anterior de la app.** Una app anterior volvería a crear el índice completo `ix_my_buys_key` y reimportaría las filas que tienen id como filas sin id.
