@@ -251,43 +251,15 @@ def item_names(conn: sqlite3.Connection) -> dict[int, str]:
     return names
 
 
-def shopping(conn: sqlite3.Connection, region: str) -> list[dict]:
-    """The buy list: what you added (my_shopping), when the setting is on
-    every clear flip (flipping.py) of every market, and the auction house
-    reagents of the craft list (crafting.py, source "craft"; a craft entry
-    is added next to a list or flip entry of the same item)."""
-    from . import flipping
-    out: dict = {}
-    try:
-        if flipping.AUTO_BUY_LIST:
-            for market, item, sfx, max_buy, units, resell in conn.execute(
-                    "SELECT scope, item_id, suffix, flip_max_buy, flip_units, flip_resell"
-                    " FROM item_kpis WHERE region = ? AND flip_ok = 1 AND flip_max_buy > 0",
-                    (region,)):
-                if markets.is_market(market):
-                    out[(market, item, sfx)] = {"market": market, "itemID": item,
-                                                "suffix": sfx, "maxPrice": int(max_buy),
-                                                "units": units, "resell": resell,
-                                                "source": "flip"}
-        for market, item, sfx, max_price, units, resell, added in conn.execute(
-                "SELECT market, item_id, suffix, max_price, units, resell, added_at"
-                " FROM my_shopping WHERE region = ?", (region,)):
-            out[(market, item, sfx)] = {"market": market, "itemID": item, "suffix": sfx,
-                                        "maxPrice": int(max_price), "units": units,
-                                        "resell": resell, "source": "list", "added": added}
-    except sqlite3.Error:
-        return []
-    names = item_names(conn)
-    try:
-        from . import crafting
-        for e in crafting.shopping_entries(conn, region)[0]:
-            out[(e["market"], e["itemID"], "craft")] = e
-    except sqlite3.Error as exc:
-        log.warning("The craft list could not be read: %s", exc)
-    rows = sorted(out.values(), key=lambda r: (r["market"], names.get(r["itemID"]) or ""))
-    for r in rows:
-        r["name"] = names.get(r["itemID"]) or r.get("name") or ""
-    return rows
+def shopping(conn: sqlite3.Connection, region: str, preferred_home: str = "",
+             now: float | None = None) -> list[dict]:
+    """The buy list (buylist.plan): what you added (my_shopping, source
+    "list"), the auction house reagents of the craft list (crafting.py,
+    source "craft"; next to a list or flip entry of the same item) and, only
+    when Settings allow it, the automatic flips of your own auction house
+    that pass every guarantee (source "flip"; off by default, PR B1)."""
+    from . import buylist
+    return buylist.plan(conn, region, preferred_home, now)[0]
 
 
 def collect(conn: sqlite3.Connection, region: str, preferred_home: str = "",
@@ -335,7 +307,7 @@ def collect(conn: sqlite3.Connection, region: str, preferred_home: str = "",
         "gear": gear_settings(),
         "wall": wall_settings(),
         "markets": by_market,
-        "shopping": shopping(conn, region),
+        "shopping": shopping(conn, region, preferred_home, now),
         "craftVendor": craft_vendor(conn, region),
         "craftList": craft_list(conn, region),
         "ledger": ledger_settings(),

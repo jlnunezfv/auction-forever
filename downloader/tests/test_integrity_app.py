@@ -28,15 +28,15 @@ Matrix (test id -> finding -> fixing PR):
   E0:F7             "Clear the queue" without confirmation              A1
   E0:market         queue entry saved for the shown market, not the
                     row's market                                        A1  (decision 14)
-  E0:B-default      automatic buy list ON by default                    B1  (decision 2)
+  E0:B-default      automatic buy list ON by default                    B1  fixed
   E0:B-filter       automatic buy list exports every flip_ok of every
-                    market, confidence B/C included                     B1  (decision 2)
+                    market, confidence B/C included                     B1  fixed
   E0:B-guarantees   automatic buy list exports a flip with data older
-                    than 6 h / without recent support / over budget     B1  (decisions 2, 5)
+                    than 6 h / without recent support / over budget     B1  fixed
   E0:D              deleted manual entry reappears as an automatic flip
-                    with a larger max price / more units                B1  (decision 10)
+                    with a larger max price / more units                B1  fixed
   E0:B1-notice      methodology does not say the automatic list is off
-                    by default                                          B1  (decision 13)
+                    by default                                          B1  fixed
   E0:C-sq-remove    sell queue remove does not re-export                C1
   E0:C-sq-clear     sell queue clear does not re-export                 C1
   E0:C-bl-remove    buy list remove does not re-export                  C1
@@ -67,7 +67,7 @@ from types import SimpleNamespace as NS
 
 import pytest
 
-from auction_forever import (background, broker_export as be, dbfiles, flipping,
+from auction_forever import (background, broker_export as be, buylist, dbfiles, flipping,
                              flipsupport, methodology, sellqueue, tuning)
 from auction_forever.history import HistoryDB
 from auction_forever.market import WatchlistStore
@@ -436,24 +436,16 @@ def flips(conn, earthroot_grade="C"):
 def auto_on(monkeypatch):
     """The automatic list turned on, with a budget that fits every flip."""
     monkeypatch.setattr(flipping, "AUTO_BUY_LIST", True)
-    monkeypatch.setattr(flipsupport, "ENABLED", True)
-    try:
-        from auction_forever import buylist      # the budget of automatic flips (PR B1)
-    except ImportError:
-        return
     monkeypatch.setattr(buylist, "AUTO_BUDGET", 10**9)
+    monkeypatch.setattr(flipsupport, "ENABLED", True)
 
 
 def exported(conn, source=None):
-    try:
-        rows = be.shopping(conn, REGION, HOME, NOW)  # home market and clock (PR B1)
-    except TypeError:
-        rows = be.shopping(conn, REGION)
     return [(r["market"], r["itemID"], r["maxPrice"], r["units"], r["source"])
-            for r in rows if source is None or r["source"] == source]
+            for r in be.shopping(conn, REGION, HOME, NOW)
+            if source is None or r["source"] == source]
 
 
-@e0("B-default", "B1")
 def test_B_automatic_buy_list_is_off_by_default():
     """Decision 2: off by default, also in existing installations (a config
     without the key, see the guard below, gets the default)."""
@@ -461,7 +453,6 @@ def test_B_automatic_buy_list_is_off_by_default():
     assert tuning.clean({})["flip_auto_buy_list"] is False
 
 
-@e0("B-filter", "B1")
 def test_B_automatic_buy_list_when_on_takes_only_home_market_confidence_A(env, auto_on):
     """Decision 2: when turned on, only what passes every guarantee at once:
     own market, confidence A, flip_ok, recent support, fresh data, budget. The
@@ -470,7 +461,6 @@ def test_B_automatic_buy_list_when_on_takes_only_home_market_confidence_A(env, a
     assert [(m, i) for m, i, *_ in exported(env.conn, "flip")] == [(HOME, 2447)]
 
 
-@e0("B-guarantees", "B1")
 @pytest.mark.parametrize("missing", ["data older than 6 h", "no recent support", "over budget"])
 def test_B_automatic_buy_list_holds_back_a_flip_missing_one_guarantee(env, auto_on,
                                                                       monkeypatch, missing):
@@ -482,12 +472,10 @@ def test_B_automatic_buy_list_holds_back_a_flip_missing_one_guarantee(env, auto_
         flip_units=50, flip_resell=19, flip_profit=4000, computed_at=NOW - H // 2,
         flip_support="low_volume" if missing == "no recent support" else "supported")
     if missing == "over budget":
-        from auction_forever import buylist      # PR B1
         monkeypatch.setattr(buylist, "AUTO_BUDGET", 10 * 50 - 1)   # costs 10c x 50
     assert exported(env.conn, "flip") == []
 
 
-@e0("D", "B1")
 def test_D_deleted_manual_entry_does_not_come_back_as_a_flip(env, auto_on):
     """Decision 10: deleting an entry means 'I no longer want this trade':
     the automatic flip of the same key does not reappear (59c x 4,302 after a
@@ -510,7 +498,6 @@ def test_guard_manual_entry_wins_over_the_flip_of_the_same_key(env, auto_on):
     assert [r for r in exported(env.conn) if r[1] == 2449] == [(HOME, 2449, 40, 100, "list")]
 
 
-@e0("B1-notice", "B1")
 def test_B1_methodology_says_the_automatic_list_is_off_by_default():
     """Decisions 2 and 13: the methodology explains the change where it
     describes the flips sent to the buy list."""

@@ -303,11 +303,38 @@ The table shows the columns needed to decide (Simple view); "Pro columns" (page 
 table header's right-click menu or Settings &gt; Window) also shows the analyst columns:
 return, bad case, exit, signal (z), fair value, half-life, stake, sales per hour and
 confidence. The numbers are the same in both views.</p>
-<p>Flips that pass every check go to the buy list of Price Broker Forever
-({v("flip_auto_buy_list")}) and, after a download, to a Windows notice when they make at
-least {v("notify_min_profit")} ({v("notify_flips")}).</p>
-<p><b>Buying in the game</b> (Broker Buy tab, Price Broker Forever 1.5.0): the buy list (flips,
-the items you add with Add to the buy list and craft reagents) reaches the addon with the
+<p>Flips that pass every check show in Buy, Flips and, after a download, in a Windows
+notice when they make at least {v("notify_min_profit")} ({v("notify_flips")}).</p>
+<p><b>Buy list: automatic flips</b> (PR B1, Dec 2026). Sending flips to the buy list of
+Price Broker Forever by themselves is <b>off by default</b> ({v("flip_auto_buy_list")}), also
+for installations where it was on: the setting kept only values that differ from the default,
+so an earlier choice cannot be told apart, and the first start of this version turns it off
+once and says so. Why: those flips reached the game's Buy tab without showing in the app's
+buy list, for every auction house, every confidence and data of any age. Flips is where you
+accept a flip (Add to the buy list). What you add yourself and the crafting reagents are
+always sent and never blocked by a flip check. Turned on again, a flip is sent only when it
+passes every guarantee at once: your own auction house ("My auction house"), confidence A,
+clear (flip_ok), recent support of the resale price confirmed (below; with that check off no
+flip is sent), market data no older than {v("flip_auto_max_age")} (the newest scan of the
+auction house at or before the statistics run, the strictest measure until the app records
+the exact scan a run used; unknown: not sent), a known number of units, within
+{v("flip_auto_budget")} (most to pay x units of the automatic flips on the list at one time,
+highest expected profit first; it caps what is on the list at once, not a daily spend; 0 = none
+is sent), no entry of yours for the same auction house + item + suffix (an automatic flip never
+widens a limit you set: your entry is sent, the flip is not) and no exclusion. <b>Exclusion</b>:
+removing an entry of the buy list means you no longer want that trade, so the automatic flip
+of the same auction house + item + suffix (resale intent) is not sent again until you add
+the item again yourself ({v("flip_exclude_days")}; 0, the default, = it never ends by
+itself; above 0 it ends after that many days). A new statistics run does not end it: new numbers are not a decision of yours.
+Crafting reagents are a separate intent and never excluded. <b>Add anyway</b>: adding a flip
+that Flips marks Skip is a manual exception; the entry keeps the reason it was skipped in
+its note. <b>Prepared for addon</b> (Buy, Buy list) lists exactly what the next export writes
+to Data.lua, grouped as added by you, for crafting and automatic flips, and what is held back
+with the reason, with the time the app last wrote Data.lua (written is not loaded: the game
+reads it at the next /reload).</p>
+<p><b>Buying in the game</b> (Broker Buy tab, Price Broker Forever 1.5.0): the buy list (the
+items you add with Add to the buy list, craft reagents and, only when turned on, automatic
+flips) reaches the addon with the
 price data after a download; type /reload in the game to load it. Choosing an item searches
 the auction house by item ID; when that finds nothing (gear with a random suffix such as
 "of the Bandit" has other item keys) the item is looked up by name and each variant listed

@@ -38,6 +38,7 @@ DEFAULTS = {
     "settings_tab": 0,
     "settings_view": "simple",  # Settings: simple / advanced
     "setup_done": False,        # First-time setup finished or closed once
+    "auto_buy_list_b1": False,  # PR B1: automatic buy list turned off once and the notice shown
     "pro_columns": False,       # tables: every analyst column (True) or the Simple view
     "hidden_columns": {},       # table key -> [column keys]
     "column_widths": {},        # table key -> {column key: width}

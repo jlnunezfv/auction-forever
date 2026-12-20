@@ -1262,6 +1262,21 @@ CREATE TABLE IF NOT EXISTS my_shopping (
     PRIMARY KEY (region, market, item_id, suffix)
 ) WITHOUT ROWID;
 
+-- Buy list exclusions (buylist.py, report 45 decision 10): removing an entry of
+-- the buy list means "I no longer want this trade". The automatic flip of the
+-- same market + item + suffix + intent is not sent again until you add the
+-- item yourself again or the exclusion runs out (Settings, Flipping).
+CREATE TABLE IF NOT EXISTS buy_exclusions (
+    region      TEXT NOT NULL,
+    market      TEXT NOT NULL,
+    item_id     INTEGER NOT NULL,
+    suffix      TEXT NOT NULL DEFAULT '',
+    intent      TEXT NOT NULL DEFAULT 'resale',  -- resale (manual and flips) or craft
+    excluded_at INTEGER NOT NULL,
+    reason      TEXT,
+    PRIMARY KEY (region, market, item_id, suffix, intent)
+) WITHOUT ROWID;
+
 -- Sell queue sent to the sell tab of Price Broker Forever (sellqueue.py): what
 -- to post next in the game, in order. Leaves the queue once posted.
 CREATE TABLE IF NOT EXISTS my_sell_queue (

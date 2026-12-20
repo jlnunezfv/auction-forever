@@ -97,6 +97,7 @@ PR = "auction_forever.profiling"
 FL = "auction_forever.flipresults"
 FB = "auction_forever.flipbudget"
 FS = "auction_forever.flipsupport"
+BL = "auction_forever.buylist"
 SR = "auction_forever.sellresults"
 CK = "auction_forever.checks"
 BT = "auction_forever.backtest"
@@ -587,10 +588,40 @@ PARAMS: tuple[Param, ...] = (
     Param("flip_unsold_value", "flip", "Unsold units are worth", 0.85, "pct", 0.1, 1.0,
           "In a bad case the units left are valued at this share of their liquidation"
           " value (24 h price for a few days of sales, then the floor; after the cut).", ((F, "UNSOLD_VALUE", 1),)),
-    Param("flip_auto_buy_list", "flip", "Send every clear flip to the Buy tab", True, "bool",
-          help="Besides the items you add yourself, the Buy tab of Price Broker Forever gets"
-               " every clear flip with its most to pay and how many.",
+    Param("flip_auto_buy_list", "flip", "Send clear flips to the Buy tab by themselves", False,
+          "bool",
+          help="Off by default since this version, also if it was on before (a one-time"
+               " notice said so). Your own buy list entries, the flips you add from Buy,"
+               " Flips and the crafting reagents are always sent. On: a flip the app finds"
+               " also goes to the Buy tab of Price Broker Forever by itself, but only when it"
+               " passes every guarantee at once: your own auction house, confidence A, recent"
+               " support of the resale price confirmed (the setting below must be on), market"
+               " data no older than \"Automatic flips: market data at most\", a known number"
+               " of units, within \"Automatic flips: budget\" (0 = none is sent), no entry of"
+               " yours for the same item (an automatic flip never widens a limit you set) and"
+               " not removed by you (until you add it again). Buy, Buy list, Prepared for"
+               " addon shows what goes and what is held back, with the reason. After a"
+               " change click Send to addon and type /reload in the game.",
           targets=((F, "AUTO_BUY_LIST", 1),)),
+    Param("flip_auto_budget", "flip", "Automatic flips: budget", 0, "money", 0, 1e12,
+          "Most gold the automatic flips on the buy list at one time may cost together (most"
+          " to pay x units): it caps what is on the list at once, it is not a daily limit."
+          " The flips with the highest expected profit go first. 0 = no automatic flip is"
+          " sent.",
+          ((BL, "AUTO_BUDGET", 1),)),
+    Param("flip_auto_max_age", "flip", "Automatic flips: market data at most", 6.0, "hours",
+          0.5, 48, "An automatic flip goes only when the newest scan of its auction house"
+          " at or before the statistics run is at most this old. Until the app records the"
+          " exact scan each run used, this is the strictest measure available; unknown age:"
+          " not sent.", ((BL, "AUTO_MAX_AGE_H", 1),)),
+    Param("flip_exclude_days", "flip", "Removed from the buy list: keep its flip away for",
+          0, "days", 0, 365,
+          "Removing an entry of the buy list means you no longer want that trade: the"
+          " automatic flip of the same auction house + item + suffix is not sent again"
+          " until you add the item again yourself (0, the default), or for at most this"
+          " many days. A new statistics run does not end it. Crafting reagents are not"
+          " affected.",
+          ((BL, "EXCLUDE_DAYS", 1),)),
     Param("vendor_min_profit", "flip", "Vendor flips: minimum profit", 100, "money", 0, 1e9,
           "Buying below what a vendor pays: profit per unit needed.",
           ((F, "VENDOR_MIN_PROFIT", 1),)),
