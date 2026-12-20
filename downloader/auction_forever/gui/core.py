@@ -256,10 +256,11 @@ class Shared(QObject):
             text = (f"Already in the sell queue of {where}: kept as it is (remove it in Sell,"
                     " Sell queue to change it).")
         else:
-            self.apply_queue(plan)
             again = " again (it was posted already)" if plan["rearm"] else ""
             text = (f"Added to the sell queue of {where}{again}, at Price Broker's live price."
                     " In the game type /reload: Price Broker shows the queue first.")
+            # the message of the send (it comes later) repeats where it went
+            self.apply_queue(plan, said=f"Added to the sell queue of {where}{again}.")
         self.status.emit(text)
         return text
 
@@ -268,20 +269,22 @@ class Shared(QObject):
         from .. import sellqueue
         return sellqueue.plan(self.data.sell_queue(), wanted)
 
-    def apply_queue(self, plan: dict) -> int:
+    def apply_queue(self, plan: dict, said: str = "") -> int:
         """Adds the new and re-armed entries of a plan (each once) and sends
-        the queue to the addon once. Returns how many were written."""
+        the queue to the addon once. Returns how many were written. `said`
+        starts the message of the send (what was added, and where)."""
         rows = plan["new"] + plan["rearm"]
         for r in rows:
             self.store.add_to_sell_queue(self.data.region, r["market"], int(r["item_id"]),
                                          r.get("suffix") or "", r.get("units"))
         if rows:
-            self.send_queue()
+            self.send_queue(said)
         return len(rows)
 
-    def send_queue(self) -> None:
+    def send_queue(self, said: str = "") -> None:
         """The Sell queue page and Today read the queue again; Data.lua is
-        written now."""
+        written now. `said` starts the message shown when it is sent."""
+        lead = f"{said} " if said else ""
         # The Sell queue page must read the queue again: shown once, it kept the
         # list of its first visit and did not show the items added later.
         self.mark_dirty("home", "portfolio", "sellqueue")
@@ -292,8 +295,8 @@ class Shared(QObject):
         if settings is not None and hasattr(settings, "send_broker_prices"):
             settings.send_broker_prices(
                 lambda ok, text: self.status.emit(
-                    "Sell queue sent to Price Broker Forever (/reload in the game)." if ok
-                    else f"Sell queue saved; not sent to the addon yet: {text}"))
+                    lead + ("Sell queue sent to Price Broker Forever (/reload in the game)."
+                            if ok else f"Sell queue saved; not sent to the addon yet: {text}")))
 
     def context_text(self) -> str:
         return self.ctx.name + " auction house"

@@ -84,14 +84,20 @@ class SellQueuePage(Page):
     def _clear(self) -> None:
         """Empties the queue of the market shown, after a confirmation that
         names how many entries go (report 45 F7)."""
+        from .. import sellqueue
         market = self.shared.ctx.market
-        count = len(self.shared.data.sell_queue(market))
+        rows = self.shared.data.sell_queue(market)
+        count = len(rows)
         if not count:
             self.refresh()
             return
+        done = sum(1 for r in rows if sellqueue.is_done(r))
+        posted = (f" ({done} of them already posted, no longer sent to the addon)"
+                  if done else "")
         answer = QMessageBox.question(
             self, "Clear the sell queue",
-            f"Remove all {count} item(s) from the sell queue of {markets.name(market)}?",
+            f"Remove all {count} item(s) from the sell queue of {markets.name(market)}"
+            f"{posted}?",
             QMessageBox.Yes | QMessageBox.Cancel, QMessageBox.Cancel)
         if answer != QMessageBox.Yes:
             return

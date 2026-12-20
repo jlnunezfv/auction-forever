@@ -138,7 +138,11 @@ from (the auction's own on My auctions, where the units are held on In your bags
 sheet's on the item sheet), never to the auction house the window happens to show; when it is
 not known (units held in two auction houses, or no auction house saved) nothing is added and
 the app says why. The units are those of the row (the auction's units on My auctions, the units
-held on Today and In your bags; all you hold from the item sheet). Adding an item already in the
+held on Today and In your bags; all you hold from the item sheet). The app sends each entry's
+units in full with the moment it was added or queued again, and the addon subtracts the units it
+posted since then, so a post is counted once. Rows of auctions you have listed (Repost lower,
+Priced low, "Let it expire, then repost") offer no Add to sell queue on a right-click: their
+auction is still up, so Today offers Open in My auctions instead. Adding an item already in the
 queue keeps the entry as it is (units, stored price, place and date) and says "already in the
 queue"; an entry already posted is queued again instead (at the end, with the new units, its
 posts counted from that moment). The Today button "Queue the Sell rows (live price)" takes only
@@ -339,16 +343,17 @@ accept a flip (Add to the buy list). What you add yourself and the crafting reag
 always sent and never blocked by a flip check. Turned on again, a flip is sent only when it
 passes every guarantee at once: your own auction house ("My auction house"), confidence A,
 clear (flip_ok), recent support of the resale price confirmed (below; with that check off no
-flip is sent), market data no older than 6 h (the newest scan of the
-auction house at or before the statistics run, the strictest measure until the app records
-the exact scan a run used; unknown: not sent), a known number of units, within
-0 (none) (most to pay x units, highest expected profit first; 0 = none is
-sent), no entry of yours for the same auction house + item + suffix (an automatic flip never
+flip is sent), market data no older than 6 h (the auction scan the
+statistics run read, section 47, the same age Price Broker shows; unknown: not sent), a known
+number of units, within
+0 (none) (most to pay x units of the automatic flips on the list at one time,
+highest expected profit first; it caps what is on the list at once, not a daily spend; 0 = none
+is sent), no entry of yours for the same auction house + item + suffix (an automatic flip never
 widens a limit you set: your entry is sent, the flip is not) and no exclusion. **Exclusion**:
 removing an entry of the buy list means you no longer want that trade, so the automatic flip
-of the same auction house + item + suffix (resale intent) is not sent for
-7 days (0 = until you add it again) or until you add the item again
-yourself. A new statistics run does not end it: new numbers are not a decision of yours.
+of the same auction house + item + suffix (resale intent) is not sent again until you add
+the item again yourself (0 days; 0, the default, = it never ends by
+itself; above 0 it ends after that many days). A new statistics run does not end it: new numbers are not a decision of yours.
 Crafting reagents are a separate intent and never excluded. **Add anyway**: adding a flip
 that Flips marks Skip is a manual exception; the entry keeps the reason it was skipped in
 its note. **Prepared for addon** (Buy, Buy list) lists exactly what the next export writes
@@ -2931,9 +2936,12 @@ failed Data.lua write; read errors and failed imports (retried up to 3 times per
 conflicts and unreadable records; the game's evidence buffer at 75 %
 of its 2,000 records or more at a load; versions that do not match (the installed Price Broker,
 the version the newest evidence was written by, the formats each side reads); an incomplete
-newest Scanner scan; Decision Journal conflicts. The game warns when the app data it loaded is
-older than 24 h hours (sent in the sync field) and when the
-app has no prices for the character's market.
+newest Scanner scan; Decision Journal conflicts. The game warns when the prices it loaded are
+older than 24 h hours (sent in the sync field), measured by
+the market scan they were computed from (section 47; of unknown age: also a warning; a file of
+an app without scan times: when it was written, labelled so), and when the app has no prices
+for the character's market. The Test Center's "app data at most N h old" precondition uses the
+same age.
 
 **Build and the journal receipt (10G.4-B).** Each addon built by the project's workflow
 carries the short commit it was built from ("build abc1234"; a copy not built there says "dev").
@@ -3106,7 +3114,10 @@ apart:
 - **Market scan** (marketSnapshotAt, per market): the newest scan of the market's
 realm houses that the statistics run read. The run writes it next to every figure it computes
 (item_kpis.snapshot_at); it is never looked up later among the scans of the database, so a
-scan downloaded after the run is not taken for the one the figures came from.
+scan downloaded after the run is not taken for the one the figures came from. The scan time
+is Blizzard's clock and the run's time this PC's: a scan time up to
+0.25 h after the run counts as the run's time (clock skew); beyond it the
+age is unknown and the log says so.
 
 - **Computed** (computedAt, and dataAt as before): when the run computed the
 market's statistics.
@@ -3122,7 +3133,9 @@ app (section 27).
 So writing Data.lua again, computing the statistics again over the same scans, downloading
 a scan without computing it yet, or updating another market never makes a market's prices look
 younger. Price Broker Forever shows the age of the market scan in the top bar, the load line,
-/pbf, the Buy tab and the diagnostics, and calls the prices stale after one day.
+/pbf, the Buy tab, Sync & health, the test preconditions and the diagnostics, and calls the
+prices stale after one day. The app's automatic flips (section on the buy list) use the same
+scan time.
 
 **Unknown.** When the app does not know the scan behind a market's figures (statistics
 computed before this version, or any figure of the market without it) it sends no scan time;

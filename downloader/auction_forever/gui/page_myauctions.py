@@ -8,11 +8,15 @@ import html
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QPushButton, QTabWidget, QVBoxLayout, QWidget
 
-from .. import fmt
+from .. import fmt, myauctions
 from ..fmt import format_money
 from .page import Page
 from .theme import colors
 from .widgets import Card, Col, DataTable, card_row, label, pro_toggle
+
+# Advice of an auction still up that is not queued for selling (report 45,
+# PO decision 11): what to do with it is the advice itself.
+QUEUE_NOT_OFFERED = (myauctions.REPOST, myauctions.CHEAP, myauctions.ENDING)
 
 TASK = "Analysing my auctions"
 SELL_TASK = "Reading my selling results"
@@ -404,12 +408,16 @@ class MyAuctionsPage(Page):
     def _open(self, row) -> None:
         self.shared.open_item(row["item_id"], row.get("suffix") or "")
 
-    def _menu(self, _row):
+    def _menu(self, row):
         # the auction's own market and units (report 45, PO decision 14); the
-        # addon decides the price live
-        return [("Add to sell queue (Price Broker)", lambda r: self.shared.queue_to_sell(
-                    r["item_id"], r.get("suffix") or "", r.get("quantity"),
-                    market=r.get("market_key"))),
+        # addon decides the price live. Not for an auction to repost (Repost
+        # lower, Priced low, "Let it expire, then repost"): it is still up and
+        # its advice here is what to do with it (decision 11).
+        queue = [] if (row or {}).get("advice") in QUEUE_NOT_OFFERED else [
+            ("Add to sell queue (Price Broker)", lambda r: self.shared.queue_to_sell(
+                r["item_id"], r.get("suffix") or "", r.get("quantity"),
+                market=r.get("market_key")))]
+        return queue + [
                 ("Open item sheet", self._open),
                 ("Sell (posting assistant)", lambda r: self.shared.open_item(
                     r["item_id"], r.get("suffix") or "", "assistant"))]

@@ -338,3 +338,49 @@ class SafetyTest(SyncCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MarketScanAgeTest(SyncCase):
+    """Review of PR A0, P2-2: Sync & health and the Test Center measure the
+    age of the market scan behind the prices, not when the file was written
+    (re-exporting old data does not make it new); a file of an older app
+    falls back to when it was written, labelled as such."""
+
+    with_sync = HealthTest.with_sync
+
+    def reexported_old_scan(self, scan_age):
+        self.lua.execute(f"""
+            local app = PriceBrokerForever_AppData
+            app.snapshotTimes = true
+            app.generatedAt = Mock.now - 60
+            for _, m in pairs(app.markets) do
+                m.marketSnapshotAt = {'nil' if scan_age is None else f'Mock.now - {scan_age}'}
+            end""")
+
+    def test_reexported_old_prices_are_old(self):
+        self.reexported_old_scan(3 * 86400)
+        issue = self.issues().get("data_old")
+        self.assertIsNotNone(issue)
+        self.assertIn("(market scan)", issue.what)
+        ok, why = self.tc.CHECKS.app_data_age_max_h(24)[0:2]
+        self.assertFalse(ok)
+        self.assertIn("old (market scan)", why)
+
+    def test_fresh_scan_is_fine(self):
+        self.reexported_old_scan(600)
+        self.assertNotIn("data_old", self.issues())
+        self.assertTrue(self.tc.CHECKS.app_data_age_max_h(24)[0])
+
+    def test_unknown_age_is_not_fresh(self):
+        self.reexported_old_scan(None)
+        self.assertIn("unknown", self.issues()["data_old"].what)
+        ok, why = self.tc.CHECKS.app_data_age_max_h(24)[0:2]
+        self.assertFalse(ok)
+        self.assertIn("unknown", why)
+
+    def test_old_app_file_falls_back_to_the_write_time_and_says_so(self):
+        self.with_sync(data_old=1.0)                 # data is 2 h old in the fixture
+        self.assertIn("older app", self.issues()["data_old"].what)
+        ok, why = self.tc.CHECKS.app_data_age_max_h(1)[0:2]
+        self.assertFalse(ok)
+        self.assertIn("exported", why)

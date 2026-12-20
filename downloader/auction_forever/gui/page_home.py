@@ -64,10 +64,19 @@ def actions(listed: list[dict], held: list[dict], flips: list[dict],
 def row_menu(shared, row: dict | None) -> list:
     """The right-click menu of a Today row. Add to sell queue uses the row's
     own market and units, never a price (report 45, PO decisions 9 and 14);
-    a Buy or Alert row sells nothing you hold, so it has none."""
-    queue = [("Add to sell queue (Price Broker)", lambda r: shared.queue_to_sell(
-        r["item_id"], r.get("suffix"), r.get("units"), market=r.get("market")))]
-    return (queue if (row or {}).get("decision") not in ("Buy", "Alert") else []) + [
+    a Buy or Alert row sells nothing you hold, so it has none. A row of an
+    auction you have listed (Repost lower, Priced low, "Let it expire, then
+    repost") has none either: that auction is still up, so it leads to My
+    auctions instead (decision 11)."""
+    go = (row or {}).get("go")
+    if go == "auctions":
+        first = [("Open in My auctions", lambda _r: shared.go("sell/auctions"))]
+    elif (row or {}).get("decision") in ("Buy", "Alert"):
+        first = []
+    else:
+        first = [("Add to sell queue (Price Broker)", lambda r: shared.queue_to_sell(
+            r["item_id"], r.get("suffix"), r.get("units"), market=r.get("market")))]
+    return first + [
         ("Open the item sheet", lambda r: shared.open_item(r["item_id"], r.get("suffix"))),
         ("Sell (posting assistant)", lambda r: shared.open_item(
             r["item_id"], r.get("suffix"), "assistant"))]
