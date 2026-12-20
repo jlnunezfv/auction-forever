@@ -45,11 +45,11 @@ Matrix (test id -> finding -> fixing PR):
   E0:F4             late write lands after the export, never re-sent    C1
   E0:LW-order       LateWrites.pending() ignores the write in flight    C1
   E0:LW-done        LateWrites.done() also runs after a discarded write C1
-  E0:F9-reexport    data age: re-export                                 A0
-  E0:F9-recompute   data age: recompute over the same scans             A0
-  E0:F9-download    data age: download without recompute               A0
-  E0:F9-other       data age: another market's update                   A0
-  E0:F9-unknown     data age: unknown provenance is not shown as recent A0
+  E0:F9-reexport    data age: re-export                                 A0 (fixed, now a guard)
+  E0:F9-recompute   data age: recompute over the same scans             A0 (fixed, now a guard)
+  E0:F9-download    data age: download without recompute               A0 (fixed, now a guard)
+  E0:F9-other       data age: another market's update                   A0 (fixed, now a guard)
+  E0:F9-unknown     data age: unknown provenance is not shown as recent A0 (fixed, now a guard)
 
 Guards (pass today): PR #148 keeps an Earthroot-like flip off the buy list;
 craft reagents are not blocked by the flip checks; a manual entry is exported
@@ -421,15 +421,16 @@ def flips(conn, earthroot_grade="C"):
     an A of the home market."""
     fresh_markets(conn)
     at = NOW - H // 2
+    # the run read the scan of an hour ago (item_kpis.snapshot_at, PR A0)
     kpi(conn, 2449, grade=earthroot_grade, price_24h_80=145, p50=120, flip_ok=1,
         flip_max_buy=59, flip_units=4302, flip_resell=146, flip_profit=400000,
-        flip_support="supported", computed_at=at)
+        flip_support="supported", computed_at=at, snapshot_at=NOW - H)
     kpi(conn, 3818, scope=OTHER, grade="B", price_24h_80=600, p50=580, flip_ok=1,
         flip_max_buy=300, flip_units=900, flip_resell=590, flip_profit=200000,
-        flip_support="supported", computed_at=at)
+        flip_support="supported", computed_at=at, snapshot_at=NOW - H)
     kpi(conn, 2447, grade="A", price_24h_80=20, p50=18, flip_ok=1, flip_max_buy=10,
         flip_units=50, flip_resell=19, flip_profit=4000, flip_support="supported",
-        computed_at=at)
+        computed_at=at, snapshot_at=NOW - H)
 
 
 @pytest.fixture
@@ -467,9 +468,11 @@ def test_B_automatic_buy_list_holds_back_a_flip_missing_one_guarantee(env, auto_
     """Decisions 2 and 5: a home-market, confidence A flip that misses a single
     guarantee is not sent: market data older than 6 h, resale price without
     recent support (PR #148), or beyond the budget of automatic flips."""
-    fresh_markets(env.conn, at=NOW - 7 * H if missing == "data older than 6 h" else NOW - H)
+    scanned = NOW - 7 * H if missing == "data older than 6 h" else NOW - H
+    fresh_markets(env.conn, at=scanned)
     kpi(env.conn, 2447, grade="A", price_24h_80=20, p50=18, flip_ok=1, flip_max_buy=10,
         flip_units=50, flip_resell=19, flip_profit=4000, computed_at=NOW - H // 2,
+        snapshot_at=scanned,
         flip_support="low_volume" if missing == "no recent support" else "supported")
     if missing == "over budget":
         monkeypatch.setattr(buylist, "AUTO_BUDGET", 10 * 50 - 1)   # costs 10c x 50
@@ -739,10 +742,13 @@ def run(conn, scope, computed_at, started_at=None):
 
 
 def aged_market(conn, scan_at, computed_at, scope=HOME, house_id=1, item=2589):
+    """A market whose statistics run (computed_at) read scans up to scan_at;
+    the run records that scan in its rows (item_kpis.snapshot_at, PR A0)."""
     faction = scope.split("_")[1]
     house(conn, house_id, faction, scope.split("_")[0])
     scan(conn, house_id, scan_at)
-    kpi(conn, item, scope=scope, computed_at=computed_at, price_8h_80=1000, p50=1000)
+    kpi(conn, item, scope=scope, computed_at=computed_at, price_8h_80=1000, p50=1000,
+        snapshot_at=scan_at)
     run(conn, scope, computed_at)
     conn.commit()
 
@@ -751,7 +757,6 @@ def snapshot_at(conn, scope=HOME, now=NOW):
     return be.collect(conn, REGION, HOME, now=now)["markets"][scope].get("marketSnapshotAt")
 
 
-@e0("F9-reexport", "A0")
 def test_F9_reexport_does_not_make_the_data_younger(env):
     """Report 45 F9: the market's age is the scan its statistics used; writing
     Data.lua again changes generatedAt only."""
@@ -763,7 +768,6 @@ def test_F9_reexport_does_not_make_the_data_younger(env):
     assert again["markets"][HOME].get("marketSnapshotAt") == T0 - 600
 
 
-@e0("F9-recompute", "A0")
 def test_F9_recompute_over_the_same_scans_does_not_make_the_data_younger(env):
     """The statistics computed now (computed_at = now) from scans 3 days old."""
     aged_market(env.conn, scan_at=T0 - 600, computed_at=NOW - 60)
@@ -771,7 +775,6 @@ def test_F9_recompute_over_the_same_scans_does_not_make_the_data_younger(env):
     assert snapshot_at(env.conn) == T0 - 600
 
 
-@e0("F9-download", "A0")
 def test_F9_download_without_recompute_does_not_make_the_data_younger(env):
     """A scan downloaded after the run is not the run's: never the newest scan
     of the database when it is newer than the run."""
@@ -781,7 +784,6 @@ def test_F9_download_without_recompute_does_not_make_the_data_younger(env):
     assert snapshot_at(env.conn) == T0 - 600
 
 
-@e0("F9-other", "A0")
 def test_F9_another_market_update_does_not_make_this_market_younger(env):
     aged_market(env.conn, scan_at=T0 - 600, computed_at=T0, scope=HOME, house_id=1)
     aged_market(env.conn, scan_at=NOW - 900, computed_at=NOW - 300, scope=OTHER, house_id=2,
@@ -790,7 +792,6 @@ def test_F9_another_market_update_does_not_make_this_market_younger(env):
     assert snapshot_at(env.conn, OTHER) == NOW - 900
 
 
-@e0("F9-unknown", "A0")
 def test_F9_unknown_provenance_is_not_shown_as_recent(env):
     """Report 45 section 16.2, F9 "unknown provenance": statistics rows that do
     not say which scan they used (rows written before the fix, no

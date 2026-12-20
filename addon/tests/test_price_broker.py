@@ -117,8 +117,10 @@ class DataTest(BrokerTestCase):
     def test_loaded_message_and_defaults(self):
         self.lua.execute('SlashCmdList.PRICEBROKERFOREVER("")')
         printed = "\n".join(self.mock.printed.values())
-        # 2.0.0: one load line, the same shape as the other addons'
-        self.assertEqual(self.mock.printed[1], "|cff4fc3f7Price Broker Forever|r vtest (build dev) loaded - prices 2.0 h old"
+        # 2.0.0: one load line, the same shape as the other addons'. PR A0: this
+        # file (no snapshotTimes, an app before PR A0) only says when it was
+        # written, and the line says so (addon/tests/test_data_age_a0.py: the scan's age)
+        self.assertEqual(self.mock.printed[1], "|cff4fc3f7Price Broker Forever|r vtest (build dev) loaded - prices exported 2.0 h ago"
                          " (PvE Horde) - sell queue empty - buy list 0 - Smart, 8 h, duration Auto - tabs AF-Sell / AF-Buy - /pbf for details.")
         self.assertIn("vtest (build dev) loaded", printed)
         self.assertIn("exported 2025-12-31 22:00 (2.0 h ago), region eu", printed)

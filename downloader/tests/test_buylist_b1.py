@@ -45,9 +45,15 @@ def scan(conn, at, house=1, faction="horde", kind="pve"):
 
 
 def flip(conn, item, scope=HOME, grade="A", support="supported", computed_at=NOW - H,
-         max_buy=100, units=10, profit=1000, ok=1, suffix=""):
+         max_buy=100, units=10, profit=1000, ok=1, suffix="", data_at: int | None | str = "run"):
+    """A flip row as a statistics run writes it; `data_at` = the scan the run
+    read (item_kpis.snapshot_at, PR A0), by default an hour before the run;
+    None = unknown (a row computed before PR A0)."""
+    if data_at == "run":
+        data_at = computed_at - H
     cols = {"region": REGION, "scope": scope, "item_id": item, "suffix": suffix,
-            "computed_at": computed_at, "window_hours": 168, "grade": grade, "flip_ok": ok,
+            "computed_at": computed_at, "snapshot_at": data_at, "window_hours": 168,
+            "grade": grade, "flip_ok": ok,
             "flip_max_buy": max_buy, "flip_units": units, "flip_resell": max_buy * 2,
             "flip_profit": profit, "flip_support": support, "price_24h_80": max_buy * 2,
             "p50": max_buy * 2}
@@ -123,20 +129,49 @@ def test_support_check_off_means_no_automatic_flip(env, auto_on, monkeypatch):
 
 def test_old_market_data_holds_the_flip_back(env, auto_on):
     scan(env.conn, NOW - 7 * H)
-    flip(env.conn, 10, computed_at=NOW - H)   # a fresh run over an old scan (F9)
+    # a fresh run over an old scan (F9)
+    flip(env.conn, 10, computed_at=NOW - H, data_at=NOW - 7 * H)
     assert sent(env.conn) == [] and "7.0 h old" in held(env.conn)[10]
 
 
 def test_unknown_data_age_holds_the_flip_back(env, auto_on):
-    flip(env.conn, 10)
+    scan(env.conn, NOW - 2 * H)          # a scan in the database is not the run's
+    flip(env.conn, 10, data_at=None)     # computed before PR A0
     assert sent(env.conn) == [] and "unknown" in held(env.conn)[10]
 
 
 def test_a_scan_newer_than_the_run_does_not_make_it_fresh(env, auto_on):
     scan(env.conn, NOW - 10 * H)
     scan(env.conn, NOW - 10)                    # after the run: not the data it used
-    flip(env.conn, 10, computed_at=NOW - 5 * H)
+    flip(env.conn, 10, computed_at=NOW - 5 * H, data_at=NOW - 10 * H)
     assert sent(env.conn) == [] and "10 h old" in held(env.conn)[10]
+
+
+def test_a_late_download_of_an_earlier_scan_does_not_make_it_fresh(env, auto_on):
+    """Review of PR A0, P1-1: a scan downloaded AFTER the run but taken BEFORE
+    it (Blizzard's Last-Modified < computed_at) is not the run's either: the
+    age is the scan the run recorded, never looked up in the database."""
+    scan(env.conn, NOW - 21 * H)
+    flip(env.conn, 10, computed_at=NOW - 2 * H, data_at=NOW - 21 * H)
+    scan(env.conn, NOW - 3 * H)                 # registered now, taken before the run
+    assert sent(env.conn) == [] and "21 h old" in held(env.conn)[10]
+    from auction_forever import broker_export
+    snap = broker_export.collect(env.conn, REGION, HOME, now=NOW)["markets"][HOME]
+    assert snap["marketSnapshotAt"] == NOW - 21 * H   # the same age as Data.lua's
+
+
+def test_clock_skew_within_the_tolerance_is_not_unknown(env, auto_on, monkeypatch, caplog):
+    """Review of PR A0, P2-4: Blizzard's scan time a few minutes after this
+    PC's run time is clock skew; beyond the tolerance it is unknown, logged."""
+    from auction_forever import broker_export
+    monkeypatch.setattr(broker_export, "CLOCK_TOLERANCE_H", 0.25)
+    monkeypatch.setattr(broker_export, "_skew_logged", set())
+    assert broker_export._scan_of(NOW + 600, NOW) == NOW
+    with caplog.at_level("WARNING", logger="auction_forever.broker_export"):
+        assert broker_export._scan_of(NOW + 1800, NOW) is None
+    assert "clock tolerance" in caplog.text
+    flip(env.conn, 10, computed_at=NOW - H, data_at=NOW - H + 300)
+    assert sent(env.conn) == [(HOME, 10, "flip")]
 
 
 def test_budget_zero_sends_nothing_and_budget_takes_best_profit_first(env, auto_on,

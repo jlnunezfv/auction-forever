@@ -345,6 +345,9 @@ CREATE TABLE IF NOT EXISTS item_kpis (
     sold_units REAL, expired_units REAL, cancelled_units INTEGER,
     str_low REAL, str_high REAL, listed_units INTEGER, normal_min_price INTEGER,
     curve_max INTEGER, queue_max INTEGER,
+    -- report 45 F9 (PR A0): the newest auction scan the statistics run read for
+    -- this market (the age of the data); NULL = unknown (a run before PR A0)
+    snapshot_at INTEGER,
     PRIMARY KEY (region, scope, item_id, suffix)
 ) WITHOUT ROWID;
 

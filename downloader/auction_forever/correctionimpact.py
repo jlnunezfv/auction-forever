@@ -81,7 +81,8 @@ RUNS = (("S0", (), False), ("S0r", (), True)) + tuple(
 # sales_hourly (as the old code did) instead of put in the hour of the new end.
 # Optional: in the report when computed.
 SENSITIVITY_RUNS = (("S1u", ("reappear_untimed",), True),)
-SKIP_COLUMNS = ("computed_at",)
+# provenance, not figures: when the run computed and which scan it read (PR A0)
+SKIP_COLUMNS = ("computed_at", "snapshot_at")
 
 
 def _label_runs() -> tuple:

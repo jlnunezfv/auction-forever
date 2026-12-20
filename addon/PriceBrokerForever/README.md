@@ -557,6 +557,7 @@ version of Price Broker Forever never deletes the prices.
 ```lua
 PriceBrokerForever_AppData = {
   formatVersion = 1, generatedAt = <unix time>, region = "eu",
+  snapshotTimes = true,                     -- markets state their scan time (app with PR A0)
   homeMarket = "pve_horde",                 -- the app's "My auction house"
   realms = { ["Realm"] = "pve" },           -- realm -> server type
   suffixes = { [12722] = "of the Bear" },   -- bonus ID -> random suffix
@@ -568,6 +569,8 @@ PriceBrokerForever_AppData = {
   timingHours = 8,                          -- the price the "when" advice is about
   markets = {
     ["pve_horde"] = { name = "PvE Horde", dataAt = <unix time>,
+      marketSnapshotAt = <unix time>,       -- newest auction scan behind the prices (age);
+                                            -- absent = unknown age, never shown as fresh
       items = { [2589] = { 1200, 1000, 900, 800, 1000, 1500, "A", 12.5, 20, 950 } },
       variants = { [15000] = { ["of the Bear"] = { ... } } } },
   },
