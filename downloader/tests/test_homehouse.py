@@ -229,7 +229,7 @@ def test_manual_deletion_needs_confirmation_and_deletes_only_the_preview(tmp_pat
     assert preview.home == {"horde": 114}
     assert preview.rows["snapshots"] == 2 and preview.rows["auctions"] == 2
     assert preview.rows["item_snapshots"] >= 2
-    assert preview.rows["addon.addon_sellers"] == 1
+    assert "addon.addon_sellers" not in preview.rows   # in-game data is kept (review P2)
     assert not any(k.endswith("my_auction_results") for k in preview.rows)
     assert [p.rsplit("/", 1)[-1] for p in preview.raw_files] == \
         ["0542_house_113.json.gz", "0542_house_120.json.gz"]
@@ -327,3 +327,24 @@ def test_only_the_manual_action_can_remove_other_houses():
     src = Path(homehouse.__file__).read_text(encoding="utf-8")
     assert src.count("delete_houses(") == 2   # its definition and the manual action
     assert "keep_only_yours" not in src
+
+
+def test_the_backups_before_removal_are_never_rotated(tmp_path, monkeypatch):
+    """Review P1-1: each backup holds rows the next removal no longer has, so
+    the folder is never rotated; only a checked copy ("ok") counts."""
+    from auction_forever import backup
+    seen = {}
+
+    def fake(db_path, folder, progress=None, check=None, keep=None, **_kw):
+        seen["keep"], seen["check"] = keep, check
+        return backup.BackupResult(at=0, path="", skipped="test")
+    monkeypatch.setattr(backup, "make_backup", fake)
+    db_path, _raw = _fixture(tmp_path)
+    choice = {"horde": 114}
+    preview = homehouse.preview_other_houses(db_path, "eu", choice, tmp_path / "backups")
+    text = homehouse.delete_other_houses(db_path, preview, choice, tmp_path / "backups",
+                                         confirmed=True)
+    assert text.startswith("Nothing was deleted")
+    assert seen == {"keep": homehouse.NEVER_ROTATE, "check": True}
+    assert "never deleted by the app" in preview.text()
+    assert "keep_snapshots_days" in preview.text()
