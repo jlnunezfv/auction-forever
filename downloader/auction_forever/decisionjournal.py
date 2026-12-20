@@ -117,7 +117,10 @@ CODES = ("BASE_UNDERCUT", "APP_PRICE", "WALL", "WALL_CAPPED_P75", "FLOOR_WAIT", 
          "CRAFT_FLOOR_WAIT", "CRAFT_FLOOR_RAISE", "GEAR_POST", "GEAR_VENDOR", "GEAR_DE",
          "GEAR_WAIT", "NO_DATA", "STALE_DATA", "SEARCH_INCOMPLETE", "USER_PRICE", "USER_MODE",
          "FLOOR_RAISE", "FLIP_RESALE", "APP_QUEUE_PRICE", "NEVER_BELOW",
-         "USER_DURATION", "USER_QUANTITY", "SETTINGS_CHANGED")
+         "USER_DURATION", "USER_QUANTITY", "SETTINGS_CHANGED",
+         # report 45 decision 12 (PR A2a): flip mode set the original target aside /
+         # you posted at the original target with the Flip price button
+         "FLIP_TARGET_UNSUPPORTED", "USER_FLIP_TARGET")
 OVERFLOW_CAUSES = ("full", "serialize", "capture", "folded",   # [":" + action] since PR 8
                    "unsupported")      # a capture this client cannot attribute (review P0-36)
 ID_RE = re.compile(r"^([^:|]+):([^:|]+):(\d+)$")

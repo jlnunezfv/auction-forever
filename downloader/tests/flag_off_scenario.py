@@ -38,7 +38,8 @@ SKIP_COLUMNS = ("computed_at", "download_seconds", "changed_at", "started_at", "
 # flips' recent support): left out of the digests, so the comparison checks
 # that every column the golden knows is unchanged
 ADDED_KPI_COLUMNS = ("flip_support", "flip_support_units", "flip_recent_units",
-                     "flip_recent_median")
+                     "flip_recent_median",
+                     "flip_support_at")   # report 45 decision 12 (PR A2a)
 LAST_ADDED: dict = {}   # their values in the last run(), per column
 
 

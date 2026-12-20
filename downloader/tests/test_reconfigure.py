@@ -120,7 +120,9 @@ SYNC_KEYS = {"sync_import_wait_minutes": 15.0, "sync_receipt_wait_hours": 3.0,
 # left out of it and pinned here by value
 ADDED_KEYS = {"flip_support": True, "flip_support_hours": 0, "flip_support_share": 1.0,
               "flip_support_min_sales": 5, "flip_support_coverage": 0.5,
-              "flip_support_max_age": 6.0}
+              "flip_support_max_age": 6.0,
+              # report 45 decision 12 (PR A2a): age limit of the flip-target evidence
+              "flip_target_max_age": 6.0}
 
 
 def defaults_without_sync() -> dict:

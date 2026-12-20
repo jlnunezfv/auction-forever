@@ -60,8 +60,10 @@ ns.DEFAULTS = {
     --   "smart"    the app's price, but undercut the cheapest competing
     --              auction when it is cheaper (never below the floor);
     --   "undercut" always undercut the cheapest competing auction;
-    --   "flip"     the resale price the app calculated for a flip (the buy
-    --              list entry you bought the item with), else as "smart".
+    --   "flip"     the original target of a flip (the resale price of the
+    --              buy list entry you bought the item with), only while the
+    --              app's recent sales still support it (report 45, decision
+    --              12; Data:FlipCheck), else as "smart".
     priceMode = "smart",
     -- A flip's resale price is offered for this many days after the purchase.
     flipPriceDays = 14,

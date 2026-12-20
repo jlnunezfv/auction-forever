@@ -331,38 +331,104 @@ end
 -- the buy list entry you bought it with in the Broker Buy tab (kept in the
 -- purchase log for settings.flipPriceDays days, so it is still there when
 -- the app has dropped the entry), else the one of the app's buy list now.
--- Returns price (copper per unit) and where it comes from, or nil.
--- `now` is the time (for the tests).
+-- That price is the ORIGINAL TARGET of the investment, a historical
+-- reference (report 45, decision 12): it is the recommended price only
+-- while the app's evidence says it still sells (Data:FlipCheck).
+-- Returns price (copper per unit), where it comes from and its check
+-- (Data:FlipCheck), or nil. `now` is the time (for the tests).
 function Data:FlipPrice(itemID, suffix, market, now)
     suffix = suffix or ""
     market = market or self:CurrentMarket()
     now = now or time()
     local days = ns.settings and ns.settings.flipPriceDays or 14
     local log = ns.db and ns.db.buyLog or {}
+    local price, from
     for i = #log, 1, -1 do
         local b = log[i]
         if b.itemID == itemID and (b.suffix or "") == suffix and b.market == market
             and b.resell and b.resell > 0 then
             if now - (b.at or 0) <= days * 86400 then
-                return b.resell, "bought"
+                price, from = b.resell, "bought"
             end
             break
         end
     end
-    local app = self:App()
-    for _, e in ipairs(app and type(app.shopping) == "table" and app.shopping or {}) do
-        if e.itemID == itemID and (e.suffix or "") == suffix and e.market == market
-            and e.resell and e.resell > 0 then
-            return e.resell, "list"
+    if not price then
+        local app = self:App()
+        for _, e in ipairs(app and type(app.shopping) == "table" and app.shopping or {}) do
+            if e.itemID == itemID and (e.suffix or "") == suffix and e.market == market
+                and e.resell and e.resell > 0 then
+                price, from = e.resell, "list"
+                break
+            end
         end
     end
-    return nil
+    if not price then
+        return nil
+    end
+    return price, from, self:FlipCheck(price, self:Entry(itemID, suffix, market), now)
 end
 
 Data.FLIP_REASON = {
     bought = "flip resale price the app calculated when you bought it",
     list = "flip resale price of the app's buy list",
 }
+
+-- The newest evidence older than this (hours) cannot validate a target:
+-- the app's Settings (Flipping, "Original flip target: evidence valid for"),
+-- exported as flipTarget.maxAgeH; 6 h when the app does not say.
+Data.FLIP_TARGET_MAX_AGE_H = 6
+
+-- Is the original target `target` still supported? The app checks the
+-- recent support of each flip's resale price (PR #148, flipsupport.py) and
+-- exports, per market + item + suffix, its state (fs: supported /
+-- low_volume / low_activity / stale), the resale price checked (fsR) and the
+-- newest scan the check read (fsAt). No statistics are made here: the target
+-- is supported when that state is "supported", the price checked is at least
+-- the target (units bought at fsR or more were also bought at the target or
+-- more) and the evidence is fresh. Returns { ok, status, state, price, at,
+-- ageH, text }: status "supported", "unsupported" (not selling recently) or
+-- "unknown" (cannot be checked: no evidence, e.g. an older app, evidence too
+-- old, or the app's own data out of date).
+function Data:FlipCheck(target, entry, now)
+    now = now or time()
+    local app = self.App and self:App() or nil
+    local maxAge = tonumber(app and type(app.flipTarget) == "table" and app.flipTarget.maxAgeH)
+        or Data.FLIP_TARGET_MAX_AGE_H
+    local c = { ok = false, status = "unknown", state = entry and entry.fs or nil,
+                price = entry and tonumber(entry.fsR) or nil, at = entry and tonumber(entry.fsAt) or nil }
+    if not (c.state and c.at and c.at > 0) then
+        c.text = "cannot be checked: the app sent no recent-sales evidence for it"
+        return c
+    end
+    c.ageH = (now - c.at) / 3600
+    if c.ageH > maxAge then
+        c.text = string.format("cannot be checked: the app's evidence is %d h old", math.floor(c.ageH))
+    elseif c.state == "stale" then
+        c.text = "cannot be checked: the app's data were out of date"
+    elseif c.state == "supported" and c.price and target and target <= c.price then
+        c.ok, c.status, c.text = true, "supported", "selling recently"
+    else
+        c.status, c.text = "unsupported", "not selling recently"
+    end
+    return c
+end
+
+-- Short form of a check for the screen: "not selling recently" or "cannot be checked".
+function Data.FlipCheckShort(check)
+    if check and check.status == "supported" then
+        return "selling recently"
+    end
+    return (check and check.status == "unsupported") and "not selling recently" or "cannot be checked"
+end
+
+-- The note added to the recommendation when flip mode does not use the
+-- original target (Journal code FLIP_TARGET_UNSUPPORTED).
+function Data.FlipTargetNote(target, check)
+    local money = ns.MoneyString or tostring
+    return string.format("original target of the flip (%s) not used: %s", money(target),
+        check and check.text or "cannot be checked")
+end
 
 -- Suggested price ------------------------------------------------------------------
 
@@ -645,12 +711,36 @@ function Data.GearPlan(entry, auctions, ctx, app)
 end
 
 -- The price to fill in. Returns price (copper per unit or nil) and the
--- reason as a short sentence. flipPrice, flipFrom: Data:FlipPrice of the item
--- (used by the "flip" mode). craft: CraftCost.Floor of the item (the
+-- reason as a short sentence. flipPrice, flipFrom, flipCheck: Data:FlipPrice
+-- of the item (used by the "flip" mode). craft: CraftCost.Floor of the item (the
 -- crafting cost floor, checked after every other rule), or nil.
 -- ctx (UI.SuggestContext): { commodity, qty, deposits, vendor, cut } for the
 -- wall rule (commodities) and the gear plan (gear), or nil.
-function Data.Suggest(entry, auctions, settings, flipPrice, flipFrom, craft, now, gear)
+-- Report 45, decision 12: the flip mode uses the original target only when
+-- its check says it is supported (flipCheck.ok); otherwise, or without a
+-- check, the item gets the Smart recommendation (with its floors and Wait)
+-- and the reason says that the original target was not used and why.
+function Data.Suggest(entry, auctions, settings, flipPrice, flipFrom, craft, now, gear, flipCheck)
+    if (settings.priceMode or "smart") ~= "flip" then
+        return Data.SuggestPrice(entry, auctions, settings, nil, nil, craft, now, gear)
+    end
+    if flipPrice and flipCheck and flipCheck.ok then
+        return Data.SuggestPrice(entry, auctions, settings, flipPrice, flipFrom, craft, now, gear)
+    end
+    -- not a flip, or its original target is not supported now: the usual price
+    local smart = setmetatable({ priceMode = "smart" }, { __index = settings })
+    local price, reason, estimate, plan = Data.SuggestPrice(entry, auctions, smart, nil, nil, craft,
+        now, gear)
+    if flipPrice and type(reason) == "string" then
+        local note = Data.FlipTargetNote(flipPrice, flipCheck)
+        reason = reason:find("%.$") and (reason .. " The " .. note .. ".") or (reason .. "; " .. note)
+    elseif flipPrice then
+        reason = "The " .. Data.FlipTargetNote(flipPrice, flipCheck)
+    end
+    return price, reason, estimate, plan
+end
+
+function Data.SuggestPrice(entry, auctions, settings, flipPrice, flipFrom, craft, now, gear)
     local hours = settings.sellWithin or 8
     local app = Data.App and ns.Data:App() or nil
     local mode0 = settings.priceMode or "smart"
@@ -709,7 +799,9 @@ function Data.Suggest(entry, auctions, settings, flipPrice, flipFrom, craft, now
     end
 
     if mode == "flip" and flipPrice then
-        price, reason = flipPrice, Data.FLIP_REASON[flipFrom] or Data.FLIP_REASON.list
+        -- the original target, checked by Data.Suggest (decision 12)
+        price, reason = flipPrice, (Data.FLIP_REASON[flipFrom] or Data.FLIP_REASON.list)
+            .. ", still selling recently"
     elseif mode == "flip" then
         mode = "smart"   -- not a flip: the usual price
     end

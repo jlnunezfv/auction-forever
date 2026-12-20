@@ -156,7 +156,8 @@ def test_apply_turns_the_flip_off_and_keeps_its_resale_price():
     assert fields["flip_ok"] == 0 and fields["flip_resell"] == 146   # no new price made up
     assert fields["flip_why"].startswith("Not enough recent volume at the resale price")
     assert s.fields() == {"flip_support": "low_volume", "flip_support_units": 0,
-                          "flip_recent_units": 4800, "flip_recent_median": 40}
+                          "flip_recent_units": 4800, "flip_recent_median": 40,
+                          "flip_support_at": T_END}   # report 45 decision 12: the scan read
     ok = flipping.Flip(units=10, resell=40, ok=True)
     fs.apply(ok, fs.evaluate(sales_every_hour(lambda i: 40), HOURLY, T_END, T_END, 10, 40))
     assert ok.ok and ok.why == []

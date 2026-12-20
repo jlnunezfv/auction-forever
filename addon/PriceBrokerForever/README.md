@@ -151,8 +151,8 @@ stop it).
 
 Click a row of the current auctions to undercut that auction. Under the
 price, **Suggested** puts the suggested price back, **Last price** the price
-you used last time for that item and **Flip price** the resale price of a
-flip.
+you used last time for that item and **Flip price** the original target
+of a flip (its resale price when you bought it; your choice, see below).
 
 ## The settings (Settings button at the top)
 
@@ -161,7 +161,7 @@ flip.
 | **Market** | Which prices to use. *Auto* = this realm's server type (learnt by the app from the Auction Forever Scanner's scans; otherwise the server type of the app's "My auction house") and the auctioneer's faction (goblin auctioneers = Neutral). Click to pick another market. |
 | **Sell within** | Use the app's price for selling within 2, 8 or 24 hours (its model aims at an 80 % chance; a chance is shown only where the app estimated it). |
 | **Duration** | Auction duration. *Auto* = the listing time the app recommends for the price used (lowest expected cost of posting again, the app's Formulas & methodology section 13), else the shortest one that covers "Sell within". The totals line shows "(app advice)" when the app chose it. Applies to every post; to change it for one post only, use the duration button in the post box (below). |
-| **Price** | *Smart*: the app's price, but undercut the cheapest other auction when it is cheaper. *App*: always the app's price. *Undercut*: always undercut the cheapest other auction. *Flip*: the resale price the app calculated for the flip (see "Selling a flip" below); items that are not a flip get the Smart price. Your own auctions are never undercut. |
+| **Price** | *Smart*: the app's price, but undercut the cheapest other auction when it is cheaper. *App*: always the app's price. *Undercut*: always undercut the cheapest other auction. *Flip*: the flip's original target, only while the app's recent sales still support it (see "Selling a flip" below); otherwise, and for items that are not a flip, the Smart price. Your own auctions are never undercut. |
 | **Undercut %** | How much cheaper than the cheapest auction (0 = by the smallest step, 1 copper or 1 silver). |
 | **Never below floor** | The suggested price is never under the app's floor price (the lowest price worth posting at: the reserve price of the app). Since 1.15.0, when that floor is above the cheapest other auction no price is suggested ("Wait"): posting at it would sit behind cheaper units and hardly sell (on real data such posts almost never sold). Type a price to post anyway, or `/pbf floorwait` to go back to posting at the floor. |
 | **Never below cheapest** | In every price mode, when the cheapest other auction on sale now is dearer than the suggested price (cheaper auctions sold since the app's last download, which is up to an hour old), the price undercuts that auction instead, raising it by at most 50 % (`maxRaisePercent` in the saved settings). On by default. |
@@ -204,13 +204,25 @@ tab:
   list (for 14 days, `flipPriceDays` in the saved settings).
 - Items still on the buy list use the price of the list.
 
-Select such an item in the Price Broker tab: the line under its name shows
-"Flip: resell at ...", and you choose the price to post at:
+That resale price is the flip's **original target**: a reference of the
+investment, not by itself the price to post at now (report 45, decision 12).
+The app sends with every item the evidence of its recent support check (did
+the target's volume sell at that price or above in the flip's listing time,
+from the scans) and when it was made. Select such an item in the Price
+Broker tab: the line under its name shows "Original target of the flip: ..."
+with "selling recently" (green), "not selling recently" or "cannot be
+checked" (no check for the item, an older app, the app's data out of date,
+or a check older than the app's setting, 6 h by default). Then you choose
+the price to post at:
 
-- **Flip price** button: fills in the flip's resale price for this post.
-- **Price: Flip** at the top: flips always get their resale price (never
-  below the cheapest auction when "Never below cheapest" is on); other items
-  get the Smart price.
+- **Flip price** button: fills in the original target for this post, whatever
+  the check says. It is your choice: the ticket names it and the decision
+  journal records it as USER_FLIP_TARGET.
+- **Price: Flip** at the top: flips get their original target only while it
+  is "selling recently" (never below the cheapest auction when "Never below
+  cheapest" is on); otherwise the Smart price with its floor and Wait, and
+  the reason says that the original target was not used and why (journal
+  code FLIP_TARGET_UNSUPPORTED). Other items get the Smart price.
 - **Price: Smart / App / Undercut** work as before; **Suggested** puts the
   price of the chosen mode back.
 

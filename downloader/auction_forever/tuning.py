@@ -665,6 +665,13 @@ PARAMS: tuple[Param, ...] = (
     Param("flip_support_max_age", "flip", "Recent support: data out of date after", 6.0,
           "hours", 0.5, 168, "Newest scan older than this when the statistics are computed:"
           " data out of date.", ((FS, "MAX_AGE_H", 1),)),
+    Param("flip_target_max_age", "flip", "Original flip target: evidence valid for", 6.0,
+          "hours", 0.5, 168, "Price Broker's Flip price mode posts at the resale price a flip"
+          " was bought for (its original target) only while the recent support check above"
+          " says that price still sells and its newest scan is at most this old in the game."
+          " Otherwise, or with no check for the item, it suggests the current price and says"
+          " why; the Flip price button still lets you choose the original target yourself.",
+          ((FS, "TARGET_MAX_AGE_H", 1),)),
     Param("myflip_group_minutes", "flip", "My flips: one flip = purchases within (minutes)",
           60, "int", 0, 1440,
           "Purchases of the same item by the same character this close together are one"

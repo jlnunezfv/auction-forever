@@ -39,6 +39,10 @@ Matrix (test id -> finding -> fixing PR):
   E0:F10-queue       a Live queue entry with flip mode posts at the
                      stale target                                    A2a (decision 12, F10)
 
+The five E0:F10 tests are normal tests since PR A2a (decision 12: the original
+flip target is a reference; flip mode uses it only with the app's fresh evidence
+that it still sells; addon/tests/test_flip_resale.py covers every path).
+
 The addon-side A tests feed a Data.lua that still carries a queue price (an
 app before PR A1). PR A1 stops exporting those prices (decision 9, app test
 E0:A); what the addon does with one it still receives is the precedence work
@@ -275,9 +279,10 @@ class FlipCase(tpb.BrokerTestCase):
 class FlipPriceTest(FlipCase):
     def test_guard_the_bought_target_is_still_known(self):
         """Guard: the original target is kept (history, conscious manual use)."""
-        self.assertEqual(self.data.FlipPrice(self.data, 2589, "", "pve_horde"), (1350, "bought"))
+        price, source, check = self.data.FlipPrice(self.data, 2589, "", "pve_horde")
+        self.assertEqual((price, source), (1350, "bought"))
+        self.assertFalse(check.ok)                 # a reference, not validated
 
-    @e0("E0:F10-mode fixed by PR A2a")
     def test_F10_flip_mode_does_not_post_at_an_unvalidated_target(self):
         """Decision 12: without recent support the original target is not the
         recommended price; flip mode falls back to the current recommendation."""
@@ -285,7 +290,6 @@ class FlipPriceTest(FlipCase):
         ui = self.select_linen()
         self.assertNotEqual(ui.d.money.Get(ui.d.money), 1350)
 
-    @e0("E0:F10-button fixed by PR A2a")
     def test_F10_flip_price_button_names_the_original_target(self):
         """Manual use stays possible, named for what it is: the original target."""
         ui = self.select_linen()
@@ -293,13 +297,11 @@ class FlipPriceTest(FlipCase):
         self.assertEqual(ui.d.money.Get(ui.d.money), 1350)
         self.assertIn("original", ui.d.vsApp.text.lower())
 
-    @e0("E0:F10-text fixed by PR A2a")
     def test_F10_green_line_is_not_a_resale_recommendation(self):
         ui = self.select_linen()
         self.assertNotIn("Flip: resell at", ui.d.owned.text)
         self.assertIn("original target", ui.d.owned.text.lower())
 
-    @e0("E0:F10-list fixed by PR A2a")
     def test_F10_buy_list_resale_price_expires_with_old_data(self):
         """The resale price of the app's buy list has no age of its own: with
         app data three days old it is not offered as a recommendation."""
@@ -308,7 +310,14 @@ class FlipPriceTest(FlipCase):
             for _, m in pairs(PriceBrokerForever_AppData.markets) do m.dataAt = time() - 3 * 86400 end
             PriceBrokerForever_AppData.shopping = { { market = "pve_horde", itemID = 2589,
               suffix = "", maxPrice = 900, units = 30, resell = 1200, source = "flip" } }""")
-        self.assertIsNone(self.data.FlipPrice(self.data, 2589, "", "pve_horde"))
+        # PR A2a: the price stays known as the original target (a reference), but
+        # it is not validated, so it is not offered as the recommendation
+        price, source, check = self.data.FlipPrice(self.data, 2589, "", "pve_horde")
+        self.assertEqual((price, source), (1200, "list"))
+        self.assertFalse(check.ok)
+        self.lua.globals().PriceBrokerForeverDB.settings.priceMode = "flip"
+        ui = self.select_linen()
+        self.assertNotEqual(ui.d.money.Get(ui.d.money), 1200)
 
 
 class FlipQueueTest(FlipCase):
@@ -316,7 +325,6 @@ class FlipQueueTest(FlipCase):
         'PriceBrokerForever_AppData.sellQueue = { { market = "pve_horde", itemID = 2589,'
         ' suffix = "", added = 1767225600 - 600, name = "Linen Cloth" } }')
 
-    @e0("E0:F10-queue fixed by PR A2a")
     def test_F10_live_queue_entry_in_flip_mode_does_not_post_at_the_stale_target(self):
         """Report 45 F10: a queue entry without a price (Live) with the addon's
         flip mode still posts at the resale target; A1 cannot fix it."""
