@@ -443,7 +443,7 @@ app's own lot of the flip; a lot of yours bigger than that is not checked again.
 (not selling recently or cannot be checked), the price comes from the live auctions (the
 cheapest auction, the floor, Wait). Until the auction house search of the item answers, the
 app's price alone could be close to the target just set aside (Earthroot: target 146c, app
-price 145c, cheapest auction 50c, so Wait). So, in the Flip and Smart price modes, for an
+price 145c, cheapest auction 50c, so Wait). So, in the Flip, Smart and Undercut price modes, for an
 item with an original target that is not supported, the Sell tab offers **no automatic
 price** while the search runs: it says "Checking live market...", the price box stays empty
 and Post cannot be clicked without a price. When the search answers, the definitive
@@ -451,8 +451,8 @@ recommendation is shown. With no answer within 20 seconds it says that the live 
 not be checked (click Refresh to ask again); a late answer is still used. A price you type,
 or the Flip price button, stays your choice and a late answer never overwrites it; the
 decision journal records the open check as SEARCH_INCOMPLETE with FLIP_TARGET_UNSUPPORTED.
-Items without an original target, a supported target, and the App and Undercut modes (your
-explicit choice of the price source) are not affected.
+Items without an original target, a supported target, and the App mode (your explicit choice
+of the app's price without reading the auction house) are not affected.
 
 **Broker Buy budget** (Price Broker Forever 2.0.0): the gold typed in the budget picker
 (Buy, Flips) goes to the addon with the buy list. The Broker Buy header shows the budget left today
