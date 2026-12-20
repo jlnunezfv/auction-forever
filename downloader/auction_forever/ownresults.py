@@ -524,9 +524,10 @@ def import_broker(conn, db: dict, region: str, now: float | None = None) -> tupl
                         "UPDATE my_buys SET buy_uid=?, intent_id=?, auto=?, sent_at=?, total=?,"
                         " bought_at=? WHERE rowid = (SELECT rowid FROM my_buys WHERE region=?"
                         " AND character=? AND bought_at=? AND item_id=? AND suffix=?"
-                        " AND quantity=? AND unit_price=? AND buy_uid IS NULL LIMIT 1)",
+                        " AND quantity=? AND unit_price=? AND source=? AND paper=0"
+                        " AND buy_uid IS NULL LIMIT 1)",
                         (uid, b[12], b[13], b[14], b[15], b[3], region, b[2], b[14], b[4],
-                         b[5], b[6], b[7])).rowcount
+                         b[5], b[6], b[7], b[8])).rowcount
                     if adopted:
                         continue
                     # two purchases with ids sharing the old key (same second, item,
@@ -547,7 +548,7 @@ def import_broker(conn, db: dict, region: str, now: float | None = None) -> tupl
     if isinstance(db.get("autoIncident"), dict):
         from . import autospend
         with addon_tx(conn):
-            autospend.note_incident(conn, region, db["autoIncident"])
+            autospend.note_incident(conn, region, db["autoIncident"], now)
     audits = [e for e in _list(db.get("buyAudit")) if isinstance(e, dict) and _num(e.get("at"))]
     if audits:
         from . import autospend

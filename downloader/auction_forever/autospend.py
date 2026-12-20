@@ -49,6 +49,7 @@ until the product owner lifts the lock.
 
 from __future__ import annotations
 
+import json
 import logging
 import sqlite3
 import time
@@ -136,15 +137,24 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
         have = {r[0] for r in conn.execute(f"SELECT name FROM {where}.sqlite_master"
                                            " WHERE type='index' AND tbl_name='my_buys'")}
         if "ix_my_buys_key" not in have:
+            # a row with an id moves whether its twin is older or newer: the row
+            # without an id is what the older app wrote and must keep its key
+            # (fourth review P2-2)
             twins = conn.execute(
                 "SELECT rowid, " + ", ".join(KEY_COLS) + " FROM my_buys b WHERE buy_uid IS NOT NULL"
-                " AND EXISTS (SELECT 1 FROM my_buys o WHERE o.rowid < b.rowid AND "
+                " AND EXISTS (SELECT 1 FROM my_buys o WHERE o.rowid <> b.rowid"
+                " AND (o.rowid < b.rowid OR o.buy_uid IS NULL) AND "
                 + " AND ".join(f"o.{c} IS b.{c}" for c in KEY_COLS) + ") ORDER BY rowid").fetchall()
             for rowid, *key in twins:
                 conn.execute("UPDATE my_buys SET bought_at=? WHERE rowid=?",
                              (free_second(conn, tuple(key)), rowid))
         conn.execute(f"DROP INDEX IF EXISTS {where}.ix_my_buys_key_noid")
-    conn.execute(OLD_INDEX.format(s=where))
+    try:
+        conn.execute(OLD_INDEX.format(s=where))
+    except sqlite3.IntegrityError as exc:
+        # never stop the database from opening: the purchases with an id are
+        # still kept once by ix_my_buys_uid; an older app would not open it
+        log.warning("my_buys: the key of older app versions could not be restored: %s", exc)
 
 
 # -- state and audit ----------------------------------------------------------------------
@@ -350,8 +360,31 @@ def conflicts_checked_change(conn, region: str, confirmed: bool = False,
                                        " ".join(open_ids)))]
 
 
-def note_incident(conn, region: str, inc: dict | None) -> None:
-    """The addon's open gold incident (autoIncident) as imported."""
+def _incident_parts(conn, region: str) -> dict[int, list]:
+    """{start: [amount, last gap, character]} of the open incident. An
+    incident stored by an earlier build (one line) is one part."""
+    raw = _get(conn, region, "incident_parts")
+    if raw:
+        try:
+            return {int(k): v for k, v in json.loads(raw).items()}
+        except (ValueError, TypeError, AttributeError):
+            pass
+    old = _get(conn, region, "incident")
+    if not old:
+        return {}
+    at, amount, char, last = (old.split("|") + ["", "", ""])[:4]
+    try:
+        return {int(at): [int(amount or 0), int(last or at), char]}
+    except ValueError:
+        return {}
+
+
+def note_incident(conn, region: str, inc: dict | None, now: float | None = None) -> None:
+    """The addon's open gold incident (autoIncident) as imported. Imported
+    again at every import: the same start keeps its largest amount. Another
+    start while the stored one is still open is a second incident (the
+    SavedVariables file was restored before a new gap): both are kept and
+    both reserve, the newer never overwrites the older (fourth review P1-2)."""
     if not isinstance(inc, dict) or not inc.get("at"):
         return
     try:
@@ -362,12 +395,27 @@ def note_incident(conn, region: str, inc: dict | None) -> None:
         last = int(inc.get("last") or at)
     except (TypeError, ValueError):
         last = at
-    _set(conn, region, "incident", f"{at}|{amount}|{inc.get('char') or ''}|{last}")
+    char = str(inc.get("char") or "")
+    cur = incident(conn, region, now)
+    parts = _incident_parts(conn, region)
+    if cur and at not in parts and (cur["acknowledged"] or cur["over"]):
+        parts = {}                    # the stored one ended: this is a new incident
+    old = parts.get(at)
+    if old:
+        parts[at] = [max(int(old[0]), amount), max(int(old[1]), last), old[2] or char]
+    else:
+        parts[at] = [amount, last, char]
+    _set(conn, region, "incident_parts", json.dumps({str(k): v for k, v in sorted(parts.items())}))
+    total = sum(int(p[0]) for p in parts.values())
+    first = min(parts)
+    newest = max(int(p[1]) for p in parts.values())
+    _set(conn, region, "incident", f"{first}|{total}|{parts[first][2]}|{newest}")
 
 
 def incident(conn, region: str, now: float | None = None) -> dict | None:
-    """The newest gold incident imported: acknowledged (up to its last gap)
-    and over (its window has passed: the addon resumes by itself)."""
+    """The gold incident imported (every open part together): acknowledged
+    (up to its last gap) and over (its window, the held longer one included,
+    has passed: the addon resumes by itself)."""
     raw = _get(conn, region, "incident")
     if not raw:
         return None
@@ -376,7 +424,14 @@ def incident(conn, region: str, now: float | None = None) -> dict | None:
     ack = int(_get(conn, region, "incident_ack") or 0)
     return {"at": int(at), "amount": int(amount or 0), "char": char, "last": last_at,
             "acknowledged": ack >= last_at,
-            "over": int(now or time.time()) >= last_at + window_h() * 3600}
+            "over": int(now or time.time()) >= last_at + effective_window_h(conn, region, now) * 3600}
+
+
+def effective_window_h(conn, region: str, now: float | None = None) -> int:
+    """The window in force: the one set, or the longer one still held after it
+    was shortened (fourth review P2-4: the addon applies the same)."""
+    hold = window_hold(conn, region, now)
+    return max(window_h(), hold[0] if hold else 0)
 
 
 def incident_ack_change(region: str, inc: dict | None, confirmed: bool = False,
@@ -538,7 +593,7 @@ def summary(conn, region: str, now: float | None = None) -> str:
         parts.append(f"paused: {why}")
     inc = incident(conn, region, now)
     if inc and not inc["acknowledged"] and not inc["over"]:
-        resumes = inc["last"] + window_h() * 3600
+        resumes = inc["last"] + effective_window_h(conn, region, now) * 3600
         parts.append(f"gold left {inc['char'] or 'a character'} without a record"
                      f" ({fmt.format_money(inc['amount'])}, {fmt.time_text(inc['at'])}"
                      + (f", again {fmt.time_text(inc['last'])}" if inc["last"] != inc["at"] else "")

@@ -750,12 +750,6 @@ function Buy.OpenId(o)
                           tostring(o.total or 0), tostring(o.auctionID or "-") }, "|")
 end
 
--- /pbf buy bought|failed: you say what happened to an UNKNOWN purchase (or
--- one from before a /reload). bought: logged as bought. failed: its units
--- are given back. expectedId (Buy tab and Diagnostics): the identity of
--- the purchase the player looked at when choosing the answer; when the open
--- purchase is no longer that one, nothing is recorded. The one resolution
--- implementation: the Buy tab, Diagnostics and /pbf buy all call this.
 -- Q7 (third review P2-2): answering "failed" for an automatic purchase frees
 -- its reserve in the spending limit. The before/after the confirmation shows;
 -- nil when the answer does not raise what can be bought automatically.
@@ -788,6 +782,13 @@ local function Audit(action, o, before, after)
     end
 end
 
+-- /pbf buy bought|failed: you say what happened to an UNKNOWN purchase (or
+-- one from before a /reload). bought: logged as bought. failed: its units
+-- are given back. expectedId (Buy tab and Diagnostics): the identity of
+-- the purchase the player looked at when choosing the answer; when the open
+-- purchase is no longer that one, nothing is recorded. The one resolution
+-- implementation: the Buy tab, Diagnostics and /pbf buy all call this.
+-- confirmed: the second answer "failed" of an automatic purchase (see ResolveImpact).
 function Buy.Resolve(outcome, expectedId, confirmed)
     local o = Buy.OpenPurchase()
     if not o then

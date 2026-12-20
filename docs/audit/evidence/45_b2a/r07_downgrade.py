@@ -54,7 +54,10 @@ print('B2a schema', migrations.version(db.conn), 'rows', db.conn.execute('select
       'spent', autospend.spent(db.conn, 'eu', {NOW}))
 print(db.conn.execute('select buy_uid, bought_at, quantity from my_buys order by bought_at, buy_uid').fetchall())
 """)
+# fourth review P2-6: my_buys lives in addon.db: keep both files
 shutil.copy(DB, work / "after_b2a.db")
+if (work / "addon.db").exists():
+    shutil.copy(work / "addon.db", work / "after_b2a_addon.db")
 # 3. back to the app before B2a, same SavedVariables re-imported twice
 run(OLD, f"""
 from auction_forever.history import HistoryDB
@@ -62,7 +65,9 @@ from auction_forever import ownresults, migrations
 import json
 from pathlib import Path; db = HistoryDB(Path({DB!r})); log = json.load(open('{work}/log.json'))
 print('downgraded opens, schema', migrations.version(db.conn))
-print('indexes', [r[0] for r in db.conn.execute("select name from sqlite_master where type='index' and tbl_name='my_buys'")])
+from auction_forever.dbfiles import schema_of
+w = schema_of(db.conn, 'my_buys')
+print('indexes', w, sorted(r[0] for r in db.conn.execute(f"select name from {{w}}.sqlite_master where type='index' and tbl_name='my_buys'")))
 ownresults.import_broker(db.conn, {{'buyLog': log}}, 'eu', now={NOW}); db.conn.commit()
 ownresults.import_broker(db.conn, {{'buyLog': log}}, 'eu', now={NOW}); db.conn.commit()
 print('rows', db.conn.execute('select count(*) from my_buys').fetchone()[0],

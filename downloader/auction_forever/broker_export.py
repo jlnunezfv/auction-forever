@@ -487,6 +487,20 @@ def _prune_queue(conn: sqlite3.Connection, region: str) -> None:
         log.info("The sell queue could not be pruned: %s", exc)
 
 
+def _note_spend_settings(conn: sqlite3.Connection, region: str) -> None:
+    """Fourth review P2-7: a limit or window changed outside the GUI (config
+    edited by hand, an export without the window open) is recorded before the
+    addon gets it, so a shortened window is held here too."""
+    try:
+        if conn.in_transaction:
+            autospend.note_settings(conn, region)
+        else:
+            with conn:
+                autospend.note_settings(conn, region)
+    except sqlite3.Error as exc:   # read-only or busy: recorded at the next export or start
+        log.info("Automatic spending settings not recorded now: %s", exc)
+
+
 def craft_floor(conn: sqlite3.Connection, region: str, market: str) -> dict:
     """The crafting cost floor's rules and today's crafting costs (craftfloor.py)."""
     from . import craftfloor
@@ -762,6 +776,7 @@ def export(conn: sqlite3.Connection, region: str, folder: Path | None,
     if problem:
         raise ExportError(problem)
     _prune_queue(conn, region)   # a write: before the read transaction
+    _note_spend_settings(conn, region)
     began = not conn.in_transaction
     if began:
         conn.execute("BEGIN")

@@ -200,7 +200,35 @@ local function Store()
         Intent.Migrate()
     end
     db.intentPast = type(db.intentPast) == "table" and db.intentPast or {}
+    if type(db.intentUsed) ~= "table" then
+        -- fourth review P1-1: every unit bought on a key, by any intent, never
+        -- lowered by closing one (only a failed purchase gives units back). A
+        -- file of an early B2a build without it starts from what it holds
+        db.intentUsed = {}
+        for ik, past in pairs(db.intentPast) do
+            db.intentUsed[ik] = math.max(db.intentUsed[ik] or 0, tonumber(past.n) or 0)
+        end
+        for ik, rec in pairs(db.intents) do
+            db.intentUsed[ik] = math.max(db.intentUsed[ik] or 0, (rec.base or 0) + (rec.n or 0))
+        end
+    end
     return db.intents
+end
+
+-- Units bought on intent key `ik` so far, by every intent (yours and automatic).
+function Intent.Used(ik)
+    local db = DB()
+    if not (db and ik and Store()) then
+        return 0
+    end
+    return db.intentUsed[ik] or 0
+end
+
+local function NoteUsed(ik, units)
+    local db = DB()
+    if db and ik and type(db.intentUsed) == "table" then
+        db.intentUsed[ik] = math.max(0, (db.intentUsed[ik] or 0) + units)
+    end
 end
 
 local function Close(ik, rec, now)
@@ -252,23 +280,34 @@ function Intent.For(e, now)
         rec.lastSeen = now
         return rec
     end
-    -- an automatic flip
-    if rec and rec.expired then
+    -- an automatic flip. The app never sends a flip and an entry of yours for
+    -- the same key, so an entry's intent found here was removed from your list:
+    -- it no longer authorises anything (fourth review P1-1) and ends
+    -- What the intent it replaces authorised still caps the new one, it never
+    -- widens it: an entry of yours (decision 10: 100 of 100 bought, 0 left for a
+    -- flip of 4,302) or an expired automatic intent (decision 3; fourth review
+    -- P2-8: an export without flips that looked like an absence widens nothing)
+    local cap
+    if rec and (rec.expired or rec.origin == "list") then
+        cap = tonumber(rec.authorised)
         Close(ik, rec, now)
         rec = nil
     end
     if not rec then
         local past = DB().intentPast[ik]
-        local carry, carriedBuy = 0, nil
         -- Q2 + PO decision 3 (20-12 20:16): an expiry, or any time passing (30,
-        -- 60, 180 days...), never authorises a full buy again. What earlier
-        -- intents bought stays consumed until B2b can show the position was
-        -- closed (exposure); your own entries and manual buys are not limited
-        if past and (past.n or 0) > 0 then
-            carry, carriedBuy = past.n or 0, past.lastBuy
+        -- 60, 180 days...), never authorises a full buy again. Every unit
+        -- bought on this key before, by earlier automatic intents or by your
+        -- own entries, stays consumed until B2b can show the position was
+        -- closed (exposure). Your own entries and manual buys are not limited
+        local carry = math.max(Intent.Used(ik), past and tonumber(past.n) or 0)
+        local carriedBuy = carry > 0 and past and past.lastBuy or nil
+        local authorised = e.units
+        if cap and (not authorised or cap < authorised) then
+            authorised = cap
         end
         rec = { id = "auto:" .. ik .. ":" .. now, origin = "flip", opened = now, n = 0, base = carry,
-                carriedBuy = carriedBuy, authorised = e.units, lastSeen = now }
+                carriedBuy = carriedBuy, authorised = authorised, lastSeen = now }
         intents[ik] = rec
     end
     if rec.origin == "flip" and e.units and (not rec.authorised or e.units < rec.authorised) then
@@ -304,6 +343,7 @@ function Intent.Count(e, units, now)
     local rec = Intent.For(e, now)
     if rec then
         rec.n = math.max(0, (rec.n or 0) + units)
+        NoteUsed(Intent.Key(e), units)
         if units > 0 then
             rec.lastBuy = now or time()
         end
@@ -316,6 +356,7 @@ function Intent.GiveBack(o)
     local rec = intents and o and o.ik and intents[o.ik]
     if rec and rec.id == o.intentId then
         rec.n = math.max(0, (rec.n or 0) - (o.quantity or 0))
+        NoteUsed(o.ik, -(o.quantity or 0))
         return true
     end
     return false
@@ -333,12 +374,20 @@ function Intent.GiveBackLegacy(o)
     if source ~= "list" and source ~= "flip" then
         return false
     end
-    local rec = intents[string.format("%s:%s:%s:resale", market, item, suffix)]
+    local ik = string.format("%s:%s:%s:resale", market, item, suffix)
+    local rec = intents[ik]
     local migrated = rec and tonumber(rec.migratedAt)
     if not (migrated and (tonumber(o.at) or 0) <= migrated and (rec.base or 0) > 0) then
         return false                 -- confirmed after the migration: not in the base
     end
+    -- fourth review P2-1: only a purchase the migrated counter held (2.13
+    -- gave units back only to the counter of the same start time, as Buy does)
+    local since = rec.legacySince and rec.legacySince[source]
+    if since and tonumber(o.since) ~= since then
+        return false
+    end
     rec.base = math.max(0, (rec.base or 0) - (o.quantity or 0))
+    NoteUsed(ik, -(o.quantity or 0))
     return true
 end
 
@@ -406,6 +455,7 @@ function Intent.Migrate()
     end
     db.intents = {}
     db.intentPast = type(db.intentPast) == "table" and db.intentPast or {}
+    db.intentUsed = type(db.intentUsed) == "table" and db.intentUsed or {}
     for key, c in pairs(db.buyCount or {}) do
         local market, item, suffix, source = tostring(key):match("^([^:]*):([^:]*):([^:]*):([^:]*)$")
         if (source == "list" or source == "flip") and type(c) == "table" then
@@ -413,6 +463,11 @@ function Intent.Migrate()
             local rec = db.intents[ik] or { id = "legacy", origin = source, opened = c.since or time(),
                                             n = 0, base = 0, migratedAt = time() }
             rec.base = (rec.base or 0) + (c.n or 0)
+            db.intentUsed[ik] = (db.intentUsed[ik] or 0) + (c.n or 0)
+            if tonumber(c.since) then
+                rec.legacySince = rec.legacySince or {}
+                rec.legacySince[source] = tonumber(c.since)
+            end
             if (c.n or 0) > 0 then           -- 2.13 stamps c.at at every count
                 local when = tonumber(c.at) or tonumber(c.since)
                 if when then                 -- no date: unknown, always carried (review N3)
@@ -508,6 +563,14 @@ function Intent.MoneyGap(charName, delta, money, now)
         inc.last = now                           -- ...and needs its own acknowledgement
         return
     end
+    -- fourth review P1-2: the open incident the app sent back (this file was
+    -- restored without it) is continued, never hidden by the new gap
+    local sent = cfg.incident
+    if type(sent) == "table" and tonumber(sent.at) and not Intent.IncidentOver(sent, now, cfg) then
+        db.autoIncident = { at = tonumber(sent.at), last = now, char = charName,
+                            amount = (tonumber(sent.amount) or 0) + drop }
+        return
+    end
     db.autoIncident = { at = now, last = now, char = charName, amount = drop }
 end
 
@@ -527,17 +590,29 @@ end
 function Intent.OpenIncident(now)
     local db = DB()
     local inc = db and db.autoIncident
-    if type(inc) == "table" and not Intent.IncidentOver(inc, now) then
-        return inc
-    end
+    local mine = type(inc) == "table" and not Intent.IncidentOver(inc, now) and inc or nil
     -- the one the app imported and sends back (third review P1-A): a restored
     -- SavedVariables file without it keeps the pause
     local cfg = Intent.SpendConfig()
     local sent = cfg and cfg.incident
-    if type(sent) == "table" and tonumber(sent.at) and not Intent.IncidentOver(sent, now, cfg) then
-        return sent
+    if not (type(sent) == "table" and tonumber(sent.at) and not Intent.IncidentOver(sent, now, cfg)) then
+        sent = nil
     end
-    return nil
+    if not (mine and sent) then
+        return mine or sent
+    end
+    -- both open (fourth review P1-2). The same incident (same start): the
+    -- larger amount. Two incidents (a file restored before a new gap): both
+    -- reserve, so the new one never hides the one the app kept
+    local amount
+    if tonumber(sent.at) == tonumber(mine.at) then
+        amount = math.max(tonumber(mine.amount) or 0, tonumber(sent.amount) or 0)
+    else
+        amount = (tonumber(mine.amount) or 0) + (tonumber(sent.amount) or 0)
+    end
+    return { at = math.min(tonumber(mine.at), tonumber(sent.at)),
+             last = math.max(tonumber(mine.last or mine.at), tonumber(sent.last or sent.at)),
+             char = mine.char or sent.char, amount = amount }
 end
 
 -- Automatic purchases of the window: the app's list, this addon's log and the

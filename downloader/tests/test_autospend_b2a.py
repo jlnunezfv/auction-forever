@@ -550,3 +550,92 @@ def test_r07_going_back_to_the_app_before_b2a_and_forward_again(env):
     assert len(buys(db)) == 4
     assert autospend.spent(db.conn, REGION, NOW) == 31 * G       # 3 x 10g + the 2.13 flip row
     assert db.conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
+
+
+# -- fourth independent review of 846198c ---------------------------------------------------
+def test_p1_2_a_second_incident_after_a_restore_adds_to_the_stored_one(env):
+    db, _folder, _clock = env
+    import_buys(db, [], autoIncident={"at": NOW - 2 * H, "char": "Alt", "amount": 10 * G})
+    # the SavedVariables file was restored without it, then a new gap of 5g
+    import_buys(db, [], autoIncident={"at": NOW - H, "char": "Main", "amount": 5 * G})
+    inc = autospend.incident(db.conn, REGION, NOW)
+    assert (inc["at"], inc["amount"], inc["last"]) == (NOW - 2 * H, 15 * G, NOW - H)
+    # imported again (every import): never counted twice
+    import_buys(db, [], autoIncident={"at": NOW - H, "char": "Main", "amount": 5 * G})
+    assert autospend.incident(db.conn, REGION, NOW)["amount"] == 15 * G
+    assert autospend.for_game(db.conn, REGION, NOW)["incident"]["amount"] == 15 * G
+    # the addon continues the one sent back (same start): its larger amount
+    import_buys(db, [], autoIncident={"at": NOW - 2 * H, "last": NOW - H, "char": "Main",
+                                      "amount": 15 * G})
+    assert autospend.incident(db.conn, REGION, NOW)["amount"] == 20 * G
+
+
+def test_p1_2_a_later_smaller_import_never_lowers_the_amount(env):
+    db, _folder, _clock = env
+    import_buys(db, [], autoIncident={"at": NOW - H, "char": "Alt", "amount": 10 * G})
+    import_buys(db, [], autoIncident={"at": NOW - H, "char": "Alt", "amount": 4 * G})
+    assert autospend.incident(db.conn, REGION, NOW)["amount"] == 10 * G
+
+
+def test_p1_2_an_incident_after_the_stored_one_ended_starts_again(env):
+    db, _folder, _clock = env
+    import_buys(db, [], autoIncident={"at": NOW - H, "char": "Alt", "amount": 10 * G})
+    autospend.acknowledge_incident(db.conn, REGION, confirmed=True, now=NOW)
+    import_buys(db, [], autoIncident={"at": NOW + H, "char": "Alt", "amount": 3 * G})
+    inc = autospend.incident(db.conn, REGION, NOW + H)
+    assert (inc["at"], inc["amount"], inc["acknowledged"]) == (NOW + H, 3 * G, False)
+
+
+def test_p2_4_the_held_window_keeps_the_incident_and_its_unlock_date(env, monkeypatch):
+    db, _folder, _clock = env
+    monkeypatch.setattr(autospend, "WINDOW_DAYS", 7)
+    autospend.note_settings(db.conn, REGION, now=NOW - 10 * 24 * H)
+    monkeypatch.setattr(autospend, "WINDOW_DAYS", 1)
+    autospend.note_settings(db.conn, REGION, now=NOW - 2 * H)    # 7 d -> 24 h
+    import_buys(db, [], autoIncident={"at": NOW - H, "char": "Alt", "amount": 10 * G})
+    assert autospend.effective_window_h(db.conn, REGION, NOW) == 168
+    assert not autospend.incident(db.conn, REGION, NOW + 30 * H)["over"]   # 24 h passed, 7 d not
+    assert "incident" in autospend.for_game(db.conn, REGION, NOW + 30 * H)
+    assert autospend.incident(db.conn, REGION, NOW + 168 * H)["over"]
+
+
+def test_p2_7_an_export_records_a_window_changed_outside_the_gui(env, monkeypatch):
+    db, folder, _clock = env
+    monkeypatch.setattr(autospend, "WINDOW_DAYS", 7)
+    autospend.note_settings(db.conn, REGION, now=NOW - 10 * 24 * H)
+    db.conn.commit()
+    monkeypatch.setattr(autospend, "WINDOW_DAYS", 1)            # config edited by hand
+    be.export(db.conn, REGION, folder, HOME, now=NOW)
+    assert autospend.window_hold(db.conn, REGION) is not None
+    assert "holdH = 168" in (folder / "Data.lua").read_text()
+
+
+def early_build(db):
+    from auction_forever.dbfiles import schema_of
+    w = schema_of(db.conn, "my_buys")
+    db.conn.execute(f"DROP INDEX IF EXISTS {w}.ix_my_buys_key")
+    db.conn.execute(f"CREATE UNIQUE INDEX {w}.ix_my_buys_key_noid ON my_buys (region, character,"
+                    " bought_at, item_id, quantity, unit_price, source) WHERE buy_uid IS NULL")
+
+
+def test_p2_2_an_early_build_database_with_the_id_row_first_still_opens(env):
+    db, _folder, _clock = env
+    import_buys(db, [buy_row("A:1", at=NOW - H)])
+    early_build(db)
+    db.conn.execute("INSERT INTO my_buys (region, market, character, bought_at, item_id, suffix,"
+                    " quantity, unit_price, source, paper) SELECT region, market, character,"
+                    " bought_at, item_id, suffix, quantity, unit_price, source, 0 FROM my_buys")
+    db.conn.commit()
+    autospend.ensure_schema(db.conn)
+    rows = db.conn.execute("SELECT buy_uid, bought_at FROM my_buys ORDER BY rowid").fetchall()
+    assert rows == [("A:1", NOW - H + 1), (None, NOW - H)]       # the id row moved, the old one kept
+
+
+def test_p2_3_a_row_of_another_source_is_never_adopted(env):
+    db, _folder, _clock = env
+    db.conn.execute("INSERT INTO my_buys (region, market, character, bought_at, item_id, suffix,"
+                    " quantity, unit_price, source, paper) VALUES (?,?,?,?,?,?,?,?,?,0)",
+                    (REGION, HOME, "Tester", NOW - H, ITEM, "", 10, G, "typed"))
+    db.conn.commit()
+    import_buys(db, [buy_row("A:1", at=NOW - H)])
+    assert db.conn.execute("SELECT COUNT(*) FROM my_buys").fetchone()[0] == 2
