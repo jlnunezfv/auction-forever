@@ -76,7 +76,7 @@ def test_upgrade_from_v30_keeps_every_existing_row(tmp_path):
     db.close()
     db = HistoryDB(path)                       # first start of the new app
     conn = db.conn
-    assert migrations.version(conn) == migrations.latest() == 31
+    assert migrations.version(conn) == migrations.latest() >= 31
     assert conn.execute("SELECT COUNT(*) FROM my_won_mails").fetchone()[0] == 0
     assert _digest(conn) == before
     assert conn.execute("SELECT id FROM my_buys").fetchall() == [(buy,)]

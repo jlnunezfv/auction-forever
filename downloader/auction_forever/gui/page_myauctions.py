@@ -405,8 +405,11 @@ class MyAuctionsPage(Page):
         self.shared.open_item(row["item_id"], row.get("suffix") or "")
 
     def _menu(self, _row):
+        # the auction's own market and units (report 45, PO decision 14); the
+        # addon decides the price live
         return [("Add to sell queue (Price Broker)", lambda r: self.shared.queue_to_sell(
-                    r["item_id"], r.get("suffix") or "", None, r.get("suggested"))),
+                    r["item_id"], r.get("suffix") or "", r.get("quantity"),
+                    market=r.get("market_key"))),
                 ("Open item sheet", self._open),
                 ("Sell (posting assistant)", lambda r: self.shared.open_item(
                     r["item_id"], r.get("suffix") or "", "assistant"))]

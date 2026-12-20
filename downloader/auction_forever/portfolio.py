@@ -148,6 +148,7 @@ def load(conn, region: str, home_market: str, now: float | None = None,
                                  "market": r["market"] or home_market, "updated_at": r["at"]})
         h[r["location"] if r["location"] in ("bags", "bank", "mail") else "bags"] += r["n"]
         h["updated_at"] = max(h["updated_at"] or 0, r["at"] or 0)
+        h.setdefault("_markets", set()).add(r["market"] or "")
         per = who.setdefault(key, {})
         per[r["character"]] = per.get(r["character"], 0) + (r["n"] or 0)
     for key, h in inv.items():
@@ -172,7 +173,13 @@ def load(conn, region: str, home_market: str, now: float | None = None,
             take = min(left, u)
             cost += take * p
             left -= take
+        # Report 45 (PO decision 14): the market to sell these units in, only
+        # when every character holding them is in the same known market (the
+        # sell queue refuses an unknown one; `market` above falls back to home)
+        held_in = h.pop("_markets")
+        sell_market = next(iter(held_in)) if len(held_in) == 1 else ""
         h.update(units=units, price=price, value=value, cost=cost or None,
+                 sell_market=sell_market if markets.is_market(sell_market) else None,
                  unrealized=(value - cost) if value is not None and cost else None,
                  market_name=markets.name(market))
         total_value += value or 0

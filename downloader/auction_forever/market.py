@@ -519,7 +519,8 @@ class MarketData(DashboardData):
 
     def sell_queue(self, market: str | None = None) -> list[dict]:
         """The sell queue in order (sellqueue.entries): market, item_id, suffix,
-        name, units, price, position, added_at, posted (units posted since)."""
+        name, units, price (stored, not sent), position, added_at, armed_at,
+        posted (units posted since it was armed)."""
         from . import sellqueue
         conn = self._connect()
         if conn is None:
@@ -754,13 +755,14 @@ class WatchlistStore:
 
     # -- sell queue (sellqueue.py), sent to the sell tab of Price Broker Forever
     def add_to_sell_queue(self, region: str, market: str, item_id: int, suffix: str = "",
-                          units: int | None = None, price: int | None = None) -> None:
-        """Put an item at the end of the sell queue (units None = all you hold,
-        price None = the price Price Broker suggests). An item already queued
-        keeps its place and gets the new units and price."""
+                          units: int | None = None) -> None:
+        """Put an item at the end of the sell queue of `market` (units None =
+        all you hold; never a price: the addon decides it live). An item
+        already queued is kept as it is, unless it was posted already: then
+        it is queued again (sellqueue.ADD_SQL)."""
         from . import sellqueue
         self._write(sellqueue.ADD_SQL,
-                    sellqueue.add_args(region, market, item_id, suffix, units, price))
+                    sellqueue.add_args(region, market, item_id, suffix, units))
 
     def remove_from_sell_queue(self, region: str, market: str, item_id: int,
                                suffix: str = "") -> None:
