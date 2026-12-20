@@ -262,17 +262,35 @@ def shopping(conn: sqlite3.Connection, region: str, preferred_home: str = "",
     return buylist.plan(conn, region, preferred_home, now)[0]
 
 
+# Settings (tuning.py, Market statistics): a scan time (Blizzard's clock) a
+# little after the run that read it (this PC's clock) is taken as clock skew.
+CLOCK_TOLERANCE_H = 0.25
+_skew_logged: set = set()
+
+
 def _scan_of(snapshot_at, computed_at) -> int | None:
     """Report 45 F9 (PR A0): the newest auction scan the statistics run read for
     a row (item_kpis.snapshot_at, written by that run). None = unknown: a row
     computed before PR A0, or a value that cannot be the run's (after the run
-    computed it). Never looked up among the scans of the database: a scan
-    downloaded later is not the one the figures were computed from."""
+    computed it by more than CLOCK_TOLERANCE_H: the scan time is Blizzard's
+    clock, computed_at this PC's, so up to that much later is clock skew and
+    counts as computed_at). Never looked up among the scans of the database:
+    a scan downloaded later is not the one the figures were computed from."""
     try:
         at = int(snapshot_at or 0)
     except (TypeError, ValueError):
         return None
-    if at <= 0 or (computed_at and at > int(computed_at)):
+    if at <= 0:
+        return None
+    if computed_at and at > int(computed_at):
+        late = at - int(computed_at)
+        if late <= float(CLOCK_TOLERANCE_H or 0) * 3600:
+            return int(computed_at)
+        if int(computed_at) not in _skew_logged:
+            _skew_logged.add(int(computed_at))
+            log.warning("Scan time %s is %.0f min after the statistics run (%s), beyond the"
+                        " clock tolerance: age of that market's data unknown. Is this PC's"
+                        " clock right?", at, late / 60, int(computed_at))
         return None
     return at
 

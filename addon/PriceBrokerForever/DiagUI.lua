@@ -587,9 +587,12 @@ function DiagUI.Report(now)
     lines[#lines + 1] = "Auction Forever Scanner " .. tostring(ns.ScannerBuild and ns.ScannerBuild() or "not installed") .. "."
     lines[#lines + 1] = ns.Journal and ns.Journal.AckLoadText and ns.Journal.AckLoadText() or nil
     local app = ns.Data:App()
+    -- only the age and its kind: MarketAge also returns the time, which must
+    -- not reach AgeWords' third parameter (`short`)
+    local marketAge, ageKind = ns.Data:MarketAge(nil, now)
     lines[#lines + 1] = app and string.format("App data: format %s, written %s ago; prices of %s %s.",
         tostring(app.formatVersion), ns.FormatAge(now - (app.generatedAt or 0)),
-        ns.Data.MarketName((ns.Data:CurrentMarket())), ns.Data.AgeWords(ns.Data:MarketAge(nil, now)))
+        ns.Data.MarketName((ns.Data:CurrentMarket())), ns.Data.AgeWords(marketAge, ageKind))
         or "App data: missing or unreadable."
     local api = AuctionForeverScanner_API
     lines[#lines + 1] = "Scanner API: " .. (type(api) == "table" and tostring(api.apiVersion or "?") or "not loaded")

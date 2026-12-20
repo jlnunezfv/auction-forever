@@ -315,9 +315,9 @@ accept a flip (Add to the buy list). What you add yourself and the crafting reag
 always sent and never blocked by a flip check. Turned on again, a flip is sent only when it
 passes every guarantee at once: your own auction house ("My auction house"), confidence A,
 clear (flip_ok), recent support of the resale price confirmed (below; with that check off no
-flip is sent), market data no older than {v("flip_auto_max_age")} (the newest scan of the
-auction house at or before the statistics run, the strictest measure until the app records
-the exact scan a run used; unknown: not sent), a known number of units, within
+flip is sent), market data no older than {v("flip_auto_max_age")} (the auction scan the
+statistics run read, section 47, the same age Price Broker shows; unknown: not sent), a known
+number of units, within
 {v("flip_auto_budget")} (most to pay x units of the automatic flips on the list at one time,
 highest expected profit first; it caps what is on the list at once, not a daily spend; 0 = none
 is sent), no entry of yours for the same auction house + item + suffix (an automatic flip never
@@ -2499,9 +2499,12 @@ failed Data.lua write; read errors and failed imports (retried up to 3 times per
 conflicts and unreadable records; the game's evidence buffer at {v("sync_buffer_warn_share")}
 of its 2,000 records or more at a load; versions that do not match (the installed Price Broker,
 the version the newest evidence was written by, the formats each side reads); an incomplete
-newest Scanner scan; Decision Journal conflicts. The game warns when the app data it loaded is
-older than {v("sync_data_old_hours")} hours (sent in the <code>sync</code> field) and when the
-app has no prices for the character's market.</p>
+newest Scanner scan; Decision Journal conflicts. The game warns when the prices it loaded are
+older than {v("sync_data_old_hours")} hours (sent in the <code>sync</code> field), measured by
+the market scan they were computed from (section 47; of unknown age: also a warning; a file of
+an app without scan times: when it was written, labelled so), and when the app has no prices
+for the character's market. The Test Center's "app data at most N h old" precondition uses the
+same age.</p>
 <p><b>Build and the journal receipt (10G.4-B).</b> Each addon built by the project's workflow
 carries the short commit it was built from ("build abc1234"; a copy not built there says "dev").
 The load line, the Test Center's start and session records, the Diagnostics reports and the
@@ -2649,7 +2652,7 @@ mails still in the Scanner's saved files and in the copies it keeps (data/addon-
 <p>Data &amp; health &gt; Sync &amp; health counts them by link state and reason and lists the
 unlinked ones.</p>
 """),
-        ("dataage", "47. How old the prices sent to Price Broker Forever are (report 45 F9, PR A0)", """
+        ("dataage", "47. How old the prices sent to Price Broker Forever are (report 45 F9, PR A0)", f"""
 <p>A market's prices are as old as the newest <b>auction scan</b> they were computed from, not
 as the moment they were computed or the moment the price file was written. Five times are kept
 apart:</p>
@@ -2657,7 +2660,10 @@ apart:</p>
 <li><b>Market scan</b> (<i>marketSnapshotAt</i>, per market): the newest scan of the market's
 realm houses that the statistics run read. The run writes it next to every figure it computes
 (item_kpis.snapshot_at); it is never looked up later among the scans of the database, so a
-scan downloaded after the run is not taken for the one the figures came from.</li>
+scan downloaded after the run is not taken for the one the figures came from. The scan time
+is Blizzard's clock and the run's time this PC's: a scan time up to
+{v("scan_clock_tolerance")} after the run counts as the run's time (clock skew); beyond it the
+age is unknown and the log says so.</li>
 <li><b>Computed</b> (<i>computedAt</i>, and <i>dataAt</i> as before): when the run computed the
 market's statistics.</li>
 <li><b>Published</b> (<i>publishedAt</i>): when that run's statistics became available in the
@@ -2669,7 +2675,9 @@ app (section 27).</li>
 <p>So writing Data.lua again, computing the statistics again over the same scans, downloading
 a scan without computing it yet, or updating another market never makes a market's prices look
 younger. Price Broker Forever shows the age of the market scan in the top bar, the load line,
-/pbf, the Buy tab and the diagnostics, and calls the prices stale after one day.</p>
+/pbf, the Buy tab, Sync &amp; health, the test preconditions and the diagnostics, and calls the
+prices stale after one day. The app's automatic flips (section on the buy list) use the same
+scan time.</p>
 <p><b>Unknown.</b> When the app does not know the scan behind a market's figures (statistics
 computed before this version, or any figure of the market without it) it sends no scan time;
 Price Broker Forever then says the age is <b>unknown</b> ("[?]") and treats it as stale, never

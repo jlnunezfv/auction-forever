@@ -421,15 +421,16 @@ def flips(conn, earthroot_grade="C"):
     an A of the home market."""
     fresh_markets(conn)
     at = NOW - H // 2
+    # the run read the scan of an hour ago (item_kpis.snapshot_at, PR A0)
     kpi(conn, 2449, grade=earthroot_grade, price_24h_80=145, p50=120, flip_ok=1,
         flip_max_buy=59, flip_units=4302, flip_resell=146, flip_profit=400000,
-        flip_support="supported", computed_at=at)
+        flip_support="supported", computed_at=at, snapshot_at=NOW - H)
     kpi(conn, 3818, scope=OTHER, grade="B", price_24h_80=600, p50=580, flip_ok=1,
         flip_max_buy=300, flip_units=900, flip_resell=590, flip_profit=200000,
-        flip_support="supported", computed_at=at)
+        flip_support="supported", computed_at=at, snapshot_at=NOW - H)
     kpi(conn, 2447, grade="A", price_24h_80=20, p50=18, flip_ok=1, flip_max_buy=10,
         flip_units=50, flip_resell=19, flip_profit=4000, flip_support="supported",
-        computed_at=at)
+        computed_at=at, snapshot_at=NOW - H)
 
 
 @pytest.fixture
@@ -467,9 +468,11 @@ def test_B_automatic_buy_list_holds_back_a_flip_missing_one_guarantee(env, auto_
     """Decisions 2 and 5: a home-market, confidence A flip that misses a single
     guarantee is not sent: market data older than 6 h, resale price without
     recent support (PR #148), or beyond the budget of automatic flips."""
-    fresh_markets(env.conn, at=NOW - 7 * H if missing == "data older than 6 h" else NOW - H)
+    scanned = NOW - 7 * H if missing == "data older than 6 h" else NOW - H
+    fresh_markets(env.conn, at=scanned)
     kpi(env.conn, 2447, grade="A", price_24h_80=20, p50=18, flip_ok=1, flip_max_buy=10,
         flip_units=50, flip_resell=19, flip_profit=4000, computed_at=NOW - H // 2,
+        snapshot_at=scanned,
         flip_support="low_volume" if missing == "no recent support" else "supported")
     if missing == "over budget":
         monkeypatch.setattr(buylist, "AUTO_BUDGET", 10 * 50 - 1)   # costs 10c x 50

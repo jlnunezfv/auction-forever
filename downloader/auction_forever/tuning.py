@@ -353,6 +353,11 @@ PARAMS: tuple[Param, ...] = (
           " up to this share of a day of sales (at least 1 unit), so one cheap bait unit"
           " does not look like a deal. 0 = the single lowest price.",
           ((K, "BAIT_SHARE", 1),)),
+    Param("scan_clock_tolerance", "classic", "Data age: clock tolerance", 0.25, "hours", 0, 2,
+          "The age of the data is the time of the auction scan the statistics used (Blizzard's"
+          " clock). A scan time up to this much after the run that read it is taken as this"
+          " PC's clock being behind and counts as the run's time; beyond it the age is unknown"
+          " (and the log says so).", ((BE, "CLOCK_TOLERANCE_H", 1),)),
     # -- calibration and own results ---------------------------------------------------
     Param("dp_scope", "timing", "Price / listing / wait plan for", 1, "int", 0, 2,
           "Quant review 9: plan the price, listing time and waiting together (dynamic"
@@ -610,10 +615,10 @@ PARAMS: tuple[Param, ...] = (
           " sent.",
           ((BL, "AUTO_BUDGET", 1),)),
     Param("flip_auto_max_age", "flip", "Automatic flips: market data at most", 6.0, "hours",
-          0.5, 48, "An automatic flip goes only when the newest scan of its auction house"
-          " at or before the statistics run is at most this old. Until the app records the"
-          " exact scan each run used, this is the strictest measure available; unknown age:"
-          " not sent.", ((BL, "AUTO_MAX_AGE_H", 1),)),
+          0.5, 48, "An automatic flip goes only when the auction scan its statistics run"
+          " read is at most this old (the same age Price Broker shows). Unknown age (data"
+          " computed before the app recorded it): not sent.",
+          ((BL, "AUTO_MAX_AGE_H", 1),)),
     Param("flip_exclude_days", "flip", "Removed from the buy list: keep its flip away for",
           0, "days", 0, 365,
           "Removing an entry of the buy list means you no longer want that trade: the"

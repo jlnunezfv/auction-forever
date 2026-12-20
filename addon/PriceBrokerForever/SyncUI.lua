@@ -323,11 +323,20 @@ function Sync.Issues()
                 "installations " .. table.concat(s.rejected, ", "), { "testing" }, "Update the app and Price Broker together.")
         end
     end
-    local age = now - (app.generatedAt or 0)
+    -- report 45 F9 (PR A0): the age of the market scan the prices were
+    -- computed from, not when the file was written; a file of an older app
+    -- (no scan times) falls back to when it was written, and says so
+    local age, kind = ns.Data:MarketAge(nil, now)
     local oldHours = s.state == "ok" and s.limits.dataOldHours or 24
-    if age > oldHours * 3600 then
-        Issue(list, "data_old", "warning", "The app data you loaded is " .. ns.FormatAge(age) .. " old",
-            "prices and the receipt are only as new as this data", { "trading", "testing" },
+    if age == nil then
+        Issue(list, "data_old", "warning", "The age of the app's prices for this market is unknown",
+            "prices and the receipt are only as new as the scan they were computed from", { "trading", "testing" },
+            "Start the app and let it compute the statistics again (or send the prices), then /reload.")
+    elseif age > oldHours * 3600 then
+        Issue(list, "data_old", "warning", kind == "file"
+                and ("The app data you loaded was exported " .. ns.FormatAge(age) .. " ago (an older app: scan time not known)")
+                or ("The app's prices are " .. ns.FormatAge(age) .. " old (market scan)"),
+            "prices and the receipt are only as new as the scan they were computed from", { "trading", "testing" },
             "Start the app and let it download (or send the prices), then /reload.")
     end
     local market = ns.Data:CurrentMarket()

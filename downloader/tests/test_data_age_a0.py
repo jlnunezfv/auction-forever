@@ -135,7 +135,9 @@ def test_one_unknown_row_makes_the_market_unknown(tmp_path):
 
 def test_a_scan_time_after_the_run_is_not_believed():
     assert be._scan_of(100, 200) == 100
-    assert be._scan_of(300, 200) is None       # cannot be what the run read
+    assert be._scan_of(300, 200) == 200        # 100 s later: clock skew, the run's time
+    late = 200 + int(be.CLOCK_TOLERANCE_H * 3600) + 1
+    assert be._scan_of(late, 200) is None      # cannot be what the run read
     assert be._scan_of(None, 200) is None
     assert be._scan_of(0, 200) is None
     assert be._scan_of("x", 200) is None
