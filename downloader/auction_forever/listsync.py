@@ -262,8 +262,11 @@ def read_settings_rev(db_path: Path) -> int:
     """The newest settings revision recorded, for a process about to load its
     settings: read it BEFORE loading them (a change saved in between then
     makes this process's exports older, never newer, than they are). 0 when
-    unknown."""
-    return int(read_state(Path(db_path)).get("settings_rev", 0) or 0)
+    unknown. The newest of the recorded and the last written revision: if
+    recording a settings change failed while an export still wrote it, the
+    written one is newer, and a process must not be refused for ever."""
+    st = read_state(Path(db_path))
+    return max(int(st.get("settings_rev", 0) or 0), int(st.get("written_settings_rev", 0) or 0))
 
 
 def load_settings(load: Callable, cfg_file: Path, db_path_of: Callable) -> tuple:

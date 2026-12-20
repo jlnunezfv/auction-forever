@@ -792,3 +792,19 @@ def test_methodology_explains_the_list_synchronisation():
     for part in ("Your lists reach the addon", "An old export never replaces a newer one",
                  "waits to be saved", "never says the game loaded it", "Quitting"):
         assert part in text, part
+
+
+def test_settings_rev_read_is_never_older_than_the_written_one(tmp_path):
+    """Review VERIFICACION_P1 P2: a written revision newer than the recorded
+    one (recording failed, export succeeded) must not refuse new processes
+    for ever."""
+    import sqlite3
+    from auction_forever import listsync
+    db = tmp_path / "addon.db"
+    conn = sqlite3.connect(db)
+    conn.execute("CREATE TABLE list_sync (key TEXT PRIMARY KEY, value INTEGER NOT NULL)")
+    conn.executemany("INSERT INTO list_sync VALUES (?, ?)",
+                     [("settings_rev", 5), ("written_settings_rev", 9)])
+    conn.commit()
+    conn.close()
+    assert listsync.read_settings_rev(db) == 9
