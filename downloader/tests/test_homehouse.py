@@ -2,6 +2,7 @@
 several houses per faction and only the one your in-game scans match is your
 market; the others are other servers (market "Other")."""
 
+import os
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 
@@ -231,7 +232,7 @@ def test_manual_deletion_needs_confirmation_and_deletes_only_the_preview(tmp_pat
     assert preview.rows["item_snapshots"] >= 2
     assert "addon.addon_sellers" not in preview.rows   # in-game data is kept (review P2)
     assert not any(k.endswith("my_auction_results") for k in preview.rows)
-    assert [p.rsplit("/", 1)[-1] for p in preview.raw_files] == \
+    assert [os.path.basename(p) for p in preview.raw_files] == \
         ["0542_house_113.json.gz", "0542_house_120.json.gz"]
     assert preview.raw_bytes == 200 and len(preview.cache_files) == 1
     assert preview.first_at == preview.last_at == int(T0.timestamp())
