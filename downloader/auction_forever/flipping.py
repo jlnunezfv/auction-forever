@@ -47,7 +47,7 @@ UNSOLD_VALUE = 0.85
 VENDOR_MIN_PROFIT = 100
 SPREAD_MIN_ROI = 0.15
 EXCLUDE_EVENTS = True
-AUTO_BUY_LIST = True
+AUTO_BUY_LIST = False  # PR B1 (report 45, decision 2): off by default (buylist.py)
 
 MAX_LEVELS = 40       # price levels of the book tried in the sweep
 # 2026-12 review

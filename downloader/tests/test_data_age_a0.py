@@ -141,19 +141,19 @@ def test_a_scan_time_after_the_run_is_not_believed():
     assert be._scan_of("x", 200) is None
 
 
-def test_migration_32_adds_the_column_and_keeps_every_row_unknown(tmp_path):
+def test_migration_33_adds_the_column_and_keeps_every_row_unknown(tmp_path):
     path = tmp_path / "history.db"
     db = two_markets(tmp_path)
     compute(db, START + 30 * HOUR)
     stats = dbfiles.schema_of(db.conn, "item_kpis")
-    # a version 31 database: no snapshot_at
+    # a version 32 database: no snapshot_at
     db.conn.execute(f"ALTER TABLE {stats}.item_kpis DROP COLUMN snapshot_at")
-    db.conn.execute("UPDATE meta SET value='31' WHERE key='schema_version'")
+    db.conn.execute("UPDATE meta SET value='32' WHERE key='schema_version'")
     db.conn.commit()
     before = db.conn.execute("SELECT * FROM item_kpis ORDER BY 1, 2, 3, 4").fetchall()
     db.close()
     db = HistoryDB(path)                                  # first start of the new app
-    assert migrations.version(db.conn) == migrations.latest() >= 32
+    assert migrations.version(db.conn) == migrations.latest() >= 33
     after = db.conn.execute("SELECT * FROM item_kpis ORDER BY 1, 2, 3, 4").fetchall()
     assert len(after) == len(before)
     cols = [r[1] for r in db.conn.execute("PRAGMA table_info(item_kpis)")]

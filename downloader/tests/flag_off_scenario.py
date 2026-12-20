@@ -31,7 +31,8 @@ SKIP_TABLES = ("meta", "kpi_rollup_state", "auction_reopenings", "lifecycle_base
                "tc_run_rev", "tc_def", "tc_conflict", "tc_rejected", "tc_file_state", "tc_plan",
                "tc_package", "tc_review", "tc_acceptance",
                "sync_import_log", "sync_publish_log",   # 10G.2-D: additive history
-               "my_won_mails")   # 10G.4-B: purchase evidence, read by no statistic or export
+               "my_won_mails",   # 10G.4-B: purchase evidence, read by no statistic or export
+               "buy_exclusions")  # report 45 B1: additive, empty in this story (no removal)
 SKIP_COLUMNS = ("computed_at", "download_seconds", "changed_at", "started_at", "published_at",
                 "available_at")
 # item_kpis columns added after the golden commit (additive, report 44: the
@@ -43,6 +44,9 @@ ADDED_KPI_COLUMNS = ("flip_support", "flip_support_units", "flip_recent_units",
 # (additive; recorded by the run, not part of any figure the golden knows)
 A0_KPI_COLUMNS = ("snapshot_at",)
 LAST_ADDED: dict = {}   # their values in the last run(), per column
+# other columns added after the golden commit (additive, report 45 PR A1: when
+# a sell queue entry already posted was queued again), left out the same way
+ADDED_COLUMNS = {"my_sell_queue": ("armed_at",)}
 
 
 def _auction(aid, item, qty, time_left, price, bonus=None, suffix=None):
@@ -153,7 +157,8 @@ def digest(conn) -> dict:
             cols = [r[1] for r in conn.execute(f"PRAGMA {schema}.table_info({table})")
                     if r[1] not in SKIP_COLUMNS
                     and not (table == "item_kpis"
-                             and r[1] in ADDED_KPI_COLUMNS + A0_KPI_COLUMNS)]
+                             and r[1] in ADDED_KPI_COLUMNS + A0_KPI_COLUMNS)
+                    and r[1] not in ADDED_COLUMNS.get(table, ())]
             rows = sorted(tuple(round(x, 9) if isinstance(x, float) else x for x in r)
                           for r in conn.execute(f"SELECT {', '.join(cols)} FROM"
                                                 f" {schema}.{table}"))

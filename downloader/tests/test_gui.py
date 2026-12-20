@@ -1242,7 +1242,7 @@ def test_sell_queue_from_the_app(window):
     item sheet) and the Sell > Sell queue page."""
     import time
 
-    window.shared.queue_to_sell(2589, "", None, 949)
+    window.shared.queue_to_sell(2589, "", market=window.shared.ctx.market)
     end = time.time() + 5
     while not window.shared.data.sell_queue() and time.time() < end:
         QApplication.processEvents()
@@ -1251,13 +1251,14 @@ def test_sell_queue_from_the_app(window):
     settle(window)
     page = window.pages["sellqueue"]
     rows = page.table.rows()
-    assert [(r["item_id"], r["price"]) for r in rows] == [(2589, 949)]
+    assert [(r["item_id"], r["price"]) for r in rows] == [(2589, None)]   # live price
+    assert page.prices_note.isHidden()
     assert window.subnav.count() == 3
     # A second item added after the page was shown appears on it (Linen Cloth,
     # then Sungrass: the page used to keep the list of its first visit).
     window.go("home")
     settle(window)
-    window.shared.queue_to_sell(8838)
+    window.shared.queue_to_sell(8838, market=window.shared.ctx.market)
     end = time.time() + 5
     while len(window.shared.data.sell_queue()) < 2 and time.time() < end:
         QApplication.processEvents()
@@ -1266,6 +1267,15 @@ def test_sell_queue_from_the_app(window):
     settle(window)
     rows = page.table.rows()
     assert [r["item_id"] for r in rows] == [2589, 8838]
+    # a price stored by an earlier version: kept, and the page says it is not used
+    from auction_forever import dbfiles
+    conn = dbfiles.connect(window.shared.data.db_path)
+    with conn:
+        conn.execute("UPDATE my_sell_queue SET price = 949 WHERE item_id = 2589")
+    conn.close()
+    page.refresh()
+    assert not page.prices_note.isHidden()
+    assert "not used for now" in page.prices_note.text()
     page._remove(rows[1])
     page._remove(rows[0])
     end = time.time() + 5

@@ -179,6 +179,39 @@ class MainWindow(QMainWindow):
         QTimer.singleShot(int(addonupdate.START_DELAY_SECONDS * 1000), self.check_addon_versions)
         # First start (no Battle.net API keys yet): First-time setup.
         QTimer.singleShot(0, self.pages["settings"].first_run_check)
+        # PR B1: the automatic buy list is turned off once, with a notice.
+        QTimer.singleShot(0, self.auto_buy_list_notice)
+
+    def auto_buy_list_notice(self) -> bool:
+        """PR B1 (report 45 decisions 2 and 13), once per installation: the
+        automatic buy list goes off (a value stored before is dropped: it
+        cannot be told from the old default) and an existing installation
+        is told what changed, why and how to turn it on again. Returns
+        whether the notice was shown."""
+        import dataclasses
+
+        from .. import buylist
+        prefs = self.shared.prefs
+        if prefs[buylist.PREF_KEY]:
+            return False
+        get = self.shared.actions.get("config")
+        cfg = get() if get else None
+        if cfg is None:
+            return False
+        analysis, changed = buylist.migrate(dict(cfg.analysis or {}), False)
+        if changed:
+            save = self.shared.actions.get("save_config")
+            if save is None or save(dataclasses.replace(cfg, analysis=analysis)):
+                return False   # not saved: try again at the next start
+        existing = not self.pages["settings"].needs_setup()
+        prefs[buylist.PREF_KEY] = True
+        if existing:   # not blocking: the window keeps loading behind it
+            box = QMessageBox(QMessageBox.Information, buylist.NOTICE_TITLE,
+                              buylist.NOTICE_TEXT, QMessageBox.Ok, self)
+            box.setAttribute(Qt.WA_DeleteOnClose)
+            box.open()
+            self.b1_notice = box
+        return existing
 
     # -- building -----------------------------------------------------------
     def _sidebar(self) -> QWidget:

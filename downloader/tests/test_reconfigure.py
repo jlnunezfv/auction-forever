@@ -120,13 +120,20 @@ SYNC_KEYS = {"sync_import_wait_minutes": 15.0, "sync_receipt_wait_hours": 3.0,
 # left out of it and pinned here by value
 ADDED_KEYS = {"flip_support": True, "flip_support_hours": 0, "flip_support_share": 1.0,
               "flip_support_min_sales": 5, "flip_support_coverage": 0.5,
-              "flip_support_max_age": 6.0}
+              "flip_support_max_age": 6.0,
+              # report 45, PR B1: the automatic buy list's guarantees and exclusions
+              "flip_auto_budget": 0, "flip_auto_max_age": 6.0, "flip_exclude_days": 7}
+# report 45, PR B1 (decision 2): defaults changed on purpose after the pinned digest,
+# pinned here by value; the digest is taken with the value it had
+CHANGED_KEYS = {"flip_auto_buy_list": (True, False)}   # key: (pinned, now)
 
 
 def defaults_without_sync() -> dict:
     d = tuning.defaults()
     assert {k: d[k] for k in SYNC_KEYS} == SYNC_KEYS
     assert {k: d[k] for k in ADDED_KEYS} == ADDED_KEYS
+    assert {k: d[k] for k in CHANGED_KEYS} == {k: v[1] for k, v in CHANGED_KEYS.items()}
+    d.update({k: v[0] for k, v in CHANGED_KEYS.items()})
     return {k: v for k, v in d.items() if k not in SYNC_KEYS and k not in ADDED_KEYS}
 
 
