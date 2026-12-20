@@ -9,8 +9,9 @@ auto_spend_state, buy_audit):
   click Confirm. The app stores a purchase once per id (my_buys.buy_uid,
   unique per region) and acknowledges the ids it holds (``buyAck``): the
   addon drops a purchase row only once acknowledged. The same id with another
-  content is a conflict: kept apart, never acknowledged, and it pauses the
-  automatic purchases (``blocked``).
+  content or time is a conflict: the first is kept, the id is never
+  acknowledged, and automatic purchases pause (``blocked``) until you confirm
+  you checked it.
 * Buy intents (Q1). An entry you add to the buy list gets an intent id
   (my_shopping.intent_id) kept while you edit it (price, units, note) and
   through every re-export; removing it and adding it again gives a new one.
@@ -27,8 +28,9 @@ auto_spend_state, buy_audit):
   two exports they could together spend twice the limit. A strict limit is
   only possible on one installation: automatic purchases are allowed only on
   the installation you choose here (none chosen = none). Automatic purchases
-  of two installations in one window, or a conflict of ids, pause them
-  (``blocked``) until the window has passed.
+  of two installations in one window pause them (``blocked``) until the window
+  has passed. A copied WTF folder carries the same installation id to a second
+  computer: that cannot be told apart and is not supported (documented).
 * Gold incident (Q5). Gold that left a character without a record (the
   addon's ledger at login, e.g. the game closed before saving a purchase)
   pauses automatic purchases until the window has passed or you confirm here
@@ -172,14 +174,16 @@ def install_change(region: str, before: str, install: str, confirmed: bool = Fal
     if install and not confirmed:
         raise NeedsConfirmation(before or "none", install)
     now = int(now or time.time())
+    # the audit's "before" is read from the database in the same transaction
     out: list[tuple] = [
+        ("INSERT INTO buy_audit (region, at, action, before, after, detail)"
+         " SELECT ?, ?, 'install', COALESCE((SELECT value FROM auto_spend_state WHERE"
+         " region=? AND key='install'), 'none'), ?, NULL", (region, now, region,
+                                                             install or "none")),
         ("DELETE FROM auto_spend_state WHERE region=? AND key='install'", (region,))]
     if install:
         out.append(("INSERT INTO auto_spend_state (region, key, value) VALUES (?, 'install', ?)",
                     (region, install)))
-    out.append(("INSERT INTO buy_audit (region, at, action, before, after, detail)"
-                " VALUES (?,?,?,?,?,NULL)", (region, now, "install", before or "none",
-                                             install or "none")))
     return out
 
 
@@ -208,11 +212,12 @@ def note_settings(conn, region: str, now: float | None = None) -> None:
     """Writes the limit and window to the audit when they changed since the
     last export (the Settings page saves them; this keeps the trace)."""
     cur = f"{int(CAP)}|{window_h()}"
-    before = _get(conn, region, "settings")
+    before = _get(conn, region, "settings") or "0|24"   # nothing recorded: the defaults
     if before != cur:
         _set(conn, region, "settings", cur)
-        if before is not None:
-            audit(conn, region, "limit", before, cur, "cap copper | window h", now=now)
+        audit(conn, region, "limit", before, cur, "cap copper | window h", now=now)
+    elif _get(conn, region, "settings") is None:
+        _set(conn, region, "settings", cur)
 
 
 def needs_confirmation(old_cap: int, new_cap: int, old_days: float, new_days: float) -> bool:
@@ -221,16 +226,64 @@ def needs_confirmation(old_cap: int, new_cap: int, old_days: float, new_days: fl
     return int(new_cap) > int(old_cap)
 
 
+def _setting(analysis: dict, key: str):
+    from . import tuning
+    p = tuning.BY_KEY[key]
+    return p.clean((analysis or {}).get(key, p.default))
+
+
+def capacity_raised(old_analysis: dict, new_analysis: dict) -> tuple[str, str] | None:
+    """(before, after) when saving these settings raises the automatic
+    spending limit (Settings asks for a confirmation), else None."""
+    from . import fmt
+    old_cap, new_cap = (_setting(a, "flip_auto_spend_cap") for a in (old_analysis, new_analysis))
+    old_d, new_d = (_setting(a, "flip_auto_spend_window") for a in (old_analysis, new_analysis))
+    if not needs_confirmation(old_cap, new_cap, old_d, new_d):
+        return None
+
+    def text(cap, days):
+        return f"{fmt.format_money(int(cap))} in {'7 days' if window_h(days) == 168 else '24 h'}"
+    return text(old_cap, old_d), text(new_cap, new_d)
+
+
 # -- purchases ----------------------------------------------------------------------------
 def record_conflict(conn, region: str, uid: str, now: float | None = None) -> None:
     known = (_get(conn, region, "conflicts") or "").split()
     if uid not in known:
-        _set(conn, region, "conflicts", " ".join((known + [uid])[-50:]))
+        _set(conn, region, "conflicts", " ".join(known + [uid]))
         audit(conn, region, "conflict", None, uid, "same purchase id, other content", now=now)
 
 
 def conflicts(conn, region: str) -> list[str]:
-    return (_get(conn, region, "conflicts") or "").split()
+    """Purchase ids imported with two contents: never acknowledged (the addon
+    keeps its rows), and automatic purchases stay paused until you confirm
+    that you checked them (conflicts_checked_change)."""
+    checked = set((_get(conn, region, "conflicts_checked") or "").split())
+    return [u for u in (_get(conn, region, "conflicts") or "").split() if u not in checked]
+
+
+def unacked_conflicts(conn, region: str) -> set[str]:
+    return set((_get(conn, region, "conflicts") or "").split())
+
+
+def conflicts_checked_change(conn, region: str, confirmed: bool = False,
+                             now: float | None = None) -> list[tuple]:
+    """You checked the purchases in conflict: automatic purchases may resume
+    (more buying possible: confirmed=True). The ids stay unacknowledged and
+    on record."""
+    open_ids = conflicts(conn, region)
+    if not open_ids:
+        return []
+    if not confirmed:
+        raise NeedsConfirmation(f"paused ({len(open_ids)} purchase ids in conflict)",
+                                "automatic purchases allowed again")
+    done = sorted(set((_get(conn, region, "conflicts_checked") or "").split()) | set(open_ids))
+    now = int(now or time.time())
+    return [("INSERT OR REPLACE INTO auto_spend_state (region, key, value)"
+             " VALUES (?, 'conflicts_checked', ?)", (region, " ".join(done))),
+            ("INSERT INTO buy_audit (region, at, action, before, after, detail)"
+             " VALUES (?,?,?,?,?,?)", (region, now, "conflicts", "paused", "checked",
+                                       " ".join(open_ids)))]
 
 
 def note_incident(conn, region: str, inc: dict | None) -> None:
@@ -241,17 +294,25 @@ def note_incident(conn, region: str, inc: dict | None) -> None:
         at, amount = int(inc["at"]), int(inc.get("amount") or 0)
     except (TypeError, ValueError):
         return
-    _set(conn, region, "incident", f"{at}|{amount}|{inc.get('char') or ''}")
+    try:
+        last = int(inc.get("last") or at)
+    except (TypeError, ValueError):
+        last = at
+    _set(conn, region, "incident", f"{at}|{amount}|{inc.get('char') or ''}|{last}")
 
 
-def incident(conn, region: str) -> dict | None:
+def incident(conn, region: str, now: float | None = None) -> dict | None:
+    """The newest gold incident imported: acknowledged (up to its last gap)
+    and over (its window has passed: the addon resumes by itself)."""
     raw = _get(conn, region, "incident")
     if not raw:
         return None
-    at, amount, char = (raw.split("|") + ["", ""])[:3]
+    at, amount, char, last = (raw.split("|") + ["", "", ""])[:4]
+    last_at = int(last or at)
     ack = int(_get(conn, region, "incident_ack") or 0)
-    return {"at": int(at), "amount": int(amount or 0), "char": char,
-            "acknowledged": ack >= int(at)}
+    return {"at": int(at), "amount": int(amount or 0), "char": char, "last": last_at,
+            "acknowledged": ack >= last_at,
+            "over": int(now or time.time()) >= int(at) + window_h() * 3600}
 
 
 def incident_ack_change(region: str, inc: dict | None, confirmed: bool = False,
@@ -264,7 +325,7 @@ def incident_ack_change(region: str, inc: dict | None, confirmed: bool = False,
         raise NeedsConfirmation("paused", "automatic purchases allowed again")
     now = int(now or time.time())
     return [("INSERT OR REPLACE INTO auto_spend_state (region, key, value)"
-             " VALUES (?, 'incident_ack', ?)", (region, str(int(inc["at"])))),
+             " VALUES (?, 'incident_ack', ?)", (region, str(int(inc.get("last") or inc["at"])))),
             ("INSERT INTO buy_audit (region, at, action, before, after, detail)"
              " VALUES (?,?,?,?,?,?)", (region, now, "incident", "paused", "acknowledged",
                                        f"{inc.get('amount')} copper, {inc.get('char')},"
@@ -280,7 +341,8 @@ def acknowledge_incident(conn, region: str, confirmed: bool = False,
 def status(conn, region: str, now: float | None = None) -> dict:
     """What Buy list, Prepared for addon shows and its buttons need."""
     return {"summary": summary(conn, region, now), "install": installation(conn, region),
-            "installs": known_installs(conn, region), "incident": incident(conn, region)}
+            "installs": known_installs(conn, region), "incident": incident(conn, region, now),
+            "conflicts": conflicts(conn, region)}
 
 
 def auto_buys(conn, region: str, now: float | None = None,
@@ -291,16 +353,16 @@ def auto_buys(conn, region: str, now: float | None = None,
     now = int(now or time.time())
     try:
         rows = conn.execute(
-            "SELECT buy_uid, COALESCE(sent_at, bought_at), item_id, quantity, unit_price"
+            "SELECT buy_uid, COALESCE(sent_at, bought_at), item_id, quantity, unit_price, total"
             " FROM my_buys WHERE region=? AND paper=0 AND source='buy tab'"
             " AND (auto=1 OR (buy_uid IS NULL AND buy_for='flip'))"
             " AND COALESCE(sent_at, bought_at) >= ?", (region, now - int(hours * 3600))).fetchall()
     except sqlite3.OperationalError:
         return []
     out = []
-    for uid, at, item, qty, unit in rows:
+    for uid, at, item, qty, unit, total in rows:
         out.append({"id": uid or legacy_id(at, item, qty, unit), "at": int(at),
-                    "total": int(qty) * int(unit)})
+                    "total": int(total) if total else int(qty) * int(unit)})
     out.sort(key=lambda b: (b["at"], b["id"]))
     return out
 
@@ -313,7 +375,7 @@ def ack_ranges(conn, region: str) -> dict[str, str]:
             "SELECT buy_uid FROM my_buys WHERE region=? AND buy_uid IS NOT NULL", (region,))]
     except sqlite3.OperationalError:
         return {}
-    bad = set(conflicts(conn, region))
+    bad = unacked_conflicts(conn, region)
     seqs: dict[str, list[int]] = {}
     for uid in uids:
         if uid in bad:
@@ -385,8 +447,8 @@ def summary(conn, region: str, now: float | None = None) -> str:
     why = blocked_reason(conn, region, now)
     if why:
         parts.append(f"paused: {why}")
-    inc = incident(conn, region)
-    if inc and not inc["acknowledged"]:
+    inc = incident(conn, region, now)
+    if inc and not inc["acknowledged"] and not inc["over"]:
         parts.append(f"gold left {inc['char'] or 'a character'} without a record"
                      f" ({fmt.format_money(inc['amount'])}, {fmt.time_text(inc['at'])}):"
                      " paused in the game until the window has passed or you confirm")

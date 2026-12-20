@@ -18,10 +18,11 @@
 -- * Automatic spending limit (decision Q4): automatic purchases of the last
 --   24 h (or 7 days) on one account and region, whatever the character,
 --   market, session, export or /reload. A purchase counts once (a union by id
---   of the app's list, this addon's log and the open purchase); the one being
---   decided is left out by its id and added by its total. Purchases waiting
---   for an answer, and gold that left a character without a record (a crash
---   before the game saved), reserve the limit. Automatic purchases are only
+--   and time of Confirm of the app's list, this addon's log and the open
+--   purchase); the one being decided is not open yet and is added by the most
+--   it may cost. Purchases waiting for an answer, and gold that left a
+--   character without a record (a crash before the game saved), reserve the
+--   limit. Automatic purchases are only
 --   allowed on the one installation the app names (several installations
 --   cannot share a limit strictly between two exports).
 --
@@ -39,8 +40,7 @@ Intent.LOG_HARD = 2000          -- unacknowledged purchase rows that stop automa
 Intent.CLOCK_SLACK = 300        -- the game clock may be this far behind the newest purchase
 Intent.KEEP_DAYS = 8            -- acknowledged rows kept at least this long (the 7-day window + 1)
 Intent.VALID_DATA_H = 24        -- a load counts as a valid sighting with app data this fresh
-Intent.GAP_MIN = 10000          -- 1g: smaller unexplained gold drops are ignored
-Intent.GAP_SHARE = 0.02         -- ...and drops under 2 % of the gold
+Intent.GAP_MIN = 10000          -- 1g: smaller unexplained gold drops are ignored (absolute)
 
 local function DB()
     return ns.db
@@ -122,6 +122,43 @@ local function MaxAcked(app, install)
     return top
 end
 
+-- Never give an id the app already holds: after a restored or copied
+-- SavedVariables file the counter may be behind (independent review P0-1).
+function Intent.SeqFloor()
+    local db = DB()
+    if not db then
+        return
+    end
+    local install = Intent.Install()
+    local app = ns.Data:App()
+    local top = math.max(db.buyOpenSeq or 0, MaxAcked(app, install))
+    local cfg = Intent.SpendConfig(app)
+    for _, b in ipairs(cfg and type(cfg.buys) == "table" and cfg.buys or {}) do
+        local i, seq = Intent.SplitId(b.id)
+        if i == install and seq and seq > top then
+            top = seq
+        end
+    end
+    db.buyOpenSeq = top
+end
+
+-- Unacknowledged rows (they pause automatic purchases past LOG_HARD).
+function Intent.Pressure()
+    local db = DB()
+    if not db then
+        return nil
+    end
+    local app = ns.Data:App()
+    local unacked = 0
+    for _, b in ipairs(db.buyLog or {}) do
+        if b.id and not Intent.IsAcked(b.id, app) then
+            unacked = unacked + 1
+        end
+    end
+    db.buyLogPressure = unacked > Intent.LOG_HARD and unacked or nil
+    return db.buyLogPressure
+end
+
 -- The purchase log may only drop rows the app has stored: legacy rows (no
 -- id; automatic ones only past KEEP_DAYS, they still count in the spending
 -- window) and acknowledged rows older than KEEP_DAYS go first. Rows the app has
@@ -141,16 +178,7 @@ function Intent.Trim(log, cap, now)
             i = i + 1
         end
     end
-    local unacked = 0
-    for _, b in ipairs(log) do
-        if b.id and not Intent.IsAcked(b.id, app) then
-            unacked = unacked + 1
-        end
-    end
-    local db = DB()
-    if db then
-        db.buyLogPressure = unacked > Intent.LOG_HARD and unacked or nil
-    end
+    Intent.Pressure()
 end
 
 -- Buy intents -----------------------------------------------------------------------------
@@ -178,8 +206,14 @@ end
 
 local function Close(ik, rec, now)
     local db = DB()
-    db.intentPast[ik] = { id = rec.id, n = (rec.base or 0) + (rec.n or 0), lastBuy = rec.lastBuy,
+    local n = (rec.base or 0) + (rec.n or 0)
+    db.intentPast[ik] = { id = rec.id, n = n, lastBuy = rec.lastBuy or rec.carriedBuy,
                           closed = now, origin = rec.origin }
+    -- a closed id never opens again at 0 (an older Data.lua after a restore)
+    db.intentClosed = type(db.intentClosed) == "table" and db.intentClosed or {}
+    if rec.origin == "list" and rec.id ~= "list" and rec.id ~= "legacy" then
+        db.intentClosed[rec.id] = n
+    end
     db.intents[ik] = nil
 end
 
@@ -195,7 +229,11 @@ function Intent.For(e, now)
     if e.source == "list" then                 -- your buy list: the app names the intent
         local id = e.intentId or "list"        -- an older app sends none: one intent per key
         if rec and rec.id ~= id then
-            if rec.expired or (rec.origin == "list" and rec.id ~= "legacy" and rec.id ~= "list") then
+            local unnamed = rec.id == "legacy" or rec.id == "list"
+            -- an entry of before B2a removed and added again in the app has a
+            -- newer `added` (an edit keeps it): a new intent (review P1-3)
+            local readded = unnamed and e.added and rec.added and e.added > rec.added
+            if rec.expired or readded or (rec.origin == "list" and not unnamed) then
                 Close(ik, rec, now)            -- removed and added again in the app: a new one
                 rec = nil
             else
@@ -203,12 +241,15 @@ function Intent.For(e, now)
             end                                -- same units (changing the source keeps them)
         end
         if not rec then
-            rec = { id = id, origin = "list", opened = now, n = 0, base = 0 }
+            local closed = DB().intentClosed
+            rec = { id = id, origin = "list", opened = now, n = 0,
+                    base = closed and closed[id] or 0 }
             intents[ik] = rec
         end
         rec.origin = "list"
-        rec.expired = nil
+        rec.expired, rec.absentFrom = nil, nil
         rec.authorised = e.units
+        rec.added = e.added or rec.added
         rec.lastSeen = now
         return rec
     end
@@ -219,12 +260,15 @@ function Intent.For(e, now)
     end
     if not rec then
         local past = DB().intentPast[ik]
-        local carry = 0
-        if past and past.lastBuy and now - past.lastBuy < Intent.CARRY_DAYS * 86400 then
-            carry = past.n or 0                -- Q2: an expiry alone never authorises a full buy again
+        local carry, carriedBuy = 0, nil
+        -- Q2: an expiry alone never authorises a full buy again; a count of
+        -- unknown date (migrated) is carried too (review P1-1, P1-2)
+        if past and (past.n or 0) > 0 and (not past.lastBuy
+                or now - past.lastBuy < Intent.CARRY_DAYS * 86400) then
+            carry, carriedBuy = past.n or 0, past.lastBuy
         end
         rec = { id = "auto:" .. ik .. ":" .. now, origin = "flip", opened = now, n = 0, base = carry,
-                authorised = e.units, lastSeen = now }
+                carriedBuy = carriedBuy, authorised = e.units, lastSeen = now }
         intents[ik] = rec
     end
     if rec.origin == "flip" and e.units and (not rec.authorised or e.units < rec.authorised) then
@@ -304,14 +348,19 @@ function Intent.Seen(now)
             present[ik] = true
             local rec = intents[ik]
             if rec and not rec.expired then
-                rec.lastSeen = now
+                rec.lastSeen, rec.absentFrom = now, nil
             end
         end
     end
+    -- an automatic intent ends after AUTO_DAYS of valid data without it,
+    -- counted from the first valid load that lacked it: days with no valid
+    -- data are never counted as gone (review P2-3)
     for ik, rec in pairs(intents) do
-        if not present[ik] and rec.origin == "flip" and now - (rec.lastSeen or rec.opened or now)
-            >= Intent.AUTO_DAYS * 86400 then
-            rec.expired = true
+        if not present[ik] and rec.origin == "flip" and not rec.expired then
+            rec.absentFrom = rec.absentFrom or math.max(now, rec.lastSeen or 0)
+            if now - rec.absentFrom >= Intent.AUTO_DAYS * 86400 then
+                rec.expired = true
+            end
         end
     end
 end
@@ -334,13 +383,16 @@ function Intent.Migrate()
             local rec = db.intents[ik] or { id = "legacy", origin = source, opened = c.since or time(),
                                             n = 0, base = 0 }
             rec.base = (rec.base or 0) + (c.n or 0)
+            if (c.n or 0) > 0 then           -- 2.13 stamps c.at at every count
+                rec.lastBuy = math.max(rec.lastBuy or 0, tonumber(c.at) or tonumber(c.since) or 0)
+            end
             if source == "list" then
                 rec.origin = "list"
+                rec.added = tonumber(c.since)  -- 2.13 counted your entries from `added`
             end
             db.intents[ik] = rec
         end
     end
-    db.buyMigratedSeq = db.buyOpenSeq or 0
 end
 
 -- Automatic spending limit ----------------------------------------------------------------
@@ -389,21 +441,29 @@ function Intent.MoneyGap(charName, delta, money, now)
     if not db or not delta or delta >= 0 then
         return
     end
+    -- only where automatic purchases can be made: here a crash could have
+    -- lost one. The threshold is fixed (GAP_MIN), never a share of the
+    -- gold: on a rich character a share would hide several limits (review P0-2)
+    local cfg = Intent.SpendConfig()
+    if not (cfg and (tonumber(cfg.cap) or 0) > 0 and cfg.install == Intent.Install()) then
+        return
+    end
     local drop = -delta
     local o = db.buyOpen                       -- a purchase still open explains its own gold
-    if type(o) == "table" and tonumber(o.total) then
+    if type(o) == "table" and tonumber(o.total) and (not o.character or o.character == charName) then
         drop = drop - tonumber(o.total)
     end
-    if drop <= 0 or drop < math.max(Intent.GAP_MIN, ((money or 0) + drop) * Intent.GAP_SHARE) then
+    if drop < Intent.GAP_MIN then
         return
     end
     now = now or time()
     local inc = db.autoIncident
     if type(inc) == "table" and not Intent.IncidentOver(inc, now) then
         inc.amount = (inc.amount or 0) + drop    -- a second gap adds to the open one
+        inc.last = now                           -- ...and needs its own acknowledgement
         return
     end
-    db.autoIncident = { at = now, char = charName, amount = drop }
+    db.autoIncident = { at = now, last = now, char = charName, amount = drop }
 end
 
 function Intent.IncidentOver(inc, now, cfg)
@@ -412,7 +472,7 @@ function Intent.IncidentOver(inc, now, cfg)
     end
     now = now or time()
     cfg = cfg or Intent.SpendConfig()
-    if cfg and tonumber(cfg.incidentAck) and tonumber(cfg.incidentAck) >= (inc.at or 0) then
+    if cfg and tonumber(cfg.incidentAck) and tonumber(cfg.incidentAck) >= (inc.last or inc.at or 0) then
         return true
     end
     return now >= (inc.at or 0) + Intent.WindowSeconds(now, cfg)
@@ -434,16 +494,19 @@ function Intent.AutoSpent(now, exclude)
     now = now or time()
     local cfg = Intent.SpendConfig()
     local from = now - Intent.WindowSeconds(now, cfg)
-    local seen, spent, newest = {}, 0, 0
+    -- one purchase = one id at one time of Confirm: the same id at another
+    -- time (a counter set back by a restored file) is another purchase, and
+    -- when the app and the addon both hold it the higher total counts
+    local totals, ats, newest = {}, {}, 0
     local function add(id, at, total)
         at, total = tonumber(at) or 0, tonumber(total) or 0
         newest = math.max(newest, at)
-        if not id or id == exclude or seen[id] then
+        if not id or id == exclude then
             return
         end
-        seen[id] = true
-        if at >= from then
-            spent = spent + total
+        local key = tostring(id) .. "@" .. at
+        if not totals[key] or total > totals[key] then
+            totals[key], ats[key] = total, at
         end
     end
     for _, b in ipairs(cfg and type(cfg.buys) == "table" and cfg.buys or {}) do
@@ -459,7 +522,13 @@ function Intent.AutoSpent(now, exclude)
     end
     local o = db and db.buyOpen
     if o and o.auto and o.id then
-        add(o.id, o.at, o.total)
+        add(o.id, o.at, math.max(tonumber(o.total) or 0, tonumber(o.reserve) or 0))
+    end
+    local spent = 0
+    for key, total in pairs(totals) do
+        if ats[key] >= from then
+            spent = spent + total
+        end
     end
     local inc = Intent.OpenIncident(now)
     if inc then
@@ -479,8 +548,9 @@ function Intent.AutoLeft(now)
 end
 
 -- Why an automatic purchase of `total` copper (nil: only that some limit is
--- left) may not be made now: (text, trace code) or nil. `exclude` is the id
--- of the purchase being decided, so it never counts twice.
+-- left) may not be made now: (text, trace code) or nil. `exclude`: an id
+-- left out of the spending (none at Ask price and Confirm: the purchase being
+-- decided is not open yet).
 function Intent.AutoSpendBlocked(e, total, exclude, now)
     if not (e and e.source == "flip") then
         return nil
@@ -501,7 +571,7 @@ function Intent.AutoSpendBlocked(e, total, exclude, now)
         return "Automatic purchases are paused by the app: " .. tostring(cfg.blocked), "autoAppBlocked"
     end
     local db = DB()
-    if db and db.buyLogPressure then
+    if db and Intent.Pressure() then
         return string.format("Automatic purchases are paused: %d purchases are not in the app yet."
             .. " Let the app import them (/reload, then wait for the import).", db.buyLogPressure),
             "autoLogFull"
@@ -565,6 +635,8 @@ function Intent.Load(now)
     end
     Intent.WindowSeconds(now)
     Intent.Seen(now)
+    Intent.SeqFloor()
+    Intent.Pressure()
 end
 
 ns.On("DB_READY", function()

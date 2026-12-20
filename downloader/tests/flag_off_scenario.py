@@ -51,7 +51,7 @@ LAST_ADDED: dict = {}   # their values in the last run(), per column
 # a sell queue entry already posted was queued again), left out the same way
 ADDED_COLUMNS = {"my_sell_queue": ("armed_at",),
                  # report 45 B2a: purchase ids and buy intents (additive, NULL here)
-                 "my_buys": ("buy_uid", "intent_id", "auto", "sent_at"),
+                 "my_buys": ("buy_uid", "intent_id", "auto", "sent_at", "total"),
                  "my_shopping": ("intent_id",)}
 
 

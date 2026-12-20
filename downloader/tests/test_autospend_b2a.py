@@ -87,7 +87,7 @@ def test_migration_35_adds_the_columns_and_changes_no_row(tmp_path):
     conn.execute("DROP INDEX addon.ix_my_buys_key_noid")
     conn.execute("CREATE UNIQUE INDEX addon.ix_my_buys_key ON my_buys (region, character,"
                  " bought_at, item_id, quantity, unit_price, source)")
-    for col in ("buy_uid", "intent_id", "auto", "sent_at"):
+    for col in ("buy_uid", "intent_id", "auto", "sent_at", "total"):
         conn.execute(f"ALTER TABLE addon.my_buys DROP COLUMN {col}")
     conn.execute("ALTER TABLE addon.my_shopping DROP COLUMN intent_id")
     conn.execute("UPDATE meta SET value='34' WHERE key='schema_version'")
@@ -279,8 +279,10 @@ def test_the_store_writes_the_installation_and_asks_for_an_export(env):
 def test_a_gold_incident_is_imported_and_ends_only_when_confirmed(env):
     db, folder, _clock = env
     import_buys(db, [], autoIncident={"at": NOW - H, "char": "Alt", "amount": 10 * G})
-    inc = autospend.incident(db.conn, REGION)
-    assert inc == {"at": NOW - H, "amount": 10 * G, "char": "Alt", "acknowledged": False}
+    inc = autospend.incident(db.conn, REGION, NOW)
+    assert inc == {"at": NOW - H, "amount": 10 * G, "char": "Alt", "last": NOW - H,
+                   "acknowledged": False, "over": False}
+    assert autospend.incident(db.conn, REGION, NOW + 24 * H)["over"]
     assert "without a record" in autospend.summary(db.conn, REGION, NOW)
     with pytest.raises(autospend.NeedsConfirmation):
         autospend.acknowledge_incident(db.conn, REGION)
@@ -295,14 +297,63 @@ def test_a_change_of_the_limit_is_audited_when_settings_are_saved(env, monkeypat
     db, _folder, _clock = env
     store = WatchlistStore(db.path)
     assert store.note_auto_spend(REGION)
-    assert autospend.audit_rows(db.conn, REGION) == []            # the first value: no change
+    (first,) = autospend.audit_rows(db.conn, REGION)              # from the defaults (0, 24 h)
+    assert (first["before"], first["after"]) == ("0|24", "200000|24")
     monkeypatch.setattr(autospend, "CAP", 50 * G)
     store.note_auto_spend(REGION)
     store.note_auto_spend(REGION)                                 # unchanged: nothing more
-    (row,) = autospend.audit_rows(db.conn, REGION)
+    row = autospend.audit_rows(db.conn, REGION)[0]
+    assert len(autospend.audit_rows(db.conn, REGION)) == 2
     assert (row["action"], row["before"], row["after"]) == ("limit", "200000|24", "500000|24")
     assert autospend.needs_confirmation(20 * G, 50 * G, 1, 1)
     assert not autospend.needs_confirmation(50 * G, 20 * G, 1, 7)
+
+
+def test_settings_ask_before_a_higher_limit():
+    assert autospend.capacity_raised({}, {"flip_auto_spend_cap": 50 * G}) == (
+        autospend_text(0, "24 h"), autospend_text(50 * G, "24 h"))
+    assert autospend.capacity_raised({"flip_auto_spend_cap": 50 * G}, {}) is None   # lower
+    assert autospend.capacity_raised({}, {"flip_auto_spend_window": 7}) is None    # window only
+
+
+def autospend_text(cap, span):
+    from auction_forever import fmt
+    return f"{fmt.format_money(cap)} in {span}"
+
+
+def test_the_same_id_at_another_time_or_twice_in_one_file_is_a_conflict(env):
+    db, _folder, _clock = env
+    import_buys(db, [buy_row("i:1", at=NOW - 2 * H)])
+    import_buys(db, [buy_row("i:1", at=NOW - H)])                  # a reused id (restored file)
+    import_buys(db, [buy_row("i:2", at=NOW - H), buy_row("i:2", at=NOW - H, qty=3)])
+    assert autospend.conflicts(db.conn, REGION) == ["i:1", "i:2"]
+    assert autospend.ack_ranges(db.conn, REGION) == {}
+    # checked by you: automatic purchases may resume, the ids stay unacknowledged
+    with pytest.raises(autospend.NeedsConfirmation):
+        autospend.conflicts_checked_change(db.conn, REGION)
+    for sql, args in autospend.conflicts_checked_change(db.conn, REGION, confirmed=True, now=NOW):
+        db.conn.execute(sql, args)
+    assert autospend.conflicts(db.conn, REGION) == []
+    assert "blocked" not in autospend.for_game(db.conn, REGION, NOW)
+    assert autospend.ack_ranges(db.conn, REGION) == {}
+    import_buys(db, [buy_row("i:3", at=NOW - H, qty=4), buy_row("i:3", at=NOW - 60, qty=4)])
+    assert autospend.conflicts(db.conn, REGION) == ["i:3"]          # a new one pauses again
+
+
+def test_the_total_recorded_by_the_addon_is_sent(env):
+    db, _folder, _clock = env
+    import_buys(db, [buy_row("i:1", qty=3, unit=33333, total=100001)])
+    (b,) = autospend.for_game(db.conn, REGION, NOW)["buys"]
+    assert b["total"] == 100001
+
+
+def test_the_install_audit_reads_before_from_the_database(env):
+    db, _folder, _clock = env
+    autospend.set_installation(db.conn, REGION, "a", confirmed=True, now=NOW)
+    for sql, args in autospend.install_change(REGION, "", "b", confirmed=True, now=NOW + 1):
+        db.conn.execute(sql, args)                                 # a stale "before" in the window
+    row = autospend.audit_rows(db.conn, REGION)[0]
+    assert (row["before"], row["after"]) == ("a", "b")
 
 
 def test_history_is_never_deleted():

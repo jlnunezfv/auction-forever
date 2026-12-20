@@ -411,16 +411,24 @@ exporting again, /reload, or an entry changing from automatic to yours keeps the
 what it bought: 100 authorised and 60 bought leave 40, and 200 after an edit leave 140.
 Removing an entry and adding it again is a new intent (a new id). An automatic flip never
 widens an intent: neither yours (100 bought of 100 leave 0) nor its own first
-recommendation. An automatic intent ends 7 days after it was last seen in data at most
-24 h old (missing data, a failed export or no export never count as it leaving); one that
-bought in the last 30 days passes what it bought to the next one, so an expiry alone never
-authorises a full purchase again. <b>Spending limit</b>: automatic flips may spend at most
+recommendation. An automatic intent ends after 7 days of data at most 24 h old without it,
+counted from the first such load that lacked it (missing data, a failed export or no export
+never count as it leaving); one that bought in the last 30 days, or whose purchase date is not
+known (counters of 2.13), passes what it bought to the next one, also over several expiries,
+so an expiry alone never authorises a full purchase again. An entry of before B2a removed and
+added again in the app (a newer date added) is a new intent; an intent id once closed never
+opens again at 0. <b>Spending limit</b>: automatic flips may spend at most
 {v("flip_auto_spend_cap")} in {v("flip_auto_spend_window")} (1 = the last 24 h, 7 = the last
 7 days, rolling) on the account and region: every character, auction house, session,
 installation and export counts, and nothing starts it again. Each purchase counts once (a
-union by id of the purchases the app holds and those the addon has not exported yet), the
-purchase waiting for the game's answer counts by its id and is left out once when deciding
-on itself (budget 20g, 10g spent, a 10g purchase: confirmed once, 0g left). What is left is
+union by id and time of Confirm of the purchases the app holds and those the addon has not
+exported yet; the higher total when both hold it), the purchase waiting for the game's answer
+counts by its id with the most it may still cost, and the purchase being decided, not open
+yet, is added once by the most it may cost (budget 20g, 10g spent, a 10g purchase: confirmed
+once, 0g left). The addon never gives an id the app already holds (a restored or copied
+SavedVariables file sets its counter back); the same id imported with another content or
+time is a conflict: never acknowledged, and automatic purchases pause until you confirm in
+Prepared for addon that you checked it. What is left is
 never negative and never widened by a new export. Price Broker checks it at Ask price and
 again at Confirm. A shorter window set in the app frees nothing at once: the longer one
 applies until it has passed since the change; a game clock behind the newest purchase pauses
@@ -428,14 +436,20 @@ automatic purchases. Your own entries and crafting reagents never use the limit.
 installation</b>: two installations see each other's purchases only after an import and an
 export, so together they could spend twice the limit; automatic purchases are made only on
 the installation chosen in Buy, Buy list, Prepared for addon (none by default), and automatic
-purchases from two installations in one window, or a conflict of ids, pause them. <b>Gold
-incident</b>: gold that left a character without a record at login (the game may have closed
-before saving a purchase; at least 1g and 2 % of the gold; a purchase still open explains its
-own total) pauses automatic purchases until the window has passed or you confirm in Prepared
-for addon that it was no automatic purchase; logging in again does not start it again.
-<b>Audit</b>: every change of the installation, the limit or the window and every confirmed
-incident is written to an audit log with the value before and after; a change that makes more
-buying possible asks for a confirmation that shows both. History is never deleted.</p>
+purchases from two installations in one window pause them. A WTF folder copied to another
+computer keeps the same installation id: the limit holds only if one of them buys
+automatically. <b>Gold incident</b>: on the installation allowed to buy automatically with a
+limit above 0, gold that left a character without a record at login or /reload (the game may
+have closed before saving a purchase; at least 1g, whatever the character holds; a purchase
+of the same character still open explains its own total) pauses automatic purchases until the
+window has passed or you confirm in Prepared for addon that it was no automatic purchase;
+logging in again does not start it again, and a later gap needs its own confirmation.
+<b>Audit</b>: every change of the installation, the limit or the window, every confirmed
+incident and every checked conflict is written to an audit log with the value before and
+after; a change that makes more buying possible (a higher limit in Settings, an installation
+chosen, an incident or conflict confirmed) asks for a confirmation that shows both. History
+is never deleted. Your buy list shows the units bought for each entry and those of the same
+item bought in the 30 days before it was added.</p>
 <p><b>Buying in the game</b> (Broker Buy tab, Price Broker Forever 1.5.0): the buy list (the
 items you add with Add to the buy list, craft reagents and, only when turned on, automatic
 flips) reaches the addon with the

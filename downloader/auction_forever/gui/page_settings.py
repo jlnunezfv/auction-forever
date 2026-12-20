@@ -1162,10 +1162,22 @@ class SettingsPage(Page):
         save = self.shared.actions.get("save_config")
         if get is None or save is None:
             return False
-        cfg = self.values(get())
+        old_cfg = get()
+        cfg = self.values(old_cfg)
         problems = cfg.validate()
         if problems:
             self._show_message("Not saved: " + " ".join(problems), "Bad")
+            return False
+        # report 45 B2a (Q7): more automatic buying needs a before / after confirmation
+        from .. import autospend
+        raised = autospend.capacity_raised(old_cfg.analysis, cfg.analysis)
+        if raised and QMessageBox.question(
+                self, "Automatic spending limit",
+                f"Before: {raised[0]}\nAfter: {raised[1]}\n\nAutomatic flips will be able to"
+                " spend more (they stay locked until the product owner lifts the lock). The"
+                " change is written to the audit log. Save?") != QMessageBox.Yes:
+            self._show_message("Not saved: the higher automatic spending limit was not"
+                               " confirmed.", "Bad")
             return False
         error = save(cfg)
         if error:

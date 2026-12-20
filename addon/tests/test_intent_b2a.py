@@ -428,6 +428,21 @@ class ClockAndLimitTest(B2aCase):
         self.reload(later=7 * D)
         self.assertEqual(self.left(), 20 * G)
 
+    def test_the_24_h_window_starts_exactly_when_the_7_days_since_the_change_have_passed(self):
+        self.limit(windowH=168)
+        self.intent.Load()
+        self.spend["windowH"] = 24
+        self.reload(later=600)                     # the change is seen now
+        changed = self.now()
+        self.reload(later=5 * D)
+        self.pick()
+        self.bought(10)                            # 5 days after the change
+        self.reload(later=2 * D - 2 * H)           # 6 days 22 h after the change, bought 46 h ago
+        self.assertEqual(self.left(), 10 * G)      # still the 7-day window
+        self.reload(later=3 * H)                   # 7 days 1 h after the change
+        self.assertGreater(self.now(), changed + 7 * D)
+        self.assertEqual(self.left(), 20 * G)      # now 24 h: 49 h old, outside
+
     def test_24_h_to_7_days_applies_at_once(self):
         self.bought(10)
         self.spend["windowH"] = 168
@@ -494,6 +509,148 @@ class LogTest(B2aCase):
         ok, msg = self.ask(1)
         self.assertFalse(ok)
         self.assertEqual(self.refused()[-1], "autoAckBack")
+
+
+class ReviewFindingsTest(B2aCase):
+    """Independent review of PR 165 (P0-1, P0-2, P1-1..P1-4, P2)."""
+
+    def test_a_restored_file_never_reuses_an_id_nor_hides_a_purchase(self):
+        self.bought(10)
+        (row,) = self.log()
+        self.limit(buys=[{"id": row.id, "at": row.at, "total": row.total}])
+        self.lua.execute(f'PriceBrokerForever_AppData.buyAck = {{ ["{self.install}"] = "1" }}')
+        # the SavedVariables file is restored from before that purchase
+        self.lua.execute("local db = PriceBrokerForeverDB; db.buyOpenSeq = 0; db.buyLog = {};"
+                         " db.buyAckSeen = nil; db.intents = nil")
+        self.lua.execute(f"Mock.now = Mock.now + 60")
+        self.intent.Load()
+        self.bought(5)
+        ids = [r.id for r in self.log()]
+        self.assertEqual(ids, [f"{self.install}:2"])               # never :1 again
+        self.assertEqual(self.spent(), 15 * G)
+        self.pick()
+        self.assertFalse(self.ask(6)[0])
+
+    def test_the_same_id_at_another_time_counts_twice(self):
+        self.limit(buys=[{"id": "x:1", "at": NOW - 2 * H, "total": 10 * G},
+                         {"id": "x:1", "at": NOW - H, "total": 10 * G}])
+        self.assertEqual(self.spent(), 20 * G)
+
+    def test_the_app_and_the_addon_disagree_on_a_total_the_higher_counts(self):
+        self.bought(5)
+        (row,) = self.log()
+        self.limit(buys=[{"id": row.id, "at": row.at, "total": row.total - 3}])
+        self.assertEqual(self.spent(), 5 * G)
+
+    def test_a_crash_lost_purchase_on_a_rich_character_opens_an_incident(self):
+        self.intent.MoneyGap("Tester", -500 * G, 500000 * G)
+        self.assertEqual(self.db().autoIncident.amount, 500 * G)
+
+    def test_no_incident_where_no_automatic_purchase_can_be_made(self):
+        self.limit(install="another")
+        self.intent.MoneyGap("Tester", -500 * G, 1000 * G)
+        self.assertIsNone(self.db().autoIncident)
+        self.limit(install=self.install, cap=0)
+        self.intent.MoneyGap("Tester", -500 * G, 1000 * G)
+        self.assertIsNone(self.db().autoIncident)
+
+    def test_an_open_purchase_of_another_character_explains_nothing(self):
+        self.send(10)
+        self.intent.MoneyGap("Alt", -10 * G, 50 * G)
+        self.assertEqual(self.db().autoIncident.amount, 10 * G)
+
+    def test_a_second_gap_needs_its_own_acknowledgement(self):
+        self.intent.MoneyGap("Tester", -10 * G, 50 * G)
+        first = self.db().autoIncident.at
+        self.lua.execute("Mock.now = Mock.now + 600")
+        self.intent.MoneyGap("Tester", -5 * G, 50 * G)
+        self.limit(incidentAck=first)                              # acknowledged the first only
+        self.assertIsNotNone(self.intent.OpenIncident())
+        self.limit(incidentAck=self.db().autoIncident.last)
+        self.assertIsNone(self.intent.OpenIncident())
+
+    def test_two_expiries_still_carry_what_was_bought(self):
+        self.limit(cap=40 * G)
+        self.pick()
+        self.bought(30)
+        gone = "table.remove(PriceBrokerForever_AppData.shopping, 1)\n"
+        for _round in range(2):
+            for _ in range(8):
+                self.reload(later=D, app=gone)
+            self.assertTrue(self.db().intents["pve_horde:2589::resale"].expired)
+            self.reload(later=600)
+            self.assertEqual(self.remaining(self.pick()), 0)
+
+    def test_a_migrated_flip_count_survives_its_expiry(self):
+        self.lua.execute(f"""local db = PriceBrokerForeverDB; db.intents = nil
+            db.buyCount = {{ ["pve_horde:2589::flip"] = {{ n = 30, since = {NOW - D}, at = {NOW - H} }} }}""")
+        self.intent.Migrate()
+        self.assertEqual(self.db().intents["pve_horde:2589::resale"].lastBuy, NOW - H)
+        gone = "table.remove(PriceBrokerForever_AppData.shopping, 1)\n"
+        for _ in range(8):
+            self.reload(later=D, app=gone)
+        self.reload(later=600)
+        self.assertEqual(self.remaining(self.pick()), 0)
+
+    def list_entry(self, units, intent=None, added=None):
+        extra = (f', intentId = "{intent}"' if intent else "") + (f", added = {added}" if added else "")
+        return self.lua.eval(f'{{ market = "pve_horde", itemID = 2589, suffix = "", maxPrice = 12000,'
+                             f' units = {units}, source = "list"{extra} }}')
+
+    def test_an_entry_of_before_b2a_added_again_is_a_new_intent(self):
+        added = NOW - D
+        self.lua.execute(f"""local db = PriceBrokerForeverDB; db.intents = nil
+            db.buyCount = {{ ["pve_horde:2589::list"] = {{ n = 100, since = {added}, at = {NOW - H} }} }}""")
+        self.intent.Migrate()
+        self.assertEqual(self.remaining(self.list_entry(100, added=added)), 0)
+        # edited in the app (added kept), now with an intent id: the same intent
+        self.assertEqual(self.remaining(self.list_entry(100, "L1", added=added)), 0)
+
+    def test_an_entry_of_before_b2a_removed_and_added_again(self):
+        added = NOW - D
+        self.lua.execute(f"""local db = PriceBrokerForeverDB; db.intents = nil
+            db.buyCount = {{ ["pve_horde:2589::list"] = {{ n = 100, since = {added}, at = {NOW - H} }} }}""")
+        self.intent.Migrate()
+        self.assertEqual(self.remaining(self.list_entry(100, "L2", added=NOW - 60)), 100)
+
+    def test_a_closed_intent_id_never_opens_again_at_0(self):
+        self.buy.Count(self.list_entry(100, "L1"), 60)
+        self.assertEqual(self.remaining(self.list_entry(100, "L2")), 100)    # added again
+        self.assertEqual(self.remaining(self.list_entry(100, "L1")), 40)     # an older Data.lua
+
+    def test_the_log_pause_lifts_once_the_app_acknowledges(self):
+        self.intent.LOG_HARD = 2
+        for _ in range(3):
+            self.bought(1)
+        self.assertEqual(self.db().buyLogPressure, 3)
+        self.lua.execute(f'PriceBrokerForever_AppData.buyAck = {{ ["{self.install}"] = "1-3" }}')
+        self.intent.Load()
+        self.assertIsNone(self.db().buyLogPressure)
+        self.pick()
+        self.assertTrue(self.ask(1)[0])
+
+    def test_days_without_valid_data_are_not_counted_as_gone(self):
+        self.limit(cap=40 * G)
+        self.pick()
+        self.bought(30)
+        gone = "table.remove(PriceBrokerForever_AppData.shopping, 1)\n"
+        for _ in range(10):
+            self.reload(later=D, fresh=False, app=gone)
+        self.reload(later=D, app=gone)                             # first valid load without it
+        rec = self.db().intents["pve_horde:2589::resale"]
+        self.assertFalse(rec.expired)
+        for _ in range(7):
+            self.reload(later=D, app=gone)
+        self.assertTrue(self.db().intents["pve_horde:2589::resale"].expired)
+
+    def test_a_new_price_after_confirm_reserves_the_higher_total(self):
+        self.pick()
+        ok, msg = self.ask(10)
+        self.assertTrue(ok, msg)
+        ok, msg = self.buy.Confirm(self.buy)
+        self.assertTrue(ok, msg)
+        self.quote(G - 1000, 10)          # cheaper after Confirm: the reserve stays at the search's cost
+        self.assertEqual(self.left(), 10 * G)
 
 
 class StatusTest(B2aCase):

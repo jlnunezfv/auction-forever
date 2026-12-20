@@ -547,7 +547,7 @@ def _v34(conn: sqlite3.Connection) -> None:
 @step(35, "store each purchase of the Buy tab once by its id and each buy list entry's intent")
 def _v35(conn: sqlite3.Connection) -> None:
     """Report 45 B2a: additive only. my_buys (addon.db) gains buy_uid,
-    intent_id, auto and sent_at (NULL for every purchase imported before: they
+    intent_id, auto, sent_at and total (NULL for every purchase imported before: they
     keep their old key), with a unique index on (region, buy_uid) for the
     rows that have one; the old key (ix_my_buys_key) now applies to rows
     without an id only (ix_my_buys_key_noid), so two purchases with ids are
@@ -559,7 +559,8 @@ def _v35(conn: sqlite3.Connection) -> None:
     from .dbfiles import schema_of
 
     for table, cols in (("my_buys", (("buy_uid", "TEXT"), ("intent_id", "TEXT"),
-                                     ("auto", "INTEGER"), ("sent_at", "INTEGER"))),
+                                     ("auto", "INTEGER"), ("sent_at", "INTEGER"),
+                                     ("total", "INTEGER"))),
                         ("my_shopping", (("intent_id", "TEXT"),))):
         have = _columns(conn, table)
         if not have:

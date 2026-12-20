@@ -492,26 +492,34 @@ def import_broker(conn, db: dict, region: str, now: float | None = None) -> tupl
         buys.append((region, e.get("market"), str(e.get("character") or ""), bought_at, item,
                      str(e.get("suffix") or ""), qty, unit, "buy tab", _num(e.get("resell")),
                      buy_for, uid, str(e["intentId"]) if e.get("intentId") else None,
-                     1 if (uid and e.get("auto")) else (0 if uid else None), at if uid else None))
+                     1 if (uid and e.get("auto")) else (0 if uid else None), at if uid else None,
+                     _num(e.get("total")) if uid else None))
     if buys:
         from . import autospend
         with addon_tx(conn):  # addon.db only
-            fresh = []
+            fresh: list = []
+            batch: dict = {}
             for b in buys:
                 uid = b[11]
                 if uid:
-                    old = conn.execute("SELECT item_id, quantity, unit_price, suffix FROM my_buys"
-                                       " WHERE region=? AND buy_uid=?", (region, uid)).fetchone()
-                    if old:
-                        if tuple(old) != (b[4], b[6], b[7], b[5]):
+                    # content = item, units, price, suffix, auto, time of Confirm:
+                    # the same id at another time is a reused id (a restored file)
+                    content = (b[4], b[6], b[7], b[5], b[13], b[14])
+                    old = conn.execute("SELECT item_id, quantity, unit_price, suffix, auto,"
+                                       " sent_at FROM my_buys WHERE region=? AND buy_uid=?",
+                                       (region, uid)).fetchone()
+                    first = tuple(old) if old else batch.get(uid)
+                    if first is not None:
+                        if first != content:
                             autospend.record_conflict(conn, region, uid, now)
                         continue      # stored once by its id (a repeated or reordered import)
+                    batch[uid] = content
                 fresh.append(b)
             conn.executemany(
                 "INSERT OR IGNORE INTO my_buys (region, market, character, bought_at, item_id,"
                 " suffix, quantity, unit_price, source, paper, target_price, buy_for,"
-                " buy_uid, intent_id, auto, sent_at)"
-                " VALUES (?,?,?,?,?,?,?,?,?,0,?,?,?,?,?,?)", fresh)
+                " buy_uid, intent_id, auto, sent_at, total)"
+                " VALUES (?,?,?,?,?,?,?,?,?,0,?,?,?,?,?,?,?)", fresh)
             # purchases imported before PR 5 get what they were for (nothing else changes)
             conn.executemany(
                 "UPDATE my_buys SET buy_for = ? WHERE region=? AND character=? AND bought_at=?"

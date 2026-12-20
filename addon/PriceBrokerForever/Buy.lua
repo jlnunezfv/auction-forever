@@ -642,10 +642,12 @@ function Buy:Confirm()
         why = "The price went over your limit."
     elseif p.kind ~= "item" and time() - (p.at or 0) > Buy.QUOTE_MAX_AGE then
         why = string.format("The price was asked more than %d s ago: click Ask price again.", Buy.QUOTE_MAX_AGE)
-    elseif Buy.AutoBlocked(p.entry, nil, p.total, p.buyId) then
+    elseif Buy.AutoBlocked(p.entry, nil, math.max(p.total or 0, p.expected or 0)) then
         -- report 45 §18 lock first; review R-02: it may have aged since Ask price;
-        -- B2a: the spending limit with this purchase's total, never counted twice
-        why, whyCode = Buy.AutoBlocked(p.entry, nil, p.total, p.buyId)
+        -- B2a: the spending limit with the most this purchase may cost (a new
+        -- price after Confirm is refused above the search's cost, p.expected).
+        -- It is not open yet, so it is not in the spending it is checked against.
+        why, whyCode = Buy.AutoBlocked(p.entry, nil, math.max(p.total or 0, p.expected or 0))
     else
         local remaining = Buy.Remaining(p.entry)
         if remaining and p.quantity > remaining then
@@ -693,6 +695,9 @@ end
 -- /pbf buy failed after checking your bags and mail.
 function Buy.Open(p)
     local e = p.entry
+    if ns.Intent then
+        ns.Intent.SeqFloor()               -- B2a: never an id the app already holds
+    end
     ns.db.buyOpenSeq = (ns.db.buyOpenSeq or 0) + 1
     -- report 45 B2a: the purchase's id exists before the game answers, so an
     -- UNKNOWN purchase or one resolved by hand keeps it (and counts once)
@@ -704,7 +709,9 @@ function Buy.Open(p)
                       name = Buy.Name(e), resell = e.resell, source = e.source, market = e.market,
                       key = Buy.EntryKey(e), since = Buy.Since(e), quantity = p.quantity,
                       unitPrice = p.unitPrice, total = p.total, auctionID = p.auctionID,
-                      id = p.buyId, ik = p.ik, intentId = p.intentId, auto = p.auto }
+                      id = p.buyId, ik = p.ik, intentId = p.intentId, auto = p.auto,
+                      character = UnitName and UnitName("player") or nil,
+                      reserve = math.max(p.total or 0, p.expected or 0) }
     p.openAt = ns.db.buyOpen.at
 end
 
@@ -1297,7 +1304,11 @@ ns.RegisterEvent("AUCTION_HOUSE_SHOW_ERROR", function()
     local p = Answered("item")
     if p then
         Settled(p)
-        Buy.Count(p.entry, -p.quantity)
+        if p.ik and ns.Intent then
+            ns.Intent.GiveBack(p)          -- B2a: to the intent it was sent for
+        else
+            Buy.Count(p.entry, -p.quantity)
+        end
         Buy.Trace("failed", TraceOf(p))
         Buy.lastMessage = "The purchase failed (someone may have bought it first, or not enough gold)."
         Buy:Refresh()
@@ -1325,6 +1336,10 @@ ns.RegisterEvent("COMMODITY_PRICE_UPDATED", function(_, unitPrice, totalPrice)
     end
     local before, again = p.total, p.state ~= "quoting"
     p.unitPrice, p.total = unitPrice, totalPrice
+    local o = ns.db and ns.db.buyOpen
+    if p.state == "buying" and o and o.id and o.id == p.buyId then
+        o.total = math.max(o.total or 0, totalPrice)   -- B2a: the open purchase reserves the higher
+    end
     Buy.Trace(again and "requote" or "quote", TraceOf(p, { before = before, state = p.state }))
     local why
     if unitPrice > p.entry.maxPrice or totalPrice > p.entry.maxPrice * p.quantity then

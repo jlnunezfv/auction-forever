@@ -628,7 +628,10 @@ PARAMS: tuple[Param, ...] = (
           " gold that left a character without a record count too. 0 (the default) = no"
           " automatic purchase. Your own entries and crafting reagents never use it. Price"
           " Broker checks it at Ask price and again at Confirm; automatic purchases are"
-          " made only on the installation chosen in Buy, Buy list, Prepared for addon."
+          " made only on the installation chosen in Buy, Buy list, Prepared for addon (a"
+          " WTF folder copied to another computer keeps the same installation id: the"
+          " limit holds only if one of them buys automatically). A higher limit asks for"
+          " a confirmation."
           " Every change is written to the audit log.",
           ((AS, "CAP", 1),)),
     Param("flip_auto_spend_window", "flip", "Automatic flips: spending window", 1, "days", 1,

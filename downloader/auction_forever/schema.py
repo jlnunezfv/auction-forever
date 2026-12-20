@@ -1259,11 +1259,13 @@ CREATE TABLE IF NOT EXISTS my_buys (
                                   -- flip / craft / list; NULL = not known (older imports)
     -- report 45 B2a (autospend.py): the purchase's id "<install>:<seq>" given by
     -- Price Broker at Confirm (NULL before B2a; unique per region when set),
-    -- the buy intent it counted for, 1 = an automatic flip, the time of Confirm
+    -- the buy intent it counted for, 1 = an automatic flip, the time of Confirm,
+    -- the total paid as the addon recorded it (quantity x unit_price may round)
     buy_uid     TEXT,
     intent_id   TEXT,
     auto        INTEGER,
-    sent_at     INTEGER
+    sent_at     INTEGER,
+    total       INTEGER
 );
 -- Unique keys (autospend.ensure_schema, report 45 B2a): a purchase with an id
 -- by (region, buy_uid); one without (imported before B2a, typed by hand,

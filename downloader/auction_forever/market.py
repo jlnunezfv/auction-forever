@@ -843,6 +843,16 @@ class WatchlistStore:
         return bool(statements) and self._list_write(statements, "the installation for"
                                                      " automatic purchases")
 
+    def check_auto_conflicts(self, region: str, confirmed: bool = False) -> bool:
+        """Purchase ids in conflict checked: automatic purchases may resume."""
+        from . import autospend, background
+        conn = dbfiles.connect(self.db_path, timeout=background.WINDOW_WRITE_SECONDS)
+        try:
+            statements = autospend.conflicts_checked_change(conn, region, confirmed)
+        finally:
+            conn.close()
+        return bool(statements) and self._list_write(statements, "checked purchase conflicts")
+
     def note_auto_spend(self, region: str) -> bool:
         """Q7: a change of the limit or window (Settings saved) goes to the audit
         log. Busy: tried again at the next save or start."""

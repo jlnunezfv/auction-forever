@@ -284,8 +284,10 @@ class PortfolioPage(Page):
         self.spend_install = QPushButton("Installation for automatic purchases...")
         self.spend_install.setToolTip(
             "Automatic purchases are made only on the one installation chosen here: two"
-            " installations could not share the spending limit strictly. None = no automatic"
-            " purchase. Every change is written to the audit log.")
+            " installations could not share the spending limit strictly. A WTF folder copied"
+            " to another computer keeps the same installation id: do not buy automatically"
+            " from both. None = no automatic purchase. Every change is written to the audit"
+            " log.")
         self.spend_install.clicked.connect(self._choose_install)
         self.spend_incident = QPushButton("Gold checked: no automatic purchase lost...")
         self.spend_incident.setToolTip(
@@ -293,8 +295,15 @@ class PortfolioPage(Page):
             " purchase): automatic purchases are paused until the window has passed. Confirm"
             " here once you checked that it was no automatic purchase.")
         self.spend_incident.clicked.connect(self._ack_incident)
+        self.spend_conflicts = QPushButton("Purchase conflicts checked...")
+        self.spend_conflicts.setToolTip(
+            "A purchase id came from the game twice with different content (a restored or"
+            " copied SavedVariables file): automatic purchases are paused. Confirm once you"
+            " checked your purchases; the ids stay on record and unacknowledged.")
+        self.spend_conflicts.clicked.connect(self._check_conflicts)
         bar.addWidget(self.spend_install)
         bar.addWidget(self.spend_incident)
+        bar.addWidget(self.spend_conflicts)
         bar.addStretch(1)
         lay.addLayout(bar)
         self._spend: dict = {}
@@ -438,7 +447,9 @@ class PortfolioPage(Page):
         self._spend = prepared.get("spend") or {}
         self.spend_info.setText(self._spend.get("summary") or "")
         inc = self._spend.get("incident")
-        self.spend_incident.setEnabled(bool(inc and not inc.get("acknowledged")))
+        self.spend_incident.setEnabled(bool(inc and not inc.get("acknowledged")
+                                            and not inc.get("over")))
+        self.spend_conflicts.setEnabled(bool(self._spend.get("conflicts")))
 
     # -- automatic spending limit (report 45 B2a) -------------------------------
     def _choose_install(self) -> None:
@@ -463,6 +474,20 @@ class PortfolioPage(Page):
                                  " spending limit (Settings, Flipping). Allow?"):
                 return
             self.shared.store.set_auto_install(self.data.region, before, install, confirmed=True)
+        self.refresh()
+
+    def _check_conflicts(self) -> None:
+        from .. import autospend
+        try:
+            self.shared.store.check_auto_conflicts(self.data.region)
+        except autospend.NeedsConfirmation as ask:
+            ids = ", ".join(self._spend.get("conflicts") or [])
+            if not self._confirm("Purchase conflicts checked",
+                                 f"Purchase ids in conflict: {ids}\n\nBefore: {ask.before}"
+                                 f"\nAfter: {ask.after}\n\nConfirm only if you checked these"
+                                 " purchases in the game (bags, mail) and in Purchases."):
+                return
+            self.shared.store.check_auto_conflicts(self.data.region, confirmed=True)
         self.refresh()
 
     def _ack_incident(self) -> None:
