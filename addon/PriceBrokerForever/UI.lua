@@ -1617,7 +1617,7 @@ end
 function UI:RefreshPostTone()
     local item = self.selected
     local tone = nil
-    if item then
+    if item and not self.liveCheck then
         local app = ns.Data:App()
         tone = UI.PostTone(item.entry, self.waitSuggested, app and app.timingHours, nil, UI.LiveAuctions(item))
     end
@@ -1627,7 +1627,8 @@ function UI:RefreshPostTone()
     local tips = {}
     -- Post needs a price: with none (a Wait suggestion leaves the price
     -- empty) the button says so instead of looking like a Post you cannot click.
-    local missing = item and UI.PostBlocker(self.d.money:Get(), tonumber(self.d.qty:GetText()) or 0, ns.ahOpen)
+    local missing = item and UI.PostBlocker(self.d.money:Get(), tonumber(self.d.qty:GetText()) or 0, ns.ahOpen,
+        self.liveCheck)
     if missing then
         b:SetText(missing.text)
         tips[#tips + 1] = missing.tip
@@ -1722,6 +1723,10 @@ function UI:RefreshDecision()
         self.d.decision:SetText("")
         return
     end
+    if self.liveCheck then
+        self.d.decision:SetText(UI.LIVE_CHECK_DECISION[self.liveCheck])
+        return
+    end
     local app = ns.Data:App()
     -- 10G.2-F1 (review P1-111): the box shows what the add-on recommends,
     -- with the Settings duration (Auto = the app's advice): the duration,
@@ -1741,8 +1746,11 @@ function UI:RefreshDecision()
 end
 
 -- Why Post cannot be clicked now ({ text, tip }), or nil when it can.
-function UI.PostBlocker(price, quantity, ahOpen)
-    if not price then
+function UI.PostBlocker(price, quantity, ahOpen, liveCheck)
+    if not price and liveCheck == "pending" then
+        return { text = "Checking...", tip = "Checking the live market: no automatic price until the"
+            .. " auctions are read. You can type a price to post anyway." }
+    elseif not price then
         return { text = "Type a price", tip = "No price yet: type a unit price (or click Last price)"
             .. " to post. A Wait suggestion leaves the price empty on purpose." }
     elseif quantity <= 0 then
@@ -1810,7 +1818,9 @@ function UI.SuggestContext(item, quantity)
              market = market, cut = ns.Data.Cut(market) }
 end
 
-function UI:ApplySuggestion()
+-- keepPrice (review R-01): the live search answered while you had typed a
+-- price: show the definitive recommendation but leave your price as it is.
+function UI:ApplySuggestion(keepPrice)
     local item = self.selected
     if not item then
         return
@@ -1827,6 +1837,15 @@ function UI:ApplySuggestion()
     local q = self.selectedQueue and self.selectedQueue.entry
     if q and q.price and q.price > 0 then
         price, reason = ns.RoundPrice(q.price), "the price you set in the app's sell queue"
+    end
+    -- review R-01: an original flip target that is not supported now needs the
+    -- live auctions; until they answer there is no automatic price at all
+    -- (not even an old sell queue price), only "Checking live market..."
+    local searchState = search and search.item and search.item.key == item.key and search.state or nil
+    self.liveCheck = ns.Data.LiveCheck(flip, flipCheck, ns.settings, searchState)
+    if self.liveCheck then
+        price, estimate = nil, nil
+        reason = ns.Data.LiveCheckReason(self.liveCheck, flip, flipCheck)
     end
     self.suggested = price
     self.waitSuggested = price == nil and type(reason) == "string" and reason:find("^Wait") ~= nil
@@ -1850,12 +1869,23 @@ function UI:ApplySuggestion()
         ns.Journal.Evaluated(item, price, nil, kind, self.journalRec)
     end
     self.waitEstimate = self.waitSuggested and estimate or nil
-    self:SetPrice(price, reason, false)
-    if not price then
-        self.d.reason:SetText("Why: " .. tostring(reason))
+    if keepPrice then
+        self.d.reason:SetText(price and ("Why: " .. reason .. ".") or ("Why: " .. tostring(reason)))
+        self:RefreshTotals()
+    else
+        self:SetPrice(price, reason, false)
+        if not price then
+            self.d.reason:SetText("Why: " .. tostring(reason))
+        end
     end
     self:RefreshPostTone()
 end
+
+-- The decision line while no automatic price is offered (review R-01).
+UI.LIVE_CHECK_DECISION = {
+    pending = "Checking live market...",
+    failed = "Live market not checked: no automatic price. Type a price to post anyway.",
+}
 
 -- The auction duration index this post uses: the one chosen in the post
 -- box (2.9.0), else the Settings one (Auto = the app's advice).
@@ -1920,7 +1950,10 @@ function UI.VsSuggestion(price, suggested, wait, source)
         return price and ("Your price: the recommendation is WAIT.") or "The recommendation is WAIT: no price."
     end
     if not suggested then
-        return price and "Your price: no suggestion to compare." or "No suggested price."
+        -- a price you chose with a button (e.g. Flip price) is named even
+        -- when there is no suggestion yet (review R-01: checking live market)
+        return price and ((source and ("From " .. source) or "Your price") .. ": no suggestion to compare.")
+            or "No suggested price."
     end
     if not price then
         return "Suggested " .. ns.MoneyString(suggested) .. "."
@@ -2221,6 +2254,8 @@ function UI:RefreshAuctions()
         self.d.state:SetText(#s.auctions == 0 and "none on sale" or (n .. " on sale"))
     elseif s.state == "waiting" then
         self.d.state:SetText("waiting for the server...")
+    elseif s.state == "timeout" then
+        self.d.state:SetText("no answer: click Refresh")
     else
         self.d.state:SetText("searching...")
     end
@@ -2231,6 +2266,7 @@ function UI:SelectItem(item, queueRow)
     self.selected = item
     self.selectedQueue = item and queueRow or nil
     self.priceEdited = false
+    self.liveCheck = nil
     self.durationOverride = nil
     self.qtyFor = nil
     if item then
@@ -2741,6 +2777,9 @@ ns.On("SEARCH_UPDATED", function()
         UI:RefreshAuctions()
         if not UI.priceEdited then
             UI:ApplySuggestion()
+        elseif UI.liveCheck then
+            -- review R-01: the definitive recommendation, your typed price kept
+            UI:ApplySuggestion(true)
         end
     end
 end)

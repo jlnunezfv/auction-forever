@@ -806,6 +806,51 @@ function Data.Suggest(entry, auctions, settings, flipPrice, flipFrom, craft, now
     return price, reason, estimate, plan
 end
 
+-- Review R-01 (PO 20-12): an item with a flip's original target that is not
+-- supported now (not selling recently, or it cannot be checked) gets its
+-- price from the live auctions (the Smart fallback: the cheapest auction,
+-- the floor, Wait). Until that search has answered, the app's price alone
+-- could be close to the target just discarded (Earthroot: target 146c,
+-- app price 145c, floor 82c, cheapest auction 50c -> Wait). So no automatic
+-- price is offered while the search runs ("pending") or when it gave no
+-- answer ("failed"); a price you type is still yours to post.
+-- Only for items with an original target (other items keep today's
+-- behaviour), in the Flip, Smart and Undercut price modes: Undercut also
+-- needs the live auctions and, before they answer, would fall back to the
+-- app's price as if there were "no other auctions" (independent review
+-- P1-1). Not in the App mode: posting at the app's price without reading
+-- the auction house is what that mode is for, chosen by you in Settings.
+-- searchState: the state of the live search of this item ("done",
+-- "waiting", "searching", "timeout", or nil when there is none).
+-- Returns nil (no live check needed), "pending" or "failed".
+function Data.LiveCheck(flipPrice, flipCheck, settings, searchState)
+    if not flipPrice or (flipCheck and flipCheck.ok) then
+        return nil
+    end
+    local mode = settings and settings.priceMode or "smart"
+    if mode == "app" then
+        return nil
+    end
+    if searchState == "done" then
+        return nil
+    end
+    if searchState == "waiting" or searchState == "searching" then
+        return "pending"
+    end
+    return "failed"
+end
+
+Data.LIVE_CHECK_TEXT = {
+    pending = "Checking live market...",
+    failed = "Could not check the live market: the auction house gave no answer or was not searched."
+        .. " Type a price to post anyway, or click Refresh",
+}
+
+-- The reason shown while no automatic price is offered (Data.LiveCheck).
+function Data.LiveCheckReason(live, flipPrice, flipCheck)
+    return Data.LIVE_CHECK_TEXT[live] .. "; " .. Data.FlipTargetNote(flipPrice, flipCheck)
+end
+
 function Data.SuggestPrice(entry, auctions, settings, flipPrice, flipFrom, craft, now, gear)
     local hours = settings.sellWithin or 8
     local app = Data.App and ns.Data:App() or nil

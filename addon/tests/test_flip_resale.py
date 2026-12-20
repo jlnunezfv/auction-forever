@@ -70,6 +70,11 @@ class FlipResaleCase(tpb.BrokerTestCase):
         tpb.FlowTest.select(type("S", (), {"ui": ui})(), "Linen Cloth")
         return ui
 
+    def live(self, price=1200):
+        """The live auctions of Linen Cloth answer: 50 at 1200c, so the Smart
+        fallback (commodity wall rule) is just under them, 1199c."""
+        self.lua.execute(tpb_live(2589, price))
+
     def last_record(self):
         """The newest decision record as {field: value}."""
         db = self.lua.globals().PriceBrokerForeverDB
@@ -159,14 +164,16 @@ class FlipModeTest(FlipResaleCase):
         self.lua.execute(evidence("low_volume"))
         self.flip_mode()
         ui = self.select_linen()
-        self.assertEqual(ui.d.money.Get(ui.d.money), 1000)            # the app's 8 h price
+        self.live()                                                    # review R-01
+        self.assertEqual(ui.d.money.Get(ui.d.money), 1199)            # the Smart price
         self.assertIn("original target of the flip (M(1350)) not used: not selling recently",
                       ui.d.reason.text)
 
     def test_without_evidence_the_reason_says_it_cannot_be_checked(self):
         self.flip_mode()
         ui = self.select_linen()
-        self.assertEqual(ui.d.money.Get(ui.d.money), 1000)
+        self.live()                                                    # review R-01
+        self.assertEqual(ui.d.money.Get(ui.d.money), 1199)
         self.assertIn("not used: cannot be checked", ui.d.reason.text)
 
     def test_fallback_keeps_the_floor_wait(self):
@@ -232,12 +239,13 @@ class FlipScreenTest(FlipResaleCase):
     def test_button_stays_available_and_names_the_original_target(self):
         self.lua.execute(evidence("low_volume"))
         ui = self.select_linen()
+        self.live()                                                    # review R-01
         self.assertTrue(ui.d.flipButton.enabled)
         ui.d.flipButton.Click(ui.d.flipButton)
         self.assertEqual(ui.d.money.Get(ui.d.money), 1350)
         self.assertIn("From the original target of the flip (bought in Broker Buy; not selling recently)",
                       ui.d.vsApp.text)
-        self.assertIn("vs the suggestion M(1000)", ui.d.vsApp.text)
+        self.assertIn("vs the suggestion M(1199)", ui.d.vsApp.text)
 
 
 class FlipJournalTest(FlipResaleCase):
@@ -259,17 +267,20 @@ class FlipJournalTest(FlipResaleCase):
     def test_unsupported_target_records_the_current_recommendation(self):
         self.lua.execute(evidence("low_volume"))
         self.flip_mode()
-        r = self.post(self.select_linen())
-        self.assertEqual((r["a"], r["rp"], r["ap"]), ("POST", "1000", "1000"))
+        ui = self.select_linen()
+        self.live()                                                    # review R-01
+        r = self.post(ui)
+        self.assertEqual((r["a"], r["rp"], r["ap"]), ("POST", "1199", "1199"))
         self.assertIn("FLIP_TARGET_UNSUPPORTED", r["rc"])
         self.assertNotIn("FLIP_RESALE", r["rc"])
 
     def test_manual_original_target_is_a_recorded_intervention(self):
         self.lua.execute(evidence("low_volume"))
         ui = self.select_linen()
+        self.live()                                                    # review R-01
         ui.d.flipButton.Click(ui.d.flipButton)
         r = self.post(ui)
-        self.assertEqual((r["a"], r["rp"], r["ap"]), ("OVERRIDE", "1000", "1350"))
+        self.assertEqual((r["a"], r["rp"], r["ap"]), ("OVERRIDE", "1199", "1350"))
         codes = r["rc"].split(",")
         self.assertIn("USER_PRICE", codes)
         self.assertIn("USER_FLIP_TARGET", codes)
