@@ -37,3 +37,37 @@ Este documento prevalece sobre las propuestas de los documentos 00–19 donde di
 - Implementar el registro de uso.
 - Modificar algoritmos económicos.
 - El resto de la fase 2.
+
+---
+
+# Decisiones del PO del 21-12-2026
+
+## Prototipo v2.3.1 (19:27 UTC)
+
+**Lo que aprueba el PO:**
+- El diseño de la v2.3.1 como **referencia para la futura implementación** de la nueva UX. La iteración del prototipo queda cerrada.
+- La prioridad de **Recover** sobre las oportunidades de venta cuando falla la sincronización, incluido el desplazamiento adicional de hasta 361 px en ventanas pequeñas. Era el riesgo residual 2 de [RESULTADOS_PRUEBAS_V2_3_1](maquetas/v2_3_1/RESULTADOS_PRUEBAS_V2_3_1.md).
+- Pasar al diseño técnico y al plan de implementación sobre la app PySide6: [25_PLAN_IMPLEMENTACION.md](25_PLAN_IMPLEMENTACION.md) y [26_MAPA_FUNCIONES.md](26_MAPA_FUNCIONES.md).
+
+**Lo que sigue sin autorizar:**
+- implementar en producción;
+- hacer merge;
+- modificar datos o configuración.
+
+Se conservan todas las versiones del prototipo (v1, v2, v2.1, v2.2, v2.3 y v2.3.1). Los flips automáticos siguen bloqueados.
+
+## Observación del segundo asesor: «loaded: unknown» (pendiente de decisión D-06)
+
+**La observación:** cuando Data.lua está escrito pero no hay confirmación de que el juego lo haya cargado («loaded: unknown»), la interfaz debe distinguir claramente esa situación de una sincronización confirmada. Pide estudiar si conviene sustituir la recomendación directa de publicar por una indicación de comprobar la cola en AF-Sell, sin introducir un bloqueo permanente cuando no exista recibo.
+
+**Estudio:** está en [25](25_PLAN_IMPLEMENTACION.md) §3.4.
+
+**Propuesta:**
+1. Un chip propio «Written HH:MM · load not confirmed», con icono «?». El verde queda reservado para un recibo del addon.
+2. El texto de la acción pasa a «Check in AF-Sell, then post: 200 Mageweave Cloth · expected 2g 36s each», manteniendo «Open Sell queue». La acción sigue en la lista; no pasa a «Postponed».
+3. No hay bloqueo: hoy no existe recibo por lista (PR D sin autorizar), así que bloquear sería permanente.
+4. El verbo directo vuelve con el recibo (PR D), o, si el jugador marca «Checked in game», hasta la siguiente escritura. Esa marca nunca pone el chip en verde.
+6. «/reload pending» tampoco bloquea para siempre: pasa a «loaded: unknown» con la primera de estas señales: registro de carga del addon posterior a la escritura, botón «I typed /reload» o 30 minutos.
+5. El mismo texto aparece en la barra superior, en Today, en Sell queue y en Data › Status, con una prueba que lo compara.
+
+Se implementa en N-12 y N-20, sin otra iteración del prototipo. **Pendiente de la decisión D-06 del PO.**

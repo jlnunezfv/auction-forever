@@ -1,5 +1,7 @@
 # 17. Hoja de ruta
 
+> **Sustituida (21-12-2026):** la fase 0 de este documento ya está en `main` (#164). Las fases 1–4 se sustituyen por el plan de implementación [25_PLAN_IMPLEMENTACION.md](25_PLAN_IMPLEMENTACION.md), sobre el diseño aprobado v2.3.1. Este documento se conserva como histórico.
+
 Nada de esto se implementa sin la aprobación explícita del PO. Los esfuerzos (S/M/L) son estimaciones del equipo de auditoría. Las decisiones del PO del [informe 45](../45_INTEGRIDAD_DECISIONES/45_INTEGRIDAD_DECISIONES_ECONOMICAS.md) §16 prevalecen sobre este documento. Revisado el 20-12-2026 tras la [revisión independiente](19_REVISION_INDEPENDIENTE.md) §3.5 y §4.1.
 
 ## Fase 0: seguridad económica (ya implementada como PR borrador)
