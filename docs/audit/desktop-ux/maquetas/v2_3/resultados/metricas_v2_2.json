@@ -1,0 +1,691 @@
+{
+ "label": "v2.2",
+ "at": "2026-12-21T06:08:15.540Z",
+ "rows": [
+  {
+   "res": "1280x720",
+   "zoom": 100,
+   "task": "1 Today: sync, risk, next action",
+   "steps": 0,
+   "errors": [],
+   "scroll": 747,
+   "ok": false
+  },
+  {
+   "res": "1280x720",
+   "zoom": 100,
+   "task": "2 Accept Arthas' Tears → Shopping list",
+   "steps": 4,
+   "errors": [
+    "Arthas' Tears rows: 0",
+    "sync stage null"
+   ],
+   "scroll": null,
+   "ok": false
+  },
+  {
+   "res": "1280x720",
+   "zoom": 100,
+   "task": "3 Today → Queue (Khadgar's Whisker) → Sell queue",
+   "steps": 2,
+   "errors": [
+    "queue entries: 0"
+   ],
+   "scroll": 70,
+   "ok": false
+  },
+  {
+   "res": "1280x720",
+   "zoom": 100,
+   "task": "4 Wild Steelbloom: 60 bought before",
+   "steps": 1,
+   "errors": [
+    "cannot click All columns",
+    "60 not visible"
+   ],
+   "scroll": 0,
+   "ok": false
+  },
+  {
+   "res": "1280x720",
+   "zoom": 100,
+   "task": "5 Partial buys 220/140/80",
+   "steps": 1,
+   "errors": [],
+   "scroll": 0,
+   "ok": true
+  },
+  {
+   "res": "1280x720",
+   "zoom": 100,
+   "task": "6 Earthroot: Today → sheet → Sell queue, WAIT kept",
+   "steps": 9,
+   "errors": [
+    "Ctrl+K did not open the sheet"
+   ],
+   "scroll": 0,
+   "ok": false
+  },
+  {
+   "res": "1280x720",
+   "zoom": 100,
+   "task": "7 B2a: choose installation, limit stays 0g",
+   "steps": 3,
+   "errors": [
+    "no separate installation choice",
+    "limit null"
+   ],
+   "scroll": 128,
+   "ok": false
+  },
+  {
+   "res": "1280x720",
+   "zoom": 125,
+   "task": "1 Today: sync, risk, next action",
+   "steps": 0,
+   "errors": [],
+   "scroll": 994,
+   "ok": false
+  },
+  {
+   "res": "1280x720",
+   "zoom": 125,
+   "task": "2 Accept Arthas' Tears → Shopping list",
+   "steps": 4,
+   "errors": [
+    "Arthas' Tears rows: 0",
+    "sync stage null"
+   ],
+   "scroll": null,
+   "ok": false
+  },
+  {
+   "res": "1280x720",
+   "zoom": 125,
+   "task": "3 Today → Queue (Khadgar's Whisker) → Sell queue",
+   "steps": 2,
+   "errors": [
+    "queue entries: 0"
+   ],
+   "scroll": 317,
+   "ok": false
+  },
+  {
+   "res": "1280x720",
+   "zoom": 125,
+   "task": "4 Wild Steelbloom: 60 bought before",
+   "steps": 1,
+   "errors": [
+    "cannot click All columns",
+    "60 not visible"
+   ],
+   "scroll": 0,
+   "ok": false
+  },
+  {
+   "res": "1280x720",
+   "zoom": 125,
+   "task": "5 Partial buys 220/140/80",
+   "steps": 1,
+   "errors": [],
+   "scroll": 0,
+   "ok": true
+  },
+  {
+   "res": "1280x720",
+   "zoom": 125,
+   "task": "6 Earthroot: Today → sheet → Sell queue, WAIT kept",
+   "steps": 9,
+   "errors": [
+    "Ctrl+K did not open the sheet"
+   ],
+   "scroll": 0,
+   "ok": false
+  },
+  {
+   "res": "1280x720",
+   "zoom": 125,
+   "task": "7 B2a: choose installation, limit stays 0g",
+   "steps": 3,
+   "errors": [
+    "no separate installation choice",
+    "limit null"
+   ],
+   "scroll": 296,
+   "ok": false
+  },
+  {
+   "res": "1280x720",
+   "zoom": 150,
+   "task": "1 Today: sync, risk, next action",
+   "steps": 0,
+   "errors": [],
+   "scroll": 1106,
+   "ok": false
+  },
+  {
+   "res": "1280x720",
+   "zoom": 150,
+   "task": "2 Accept Arthas' Tears → Shopping list",
+   "steps": 4,
+   "errors": [
+    "Arthas' Tears rows: 0",
+    "sync stage null"
+   ],
+   "scroll": null,
+   "ok": false
+  },
+  {
+   "res": "1280x720",
+   "zoom": 150,
+   "task": "3 Today → Queue (Khadgar's Whisker) → Sell queue",
+   "steps": 2,
+   "errors": [
+    "queue entries: 0"
+   ],
+   "scroll": 429,
+   "ok": false
+  },
+  {
+   "res": "1280x720",
+   "zoom": 150,
+   "task": "4 Wild Steelbloom: 60 bought before",
+   "steps": 1,
+   "errors": [
+    "cannot click All columns",
+    "60 not visible"
+   ],
+   "scroll": 0,
+   "ok": false
+  },
+  {
+   "res": "1280x720",
+   "zoom": 150,
+   "task": "5 Partial buys 220/140/80",
+   "steps": 1,
+   "errors": [],
+   "scroll": 0,
+   "ok": true
+  },
+  {
+   "res": "1280x720",
+   "zoom": 150,
+   "task": "6 Earthroot: Today → sheet → Sell queue, WAIT kept",
+   "steps": 9,
+   "errors": [
+    "Ctrl+K did not open the sheet"
+   ],
+   "scroll": 0,
+   "ok": false
+  },
+  {
+   "res": "1280x720",
+   "zoom": 150,
+   "task": "7 B2a: choose installation, limit stays 0g",
+   "steps": 3,
+   "errors": [
+    "no separate installation choice",
+    "limit null"
+   ],
+   "scroll": 425,
+   "ok": false
+  },
+  {
+   "res": "1366x768",
+   "zoom": 100,
+   "task": "1 Today: sync, risk, next action",
+   "steps": 0,
+   "errors": [],
+   "scroll": 629,
+   "ok": false
+  },
+  {
+   "res": "1366x768",
+   "zoom": 100,
+   "task": "2 Accept Arthas' Tears → Shopping list",
+   "steps": 4,
+   "errors": [
+    "Arthas' Tears rows: 0",
+    "sync stage null"
+   ],
+   "scroll": null,
+   "ok": false
+  },
+  {
+   "res": "1366x768",
+   "zoom": 100,
+   "task": "3 Today → Queue (Khadgar's Whisker) → Sell queue",
+   "steps": 2,
+   "errors": [
+    "queue entries: 0"
+   ],
+   "scroll": 0,
+   "ok": false
+  },
+  {
+   "res": "1366x768",
+   "zoom": 100,
+   "task": "4 Wild Steelbloom: 60 bought before",
+   "steps": 1,
+   "errors": [
+    "cannot click All columns",
+    "60 not visible"
+   ],
+   "scroll": 0,
+   "ok": false
+  },
+  {
+   "res": "1366x768",
+   "zoom": 100,
+   "task": "5 Partial buys 220/140/80",
+   "steps": 1,
+   "errors": [],
+   "scroll": 0,
+   "ok": true
+  },
+  {
+   "res": "1366x768",
+   "zoom": 100,
+   "task": "6 Earthroot: Today → sheet → Sell queue, WAIT kept",
+   "steps": 9,
+   "errors": [
+    "Ctrl+K did not open the sheet"
+   ],
+   "scroll": 0,
+   "ok": false
+  },
+  {
+   "res": "1366x768",
+   "zoom": 100,
+   "task": "7 B2a: choose installation, limit stays 0g",
+   "steps": 3,
+   "errors": [
+    "no separate installation choice",
+    "limit null"
+   ],
+   "scroll": 80,
+   "ok": false
+  },
+  {
+   "res": "1366x768",
+   "zoom": 125,
+   "task": "1 Today: sync, risk, next action",
+   "steps": 0,
+   "errors": [],
+   "scroll": 956,
+   "ok": false
+  },
+  {
+   "res": "1366x768",
+   "zoom": 125,
+   "task": "2 Accept Arthas' Tears → Shopping list",
+   "steps": 4,
+   "errors": [
+    "Arthas' Tears rows: 0",
+    "sync stage null"
+   ],
+   "scroll": null,
+   "ok": false
+  },
+  {
+   "res": "1366x768",
+   "zoom": 125,
+   "task": "3 Today → Queue (Khadgar's Whisker) → Sell queue",
+   "steps": 2,
+   "errors": [
+    "queue entries: 0"
+   ],
+   "scroll": 279,
+   "ok": false
+  },
+  {
+   "res": "1366x768",
+   "zoom": 125,
+   "task": "4 Wild Steelbloom: 60 bought before",
+   "steps": 1,
+   "errors": [
+    "cannot click All columns",
+    "60 not visible"
+   ],
+   "scroll": 0,
+   "ok": false
+  },
+  {
+   "res": "1366x768",
+   "zoom": 125,
+   "task": "5 Partial buys 220/140/80",
+   "steps": 1,
+   "errors": [],
+   "scroll": 0,
+   "ok": true
+  },
+  {
+   "res": "1366x768",
+   "zoom": 125,
+   "task": "6 Earthroot: Today → sheet → Sell queue, WAIT kept",
+   "steps": 9,
+   "errors": [
+    "Ctrl+K did not open the sheet"
+   ],
+   "scroll": 0,
+   "ok": false
+  },
+  {
+   "res": "1366x768",
+   "zoom": 125,
+   "task": "7 B2a: choose installation, limit stays 0g",
+   "steps": 3,
+   "errors": [
+    "no separate installation choice",
+    "limit null"
+   ],
+   "scroll": 258,
+   "ok": false
+  },
+  {
+   "res": "1366x768",
+   "zoom": 150,
+   "task": "1 Today: sync, risk, next action",
+   "steps": 0,
+   "errors": [],
+   "scroll": 1074,
+   "ok": false
+  },
+  {
+   "res": "1366x768",
+   "zoom": 150,
+   "task": "2 Accept Arthas' Tears → Shopping list",
+   "steps": 4,
+   "errors": [
+    "Arthas' Tears rows: 0",
+    "sync stage null"
+   ],
+   "scroll": null,
+   "ok": false
+  },
+  {
+   "res": "1366x768",
+   "zoom": 150,
+   "task": "3 Today → Queue (Khadgar's Whisker) → Sell queue",
+   "steps": 2,
+   "errors": [
+    "queue entries: 0"
+   ],
+   "scroll": 397,
+   "ok": false
+  },
+  {
+   "res": "1366x768",
+   "zoom": 150,
+   "task": "4 Wild Steelbloom: 60 bought before",
+   "steps": 1,
+   "errors": [
+    "cannot click All columns",
+    "60 not visible"
+   ],
+   "scroll": 0,
+   "ok": false
+  },
+  {
+   "res": "1366x768",
+   "zoom": 150,
+   "task": "5 Partial buys 220/140/80",
+   "steps": 1,
+   "errors": [],
+   "scroll": 0,
+   "ok": true
+  },
+  {
+   "res": "1366x768",
+   "zoom": 150,
+   "task": "6 Earthroot: Today → sheet → Sell queue, WAIT kept",
+   "steps": 9,
+   "errors": [
+    "Ctrl+K did not open the sheet"
+   ],
+   "scroll": 0,
+   "ok": false
+  },
+  {
+   "res": "1366x768",
+   "zoom": 150,
+   "task": "7 B2a: choose installation, limit stays 0g",
+   "steps": 3,
+   "errors": [
+    "no separate installation choice",
+    "limit null"
+   ],
+   "scroll": 376,
+   "ok": false
+  },
+  {
+   "res": "1920x1080",
+   "zoom": 100,
+   "task": "1 Today: sync, risk, next action",
+   "steps": 0,
+   "errors": [],
+   "scroll": 0,
+   "ok": true
+  },
+  {
+   "res": "1920x1080",
+   "zoom": 100,
+   "task": "2 Accept Arthas' Tears → Shopping list",
+   "steps": 4,
+   "errors": [
+    "Arthas' Tears rows: 0",
+    "sync stage null"
+   ],
+   "scroll": null,
+   "ok": false
+  },
+  {
+   "res": "1920x1080",
+   "zoom": 100,
+   "task": "3 Today → Queue (Khadgar's Whisker) → Sell queue",
+   "steps": 2,
+   "errors": [
+    "queue entries: 0"
+   ],
+   "scroll": 0,
+   "ok": false
+  },
+  {
+   "res": "1920x1080",
+   "zoom": 100,
+   "task": "4 Wild Steelbloom: 60 bought before",
+   "steps": 1,
+   "errors": [],
+   "scroll": 0,
+   "ok": true
+  },
+  {
+   "res": "1920x1080",
+   "zoom": 100,
+   "task": "5 Partial buys 220/140/80",
+   "steps": 1,
+   "errors": [],
+   "scroll": 0,
+   "ok": true
+  },
+  {
+   "res": "1920x1080",
+   "zoom": 100,
+   "task": "6 Earthroot: Today → sheet → Sell queue, WAIT kept",
+   "steps": 9,
+   "errors": [
+    "Ctrl+K did not open the sheet"
+   ],
+   "scroll": 0,
+   "ok": false
+  },
+  {
+   "res": "1920x1080",
+   "zoom": 100,
+   "task": "7 B2a: choose installation, limit stays 0g",
+   "steps": 3,
+   "errors": [
+    "no separate installation choice",
+    "limit null"
+   ],
+   "scroll": 0,
+   "ok": false
+  },
+  {
+   "res": "1920x1080",
+   "zoom": 125,
+   "task": "1 Today: sync, risk, next action",
+   "steps": 0,
+   "errors": [],
+   "scroll": 0,
+   "ok": true
+  },
+  {
+   "res": "1920x1080",
+   "zoom": 125,
+   "task": "2 Accept Arthas' Tears → Shopping list",
+   "steps": 4,
+   "errors": [
+    "Arthas' Tears rows: 0",
+    "sync stage null"
+   ],
+   "scroll": null,
+   "ok": false
+  },
+  {
+   "res": "1920x1080",
+   "zoom": 125,
+   "task": "3 Today → Queue (Khadgar's Whisker) → Sell queue",
+   "steps": 2,
+   "errors": [
+    "queue entries: 0"
+   ],
+   "scroll": 0,
+   "ok": false
+  },
+  {
+   "res": "1920x1080",
+   "zoom": 125,
+   "task": "4 Wild Steelbloom: 60 bought before",
+   "steps": 0,
+   "errors": [
+    "cannot click nav shopping",
+    "cannot click All columns",
+    "60 not visible"
+   ],
+   "scroll": 0,
+   "ok": false
+  },
+  {
+   "res": "1920x1080",
+   "zoom": 125,
+   "task": "5 Partial buys 220/140/80",
+   "steps": 0,
+   "errors": [
+    "cannot click nav shopping",
+    "220/140/80 not all visible in the row"
+   ],
+   "scroll": 0,
+   "ok": false
+  },
+  {
+   "res": "1920x1080",
+   "zoom": 125,
+   "task": "6 Earthroot: Today → sheet → Sell queue, WAIT kept",
+   "steps": 9,
+   "errors": [
+    "Ctrl+K did not open the sheet"
+   ],
+   "scroll": 0,
+   "ok": false
+  },
+  {
+   "res": "1920x1080",
+   "zoom": 125,
+   "task": "7 B2a: choose installation, limit stays 0g",
+   "steps": 0,
+   "errors": [
+    "cannot click nav shopping",
+    "cannot click Choose installation"
+   ],
+   "scroll": 0,
+   "ok": false
+  },
+  {
+   "res": "1920x1080",
+   "zoom": 150,
+   "task": "1 Today: sync, risk, next action",
+   "steps": 0,
+   "errors": [],
+   "scroll": 747,
+   "ok": false
+  },
+  {
+   "res": "1920x1080",
+   "zoom": 150,
+   "task": "2 Accept Arthas' Tears → Shopping list",
+   "steps": 4,
+   "errors": [
+    "Arthas' Tears rows: 0",
+    "sync stage null"
+   ],
+   "scroll": null,
+   "ok": false
+  },
+  {
+   "res": "1920x1080",
+   "zoom": 150,
+   "task": "3 Today → Queue (Khadgar's Whisker) → Sell queue",
+   "steps": 2,
+   "errors": [
+    "queue entries: 0"
+   ],
+   "scroll": 70,
+   "ok": false
+  },
+  {
+   "res": "1920x1080",
+   "zoom": 150,
+   "task": "4 Wild Steelbloom: 60 bought before",
+   "steps": 1,
+   "errors": [
+    "cannot click All columns",
+    "60 not visible"
+   ],
+   "scroll": 0,
+   "ok": false
+  },
+  {
+   "res": "1920x1080",
+   "zoom": 150,
+   "task": "5 Partial buys 220/140/80",
+   "steps": 1,
+   "errors": [],
+   "scroll": 0,
+   "ok": true
+  },
+  {
+   "res": "1920x1080",
+   "zoom": 150,
+   "task": "6 Earthroot: Today → sheet → Sell queue, WAIT kept",
+   "steps": 9,
+   "errors": [
+    "Ctrl+K did not open the sheet"
+   ],
+   "scroll": 0,
+   "ok": false
+  },
+  {
+   "res": "1920x1080",
+   "zoom": 150,
+   "task": "7 B2a: choose installation, limit stays 0g",
+   "steps": 3,
+   "errors": [
+    "no separate installation choice",
+    "limit null"
+   ],
+   "scroll": 128,
+   "ok": false
+  }
+ ]
+}
