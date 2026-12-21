@@ -1,0 +1,111 @@
+{
+ "label": "v2.3.1",
+ "pkg": "maquetas/v2_3_1",
+ "at": "2026-12-21T12:15:23.715Z",
+ "pass": 17,
+ "total": 17,
+ "results": [
+  {
+   "id": "P1a",
+   "title": "Today < 1440 px: Sell opportunities justo después de Breakdown (orden visual = DOM = teclado)",
+   "ok": true,
+   "why": ""
+  },
+  {
+   "id": "P1b",
+   "title": "Today: desplazamiento hasta el primer «Queue» en 9 tamaños (≤ 100 px; 0 en al menos 7)",
+   "ok": true,
+   "why": ""
+  },
+  {
+   "id": "P1c",
+   "title": "Today: sin reducir tipografía (KPI 2.ª línea y tabla igual que en la cabecera de v2.3)",
+   "ok": true,
+   "why": ""
+  },
+  {
+   "id": "P2a",
+   "title": "Change limit: borrador 5g sobrevive 3 s de renderizados asíncronos y Confirm registra 5g (reproducción del asesor)",
+   "ok": true,
+   "why": ""
+  },
+  {
+   "id": "P2b",
+   "title": "Change limit: 0, 5, 20, vacío, negativo, decimales; antes/después real; nunca redondea al alza",
+   "ok": true,
+   "why": ""
+  },
+  {
+   "id": "P2c",
+   "title": "Selector de instalación y otros formularios conservan la elección durante renderizados asíncronos",
+   "ok": true,
+   "why": ""
+  },
+  {
+   "id": "P3a",
+   "title": "Sync error: Today no recomienda publicar mientras pide recuperar Data.lua; la cola sigue accesible",
+   "ok": true,
+   "why": ""
+  },
+  {
+   "id": "P3b",
+   "title": "Etapas distintas: guardado, escribiendo, escrito pendiente de /reload, carga desconocida, cargado con recibo",
+   "ok": true,
+   "why": ""
+  },
+  {
+   "id": "P3c",
+   "title": "Contador real de cambios pendientes (no fijo en 3)",
+   "ok": true,
+   "why": ""
+  },
+  {
+   "id": "P3d",
+   "title": "Recarga del navegador durante Writing: no se queda en Writing ni duplica la operación",
+   "ok": true,
+   "why": ""
+  },
+  {
+   "id": "P3e",
+   "title": "Sync error < 1440 px: la tarjeta de recuperación va antes que Sell opportunities, que avisa de que Queue no llega al juego",
+   "ok": true,
+   "why": ""
+  },
+  {
+   "id": "P4",
+   "title": "Partial buys 1366×768 al 150 %: Enter en Wild Steelbloom muestra el detalle visible; Esc devuelve fila, foco y desplazamiento",
+   "ok": true,
+   "why": ""
+  },
+  {
+   "id": "P5",
+   "title": "Manual: el riesgo principal es accionable (Earthroot precio manual 16 d), no depósitos ya perdidos; estos siguen en Results",
+   "ok": true,
+   "why": ""
+  },
+  {
+   "id": "R1",
+   "title": "Revisión: Ctrl+K conserva cursor y selección durante renderizados asíncronos (texto no desordenado)",
+   "ok": true,
+   "why": ""
+  },
+  {
+   "id": "R2",
+   "title": "Revisión: con el detalle abierto, un renderizado asíncrono mantiene el foco en el detalle",
+   "ok": true,
+   "why": ""
+  },
+  {
+   "id": "R3",
+   "title": "Revisión: separadores de miles, valores enormes; el riesgo Earthroot abre su entrada de la cola; numeración en orden de lectura",
+   "ok": true,
+   "why": ""
+  },
+  {
+   "id": "E2E",
+   "title": "Recorrido completo sin reiniciar estados: aceptar, límite, encolar, fallo, Retry, recibo, Ctrl+K, Esc, detalle, recarga",
+   "ok": true,
+   "why": ""
+  }
+ ]
+}
