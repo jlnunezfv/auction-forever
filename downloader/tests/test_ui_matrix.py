@@ -101,6 +101,56 @@ def test_one_size_two_pages(tmp_path):
     assert "SUMMARY.md" in names and "captures/1280x720@150/dark/buy_flips.png" in names
 
 
+def test_new_shell_at_the_smallest_size_and_the_comparison(tmp_path):
+    """UX N-13: --shell new at 853x432 (1280x720@150): the window fits, Today /
+    Flips / Sell queue do not scroll sideways, every destination is visible,
+    the sub page tabs are whole, the real dialogs fit with their buttons
+    visible; --compare writes SIZES.md from a classic and a new run."""
+    env = dict(os.environ, QT_QPA_PLATFORM="offscreen")
+    env.pop("QT_SCALE_FACTOR", None)
+    new, classic, docs = tmp_path / "new", tmp_path / "classic", tmp_path / "docs"
+    pages = "today/today,buy/flips,sell/queue,settings/essentials"
+    subprocess.run([sys.executable, str(TOOLS / "ui_matrix.py"), "--out", str(new),
+                    "--sizes", "1280x720@150", "--pages", pages, "--themes", "dark",
+                    "--hours", "12", "--shell", "new", "--no-zip"],
+                   env=env, check=True, cwd=str(DOWNLOADER), timeout=600)
+    report = json.loads((new / "report.json").read_text(encoding="utf-8"))
+    assert report["meta"]["shell"] == "new"
+    row = report["per_size"]["1280x720@150"]
+    assert row["fits"] and row["window"] == "837×393"
+    assert row["with_outside"] == 0 and row["with_clipped"] == 0
+    assert row["side_mode"] == ["overlay"] and row["destinations_ok"] and row["tabs_ok"]
+    assert row["page_hscroll"] == [] and row["top_bar_cut"] == 0
+    assert row["truncated"] == 0
+    for c in report["captures"]:
+        assert c["shell"]["destinations_visible"] == c["shell"]["destinations"] == 10
+        if c["page"] != "settings/essentials":
+            assert c["shell"]["page_hscroll_px"] == 0, c["page"]
+            assert not [h for h in c["hscroll"] if h["kind"] != "table"], c["page"]
+    settings = next(c for c in report["captures"] if c["page"] == "settings/essentials")
+    assert settings["shell"]["folded"]                   # its header buttons fold into ⋯
+    opened = {d["name"]: d for d in report["dialogs"] if "per_size" in d}
+    assert {"setup_wizard", "auction", "order_book", "check_info", "trade_buy",
+            "price_alert"} <= set(opened)
+    for name, d in opened.items():
+        e = d["per_size"]["1280x720@150"]
+        assert e["fits"] and e["on_available"] and e["buttons_visible"], name
+        assert e["outside"] == [] and e["clipped"] == [], name
+        assert e["size"][0] <= 853 - 16 and e["size"][1] <= 432 - 39, name
+    assert opened["auction"]["size"][1] > 432           # 720 high: made to fit
+
+    subprocess.run([sys.executable, str(TOOLS / "ui_matrix.py"), "--out", str(classic),
+                    "--sizes", "1280x720@150", "--pages", "today/today", "--themes", "dark",
+                    "--hours", "12", "--no-zip", "--no-dialogs"],
+                   env=env, check=True, cwd=str(DOWNLOADER), timeout=600)
+    subprocess.run([sys.executable, str(TOOLS / "ui_matrix.py"), "--out", str(docs),
+                    "--compare", f"{classic},{new}"], env=env, check=True,
+                   cwd=str(DOWNLOADER), timeout=120)
+    sizes = (docs / "SIZES.md").read_text(encoding="utf-8")
+    assert "FICTITIOUS DATA" in sizes and "| 1280x720@150 | 853×432 | **no**" in sizes
+    assert "| 837×393 | yes |" in sizes and "## Dialogs" in sizes
+
+
 # -- analyse() on deliberately broken widgets (review P2-5) ----------------------
 @pytest.fixture
 def qt():
