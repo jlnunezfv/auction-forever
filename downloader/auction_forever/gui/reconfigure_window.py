@@ -257,11 +257,42 @@ class ReconfigureWindow(QDialog):
         if settings is None:
             return
         window = getattr(self.shared, "window", None)
+        own = {row.change.key for row in self.rows}
+        values = {k: v for k, v in (self._form_values() or {}).items() if k in own}
+        guard = settings.draft_guard
+        # Only the settings of this window are saved. The other values changed in
+        # Settings and not saved (kept over refreshes, UX-015) are set aside with
+        # their "Changed outside" notices, the form is filled from config.json plus
+        # this window's values and saved, and the other values are shown again,
+        # still not saved. The same when Settings is out of date (a download came
+        # while it was not shown): a form not filled from config.json is never saved.
+        mine = {key for k in own for key in settings.draft_keys(k)}
+        others = {k: v for k, v in guard.drafts.items() if k not in mine}
+        conflicts = {k: v for k, v in guard.conflicts.items() if k in others}
+        missing = object()
+        before = {k: guard.stored(k, missing) for k in others}
         if window is not None and "settings" in getattr(window, "dirty", ()):
-            # never save a form that was not filled from config.json
             window.dirty.discard("settings")
-            settings.refresh()
-        if settings.save():
+            settings.reload_form()
+            settings.put_values(values)
+        elif guard.drafts:
+            settings.reload_form()
+            settings.put_values(values)
+        try:
+            saved = settings.save()
+        finally:
+            if others:
+                guard.put_back(others)
+                for k in others:
+                    if k not in guard.drafts:
+                        continue
+                    if k in conflicts:
+                        guard.conflicts[k] = conflicts[k]
+                    elif before[k] is not missing and guard.stored(k, missing) != before[k]:
+                        # stored again under the draft by the reload (out of date form)
+                        guard.conflicts[k] = guard.stored(k)
+                settings.show_form_views()
+        if saved:
             self._say("Saved. The analysis uses the new values from the next statistics run;"
                       " give the checks a few days of new results.", "Good")
         else:

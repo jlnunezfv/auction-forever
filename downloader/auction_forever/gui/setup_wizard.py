@@ -259,7 +259,9 @@ class SetupWizard(QWizard):
     def __init__(self, settings, parent=None):
         super().__init__(parent)
         self.settings = settings
-        settings.refresh()  # the form shows config.json (the page may not be opened yet)
+        # the form shows config.json (the page may not be opened yet); values typed
+        # and not saved are dropped, as before: the wizard saves the form
+        settings.reload_form()
         self.setWindowTitle("Auction Forever: first-time setup")
         self.setWizardStyle(QWizard.ModernStyle)
         self.setOption(QWizard.NoBackButtonOnStartPage, True)
