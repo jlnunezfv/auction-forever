@@ -355,10 +355,12 @@ class Shared(QObject):
         house; Settings saved: app.py): newer settings revision, export."""
         self.sync.settings_changed()
 
-    def quit_check(self, parent=None) -> bool:
+    def quit_check(self, parent=None, action: str = "quit") -> bool:
         """Before the app quits: the changes still being saved are waited for
         and Data.lua is written once more if it misses any (listsync.flush).
-        True to quit; when something is still not saved or not sent, asks."""
+        True to quit; when something is still not saved or not sent, asks.
+        action: "quit", or "switch" (the layout switch, a restart: UX N-10),
+        only the dialog's words change."""
         from .. import preview
         if preview.active():   # N-05: nothing is exported in preview, nothing to flush
             return True
@@ -369,9 +371,11 @@ class Shared(QObject):
         if not problems:
             return True
         from PySide6.QtWidgets import QMessageBox
+        title, ask = (("Switch the layout", "Switch anyway?") if action == "switch"
+                      else ("Quit Auction Forever", "Quit anyway?"))
         answer = QMessageBox.warning(
-            parent, "Quit Auction Forever",
-            "\n\n".join(problems) + "\n\nQuit anyway?",
+            parent, title,
+            "\n\n".join(problems) + "\n\n" + ask,
             QMessageBox.Yes | QMessageBox.Cancel, QMessageBox.Cancel)
         return answer == QMessageBox.Yes
 
