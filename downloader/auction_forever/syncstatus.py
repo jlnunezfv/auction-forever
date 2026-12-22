@@ -71,8 +71,9 @@ def pending_timeout_s(value: object = None) -> float:
 
 
 # -- the app's side ---------------------------------------------------------------
-# A locked or busy database: a read gives up after this long (the poll is then
-# skipped and the stage shown stays as it was). The reads run off the window's
+# A locked or busy database: each statement of a read gives up after this long
+# (the poll is then skipped and the stage shown stays as it was; a few
+# statements, so about 1.5 s at worst). The reads run off the window's
 # thread (SyncTracker.poll_async); the short limit also bounds the synchronous
 # first read when the window opens.
 BUSY_TIMEOUT_S = 0.5
@@ -132,13 +133,11 @@ def read(snap: SyncSnapshot, db_path, region: str = "", full: bool = False,
         return Reading(True, AppSide(snap.unwritten, snap.exporting, snap.problem), full)
     conn = None
     try:
-        conn = sqlite3.connect(dbfiles.uri(db_path, "ro"), uri=True, timeout=timeout)
+        conn = dbfiles.connect_ro(db_path, timeout=timeout)
         # Every file readable now, or this poll is skipped at once (the readers
         # below take a lock error for "no record", which would look like news).
-        conn.execute("SELECT count(*) FROM main.sqlite_master").fetchone()
-        dbfiles.attach_all(conn, db_path, readonly=True)
         for _seq, name, _file in conn.execute("PRAGMA database_list").fetchall():
-            if name not in ("main", "temp"):
+            if name != "temp":
                 conn.execute(f'SELECT count(*) FROM "{name}".sqlite_master').fetchone()
         state = listsync.state(conn)
         unwritten, prices_only = snap.unwritten, False
