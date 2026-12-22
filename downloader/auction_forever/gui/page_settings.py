@@ -350,6 +350,7 @@ class SettingsPage(Page):
         self.reset_order.clicked.connect(self._reset_column_orders)
         form.addRow("", self.reset_order)
         keys = label("<br>".join(f"<b>{k}</b>: {t}" for k, t in SHORTCUTS), wrap=True)
+        self.shortcuts_label = keys    # the new window shows its own keys here (N-11)
         form.addRow("Shortcuts", keys)
         right.addWidget(look)
         right.addStretch(1)

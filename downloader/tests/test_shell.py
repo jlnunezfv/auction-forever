@@ -890,10 +890,14 @@ def test_a_switch_the_quit_check_stops_changes_nothing(qapp, tmp_path, monkeypat
         env.db.close()
 
 
-def test_the_new_window_changes_no_economic_decision(qapp, tmp_path, fixed_clock):
+def test_the_new_window_changes_no_economic_decision(qapp, tmp_path, fixed_clock,
+                                                     monkeypatch):
     """Every route of the new window visited, the developer tools on and off:
     the budget, the auction houses, the lists and the lock are as before, and
     nothing was exported."""
+    # The test's own list change below is exported DELAY_SECONDS later
+    # (listsync); a run slower than that exported it before the check.
+    monkeypatch.setattr(listsync, "DELAY_SECONDS", 3600.0)
     env, shared, prefs = export_env(tmp_path / "env")
     shared.store.add_shopping("eu", HOME, 2449, "", 3, 120, note="mine")
     before = decisions(prefs, env), lists(env)["publications"]
