@@ -284,6 +284,39 @@ def test_back_and_forward(window):
     assert window.current_page().key == "item" and not window.forward_button.isEnabled()
 
 
+THEME_SCRIPT = """
+import sys
+sys.path.insert(0, sys.argv[1])
+from pathlib import Path
+from PySide6.QtWidgets import QApplication
+app = QApplication([])
+from test_shell import build, dispose
+from auction_forever.gui.theme import apply_theme
+w = build(Path(sys.argv[2]))
+w.go("results/overview")
+for mode in ("light", "dark", "light"):
+    apply_theme(app, mode)
+    app.processEvents()
+assert w.band.isVisibleTo(w) and w.route == "results/overview"
+dispose(w)
+print("theme ok")
+"""
+
+
+def test_theme_toggle_with_the_new_window(tmp_path):
+    """Ctrl+L with the new window (in its own process: a global restyle of the
+    test process's QApplication also reaches widgets left by other test files,
+    which crashes Qt there with or without this window)."""
+    import subprocess
+    import sys
+    here = Path(__file__).resolve().parent
+    env = dict(os.environ, QT_QPA_PLATFORM="offscreen",
+               PYTHONPATH=os.pathsep.join([str(here.parent), os.environ.get("PYTHONPATH", "")]))
+    out = subprocess.run([sys.executable, "-c", THEME_SCRIPT, str(here), str(tmp_path)],
+                         capture_output=True, text=True, timeout=300, env=env, cwd=here.parent)
+    assert out.returncode == 0 and "theme ok" in out.stdout, out.stderr[-2000:]
+
+
 def test_hosted_pages_of_a_sub_page(window):
     window.go("data/downloads")
     assert window.current_page().key == "downloads"
@@ -486,6 +519,11 @@ class Recorder:
             def __init__(self, *a):
                 super().__init__(*a)
                 Tray.made.append(self)
+                self.menu = None
+
+            def setContextMenu(self, menu):   # noqa: N802 - Qt name
+                self.menu = menu    # kept alive with the tray (run_gui returns in tests)
+                super().setContextMenu(menu)
 
         self.Scheduler, self.Runner, self.JobProcess, self.Tray = \
             Scheduler, Runner, JobProcess, Tray
@@ -514,6 +552,10 @@ def run_app(base: Path, monkeypatch, drive, classic: bool = False) -> dict:
     monkeypatch.setattr(gui_app, "Runner", rec.Runner)
     monkeypatch.setattr(gui_app, "JobProcess", rec.JobProcess)
     monkeypatch.setattr(gui_app, "QSystemTrayIcon", rec.Tray)
+    # Not the theme: a global restyle of the test process's QApplication reaches
+    # widgets left by other test files and crashes Qt (also without this window);
+    # test_theme_toggle_with_the_new_window covers the theme in its own process.
+    monkeypatch.setattr(gui_app, "apply_theme", lambda *_a: None)
     started: list = []
     monkeypatch.setattr(QProcess, "startDetached", lambda *a: (
         rec.events.append("restart"), started.append(a))[1] is None)
@@ -543,6 +585,10 @@ def run_app(base: Path, monkeypatch, drive, classic: bool = False) -> dict:
         win = seen.get("window")
         for tray in rec.Tray.made:
             tray.hide()
+            menu = tray.menu
+            shiboken6.delete(tray)
+            if menu is not None:
+                shiboken6.delete(menu)
         if win is not None:
             seen["alive_after"] = shiboken6.isValid(win)
             dispose(win)
