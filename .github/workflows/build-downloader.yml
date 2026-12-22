@@ -14,6 +14,11 @@ on:
   pull_request:
     paths: ["downloader/**", "docs/audit/tests/**", ".github/workflows/build-downloader.yml"]
   workflow_dispatch:
+    inputs:
+      ui_captures:
+        description: "Also capture the UI on Windows (ui-captures job; fictitious data; branches other than main only)"
+        type: boolean
+        default: false
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -87,3 +92,42 @@ jobs:
             downloader/dist/AuctionForever.exe
             downloader/dist/AuctionForever.exe.sha256
           retention-days: 14
+
+  # UI captures on real Windows (PR N-00, PO decision D-10): screenshots and a
+  # layout report of the window at the 9 sizes of the UX plan, both themes,
+  # on a FICTITIOUS database built by the tool (nothing real is read). Only
+  # when asked for (Run workflow > ui_captures) and never on main. The jobs
+  # above are not changed by it; it builds no exe and its artifact is not
+  # the exe the updater looks for (the updater only takes main's builds).
+  # Cost: see docs/audit/desktop-ux-n00/CAPTURES.md.
+  ui-captures:
+    if: github.event_name == 'workflow_dispatch' && inputs.ui_captures && github.ref != 'refs/heads/main'
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: downloader
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: downloader/requirements*.txt
+      - run: pip install -r requirements.txt
+      - name: Screen of 1920x1080 if the runner allows it (its default is 1024x768)
+        shell: pwsh
+        continue-on-error: true
+        run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
+      - name: Captures (QT_SCALE_FACTOR 1 / 1.25 / 1.5, real Windows window)
+        run: python tools/ui_matrix.py --out ../ui-captures --scaling qt --no-zip
+      - name: Summary on the run's page
+        if: always()
+        shell: bash
+        run: cat ../ui-captures/SUMMARY.md >> "$GITHUB_STEP_SUMMARY" || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ui-captures
+          path: ui-captures/
+          retention-days: 7
