@@ -477,6 +477,13 @@ def shell_checks(window) -> dict:
         out["page_min_width"] = page.minimumSizeHint().width()
         out["viewport_width"] = scroll.viewport().width()
         out["folded"] = [b.text() for b in scroll.fold.folded]
+        # a page with a vertical scroll area of its own inside the page's scroll:
+        # two nested vertical scrolls (the hosted Settings pages, until N-33)
+        from PySide6.QtWidgets import QScrollArea
+        out["nested_vscroll"] = sum(
+            1 for inner in page.findChildren(QScrollArea)
+            if inner is not scroll and inner.isVisible()
+            and inner.verticalScrollBar().maximum() > 0)
     # every destination can be seen: in the sidebar, or in the overlay ☰ opens
     opened = False
     if window._side_mode == "overlay" and not window._overlay_open:
@@ -869,6 +876,8 @@ def summarise(results: list[dict], sizes: list[Size], prototype: dict[str, dict]
                                     default=0),
                 "folded_pages": sorted({c["page"] for c in shell if c["shell"].get("folded")}),
                 "top_bar_cut": sum(bool(c["shell"]["top_bar_buttons_cut"]) for c in shell),
+                "nested_vscroll": sorted({c["page"] for c in shell
+                                          if c["shell"].get("nested_vscroll")}),
             })
     lines = [
         ("# UI matrix of the new window (N-13)" if meta.get("shell") == "new"
@@ -1045,9 +1054,10 @@ def compare(classic: dict, new: dict, prototype: dict[str, dict]) -> str:
         " widgets outside or clipped | New: sidebar | New: destinations visible | New: sub"
         " page tabs whole (max in ⋯) | New: Today / Flips / Sell queue page h-scroll | New:"
         " their tables h-scroll (widest overflow) | New: pages with h-scroll | New: dialogs fit / buttons"
-        " visible | New: Today below the fold px | Proto: 7 tasks ok | Proto: h-scroll |"
-        " Proto: Today scroll px |",
-        "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",
+        " visible | New: covered controls (pages) | New: pages with a scroll inside their scroll"
+        " | New: Today below the fold px | Proto: 7 tasks ok | Proto: pages with h-scroll |"
+        " Proto: Today scroll px (Recent / Aging) |",
+        "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",
     ]
     for size in SIZES:
         c = classic["per_size"].get(size.id)
@@ -1067,16 +1077,28 @@ def compare(classic: dict, new: dict, prototype: dict[str, dict]) -> str:
             f" {key_hscroll(new, size.id, 'area')} | {key_hscroll(new, size.id, 'table')} |"
             f" {len(n.get('page_hscroll', []))}/{n['captures']} |"
             f" {n['dialogs_fit']} / {n.get('dialog_buttons_visible', '-')} |"
+            f" {n.get('covered', 0)} ({n.get('with_covered', 0)}) |"
+            f" {', '.join(f'`{r}`' for r in n.get('nested_vscroll', [])) or 'none'} |"
             f" {n['today_vscroll'] if n['today_vscroll'] is not None else '-'} |"
             f" {p.get('tasks_ok', '-')} | {p.get('hscroll', 'n/a')} |"
-            f" {'/'.join(map(str, today)) if today else '-'} |")
+            f" {' / '.join(map(str, today)) if today else '-'} |")
     lines += ["", "Captures count both themes. \"Pages with widgets outside or clipped\": a"
               " control cut by the window or by a parent (inside a scroll area a control is"
               " reachable by scrolling and is not counted). \"Their tables h-scroll\": the"
               " table of the page itself scrolls sideways: its columns, at their default or"
               " saved widths, are wider than the table (px over). \"Today below the fold\":"
               " how far Today scrolls down (the prototype's \"Today scroll\" is the scroll to"
-              " its first Queue button: not the same measurement).", "",
+              " its first Queue button, with Recent / Aging data: not the same measurement;"
+              " its h-scroll was measured on 4 of the 9 sizes, n/a on the others). \"Covered"
+              " controls\": a control under another widget (count, and pages). \"A scroll inside"
+              " their scroll\": the page has a vertical scroll area of its own inside the"
+              " page's scroll (two nested vertical scrolls).", "",
+              "**Run-to-run variance.** The table overflow, covered and below-the-fold numbers"
+              " depend on the run: the order of the sizes and themes, and the column widths"
+              " that earlier sizes leave behind in the same process. Read them as indicative"
+              " (a review run found, for example, `buy/flips` 675 px at 853×432 and 5 px at"
+              " 1280×672); the yes / no columns (fits, sidebar, destinations, tabs, page"
+              " h-scroll, dialogs) were the same in every run.", "",
               "## Open point: tables of Today and Flips", "",
               "The pages Today, Flips and Sell queue never scroll sideways in the new window."
               " Their tables still do where their columns are wider than the table (column"

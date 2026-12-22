@@ -24,9 +24,10 @@ import pytest
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 pytest.importorskip("PySide6.QtWidgets", exc_type=ImportError)
 
-from PySide6.QtCore import QRect, QSize, Qt  # noqa: E402
-from PySide6.QtWidgets import (QApplication, QDialog, QDialogButtonBox, QHBoxLayout,  # noqa: E402
-                               QLabel, QPushButton, QScrollArea, QStackedWidget,
+from PySide6.QtCore import QPoint, QRect, QSize, Qt  # noqa: E402
+from PySide6.QtWidgets import (QAbstractButton, QApplication, QDialog,  # noqa: E402
+                               QDialogButtonBox, QHBoxLayout, QLabel, QMessageBox,
+                               QPushButton, QScrollArea, QStackedWidget, QTabBar,
                                QVBoxLayout, QWidget)
 
 from auction_forever.gui import fit, nav  # noqa: E402
@@ -297,17 +298,141 @@ def test_dialogs_fit_the_inner_area_and_keep_their_buttons(window, size):
     dialog.reject()
 
 
-def test_message_boxes_are_only_resized(window):
-    from PySide6.QtWidgets import QMessageBox
+def spin(n: int = 8) -> None:
+    for _ in range(n):
+        QApplication.processEvents()
 
+
+def buttons_inside(box, area: QRect) -> list:
+    """The global rect of every visible button of a dialog, asserted inside `area`."""
+    rects = []
+    for button in box.findChildren(QAbstractButton):
+        if not button.isVisibleTo(box) or isinstance(button.parentWidget(), QTabBar):
+            continue
+        rect = QRect(button.mapToGlobal(button.rect().topLeft()), button.size())
+        assert area.contains(rect), (button.text(), rect, area)
+        rects.append(rect)
+    assert rects
+    return rects
+
+
+def test_message_boxes_are_only_resized(window):
     at_size(window, (853, 432))
     box = QMessageBox(QMessageBox.Information, "A title", "Some text\n" * 40,
                       QMessageBox.Ok, window)
     box.show()
-    for _ in range(5):
-        QApplication.processEvents()
+    spin()
     assert box.findChild(QScrollArea, "DialogScroll") is None
+    buttons_inside(box, QRect(0, 0, 853, 432))
     box.close()
+
+
+def test_a_tall_message_box_keeps_its_buttons_on_screen(window):
+    """Review R-2: a warning with many problem lines (the quit check's) and an
+    informative text, at 853x432: its text scrolls, Yes / Cancel stay inside
+    the available space, also after a text is added while it is shown."""
+    at_size(window, (853, 432))
+    area = QRect(0, 0, 853, 432)
+    lines = "\n".join(f"Problem {i}: a list change was not sent to the addon yet."
+                      for i in range(30))
+    box = QMessageBox(QMessageBox.Warning, "Quit Auction Forever", lines,
+                      QMessageBox.Yes | QMessageBox.Cancel, window)
+    box.show()
+    spin()
+    g = box.geometry()
+    assert area.contains(g.adjusted(-8, -31, 8, 8)), g
+    assert box.findChild(QScrollArea, "MessageScroll") is not None
+    yes = box.button(QMessageBox.Yes)
+    assert yes in box.findChildren(QAbstractButton)
+    buttons_inside(box, area)
+    box.setInformativeText("Quit anyway? " * 30)       # Qt rebuilds the box's layout
+    spin(12)
+    assert area.contains(box.geometry().adjusted(-8, -31, 8, 8)), box.geometry()
+    buttons_inside(box, area)
+    assert len([s for s in box.findChildren(QScrollArea, "MessageScroll")
+                if s.isVisible()]) >= 1
+    box.close()
+
+
+def test_detailed_text_of_a_message_box_scrolls_inside_the_area(window):
+    at_size(window, (853, 432))
+    area = QRect(0, 0, 853, 432)
+    box = QMessageBox(QMessageBox.Critical, "Error", "Something failed.\n" * 6,
+                      QMessageBox.Ok, window)
+    box.setDetailedText("Traceback line\n" * 200)
+    box.show()
+    spin()
+    details = next(b for b in box.findChildren(QAbstractButton)
+                   if b.text().startswith("Show Details"))
+    details.click()
+    spin(12)
+    assert area.contains(box.geometry().adjusted(-8, -31, 8, 8)), box.geometry()
+    buttons_inside(box, area)
+    box.close()
+
+
+def test_a_dialog_opened_from_another_dialog_is_fitted(window):
+    """Review R-3."""
+    at_size(window, (853, 432))
+    outer = QDialog(window)
+    QVBoxLayout(outer).addWidget(QLabel("The outer dialog"))
+    outer.show()
+    spin()
+    inner, buttons = big_dialog(outer)
+    inner.show()
+    spin()
+    area = QRect(0, 0, 853, 432)
+    assert area.contains(inner.geometry().adjusted(-8, -31, 8, 8)), inner.geometry()
+    assert inner.findChild(QScrollArea, "DialogScroll") is not None
+    buttons_inside(inner, area)
+    box = QMessageBox(QMessageBox.Question, "Sure?", "Line\n" * 40,
+                      QMessageBox.Yes | QMessageBox.No, inner)   # a box from that dialog
+    box.show()
+    spin()
+    buttons_inside(box, area)
+    for d in (box, inner, outer):
+        d.close()
+
+
+def test_a_dialog_the_player_moved_stays_where_it_was(window):
+    """Review R-4: centred the first time only; later only kept inside."""
+    at_size(window, (1280, 672))
+    area = QRect(0, 0, 1280, 672)
+    dialog = QDialog(window)
+    QVBoxLayout(dialog).addWidget(QLabel("Order book"))
+    dialog.resize(300, 200)
+    dialog.show()
+    spin()
+    dialog.move(50, 60)
+    spin()
+    dialog.hide()
+    spin()
+    dialog.show()
+    spin()
+    assert dialog.pos() == QPoint(50, 60)
+    dialog.hide()
+    dialog.move(1200, 600)                       # partly outside the area now
+    dialog.show()
+    spin()
+    assert area.contains(dialog.geometry().adjusted(-8, -31, 8, 8)), dialog.geometry()
+    dialog.close()
+
+
+def test_a_wrapped_dialog_never_scrolls_sideways(window):
+    """Review R-5: the scroll of a wrapped dialog is vertical only; its labels wrap."""
+    at_size(window, (853, 432))
+    dialog, _buttons = big_dialog(window)
+    dialog.layout().insertWidget(0, QLabel("A very long line of text " * 12))
+    dialog.show()
+    spin()
+    scroll = dialog.findChild(QScrollArea, "DialogScroll")
+    assert scroll is not None and scroll.widgetResizable()
+    assert scroll.horizontalScrollBarPolicy() == Qt.ScrollBarAlwaysOff
+    assert all(label.wordWrap() for label in scroll.widget().findChildren(QLabel))
+    assert scroll.widget().width() <= scroll.viewport().width()
+    area = QRect(0, 0, 853, 432)
+    assert area.contains(dialog.geometry().adjusted(-8, -31, 8, 8)), dialog.geometry()
+    dialog.close()
 
 
 def test_new_tree_routes_are_all_measured_by_the_matrix():
