@@ -90,6 +90,17 @@ def destinations_visible(window) -> tuple[int, int]:
 
 
 # == the window ==================================================================================
+def test_text_is_measured_with_a_real_font(qapp):
+    """The width rules below measure text: offscreen on Windows Qt has no font
+    unless tests/conftest.py points it at the system's (tools/offscreen_fonts.py),
+    and then every character is a box one em wide (about 1.5-2x real text)."""
+    import offscreen_fonts
+    assert offscreen_fonts.real_text(), QApplication.font().family()
+    if offscreen_fonts.needed():
+        from PySide6.QtGui import QFontInfo
+        assert QFontInfo(QApplication.font()).family() == offscreen_fonts.WINDOWS_FAMILY
+
+
 def test_minimum_size_fits_the_smallest_approved_space():
     assert fit.MIN_WINDOW.width() <= 840 and fit.MIN_WINDOW.height() <= 400
     assert fit.MIN_WINDOW.width() + fit.FRAME[0] <= fit.SMALLEST_AVAILABLE.width()
