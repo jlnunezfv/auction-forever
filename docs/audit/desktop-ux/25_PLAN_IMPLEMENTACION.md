@@ -1,6 +1,6 @@
 # 25. Plan de implementación de la nueva UX en la app PySide6
 
-**Estado:** plan del 21-12-2026, versión 2 (corrige la 1.ª revisión independiente). Revisiones en [27_REVISION_PLAN.md](27_REVISION_PLAN.md). **Nada implementado.**
+**Estado:** plan del 21-12-2026, versión 3 (22-12: decisiones D-01…D-13 del PO y condiciones de su asesor incorporadas, ver §12). Revisiones en [27_REVISION_PLAN.md](27_REVISION_PLAN.md). **Nada implementado.**
 
 **Identificadores:** los PR de este plan se llaman **N-xx**, para no confundirlos con los ítems del backlog UX-0xx de [14](14_BACKLOG_UX.md). Este plan **sustituye** a las fases 1–4 de [17_HOJA_DE_RUTA.md](17_HOJA_DE_RUTA.md); la fase 0 del 17 ya está en `main` (fase 1 de integridad, #164).
 
@@ -255,10 +255,35 @@ Ningún color va solo: siempre lleva icono o texto (✓ ! ✕ i).
 - Iconos SVG, no glifos de fuente, en la barra lateral.
 - Líneas de 1 px alineadas a píxel físico en las tarjetas.
 
-**Ventana:**
-- tamaño mínimo **1280×720 lógicos**, con contenido útil hasta 911×464 (1366×768 al 150 %);
-- la ventana inicial ocupa el 90 % del área disponible;
-- se guardan el tamaño y los *splitters*.
+**Ventana: tamaños (corregido el 22-12, condición 1 del asesor).**
+
+La versión anterior pedía un mínimo de 1280×720 lógicos. Eso **contradecía** el prototipo aprobado, que funciona en áreas mucho menores. Ahora se distinguen cinco medidas:
+
+| Medida | Qué es | Ejemplo: 1366×768 al 150 % |
+|---|---|---|
+| Resolución física | Píxeles del monitor | 1366×768 |
+| Escalado de Windows | Factor de pantalla (100/125/150 %) | 150 % |
+| Píxeles lógicos | Física ÷ escalado; es lo que ve Qt | 911×512 |
+| Espacio disponible | Lógicos menos la barra de tareas (≈48 px lógicos) | 911×464 |
+| Área interior de la app | Disponible menos el marco y el título de Windows (≈31 px lógicos de título + 1–8 de borde) | ≈ 895×425 |
+
+**Matriz de referencia** (la misma del prototipo v2.3.1, espacio disponible):
+
+| Pantalla | 100 % | 125 % | 150 % |
+|---|---|---|---|
+| 1280×720 | 1280×672 | 1024×528 | **853×432** |
+| 1366×768 | 1366×720 | 1093×566 | 911×464 |
+| 1920×1080 | 1920×1032 | 1536×816 | 1280×672 |
+
+**Reglas:**
+- El tamaño mínimo de la ventana **no** se fija en 1280×720. Debe caber el menor espacio aprobado, **853×432**. El mínimo técnico (`setMinimumSize`) es como mucho 840×400 lógicos.
+- Por debajo de 1440 px de ancho, la barra lateral se pliega a carril de iconos; por debajo de 960, a capa (☰).
+- Se admite desplazamiento **vertical** dentro de la página. El desplazamiento **horizontal** no se admite en Today, Flips, Sell queue ni en los diálogos, salvo en las tablas que el usuario amplía a propósito (todas las columnas).
+- Los diálogos nunca superan el área interior: si no caben, su contenido se desplaza y los botones (Cancel / Confirm) quedan siempre visibles.
+- La ventana inicial ocupa el 90 % del espacio disponible, nunca más; si la geometría guardada no cabe (otro monitor u otro escalado), se recoloca dentro.
+- Se guardan el tamaño y los *splitters*.
+
+**Las pruebas (N-00, N-13) detectan:** ventana que no cabe en el espacio disponible, controles inaccesibles (fuera de vista o tapados), diálogos fuera del área visible, textos cortados y desplazamiento horizontal innecesario. Se comparan con los resultados del prototipo v2.3.1 en los mismos 9 tamaños.
 
 ### 3.3 Componentes (`gui/ui/`)
 
@@ -298,8 +323,8 @@ Ningún color va solo: siempre lleva icono o texto (✓ ! ✕ i).
 
 **Paso de «/reload pending» a «loaded: unknown» (sin bloqueo indefinido).** Hoy la app no sabe cuándo se hace /reload: `listsync` no tiene evidencia del juego. Para que «pending» no posponga las publicaciones para siempre, pasa a «loaded: unknown» con la **primera** de estas señales:
 1. una importación in-game con un registro de carga del addon (ack-load, PR 146) posterior a la escritura de Data.lua;
-2. el botón «I typed /reload»;
-3. 30 minutos después de la escritura (configurable en Advanced).
+2. el botón «I typed /reload» (no es evidencia de carga);
+3. 30 minutos después de la escritura (configurable en Advanced; tampoco es evidencia de carga).
 
 «Pending» nunca pospone las publicaciones más allá de eso. Ninguna de las tres señales demuestra **qué** revisión se cargó, así que el chip nunca pasa a verde sin recibo.
 
@@ -315,10 +340,13 @@ Ningún color va solo: siempre lleva icono o texto (✓ ! ✕ i).
 3. **Sin bloqueo permanente.**
    - Nunca se impide publicar ni se oculta la cola por falta de recibo, porque hoy el recibo por lista no existe (PR D sin autorizar). Bloquear sería permanente.
    - La comprobación es una indicación, no un requisito.
-4. **Cuándo vuelve el verbo directo:**
-   - cuando llega el recibo (PR D);
-   - o, opcionalmente, cuando el jugador marca «Checked in game» para esa revisión de Data.lua. Esa marca no es una prueba de carga: no cambia el chip a verde; solo cambia el texto de la acción hasta la siguiente escritura.
-5. **Coherencia.** El mismo texto aparece en la barra superior, en Today (cabecera y acciones), en Sell queue y en Data › Status. Una prueba compara los cuatro.
+4. **Cuándo vuelve el verbo directo:** solo cuando llega un recibo válido **de la revisión exportada** (PR D). La opción «Checked in game» **no se implementa** (D-06).
+5. **Reglas de evidencia (D-06, 22-12):**
+   - Cada exportación tiene un número de revisión. Una exportación nueva **invalida** cualquier confirmación anterior.
+   - Un recibo retrasado de una revisión anterior **nunca** confirma la revisión actual.
+   - El paso del tiempo (30 min) y el botón «I typed /reload» solo hacen pasar de «pending» a «loaded: unknown»; **no son evidencia de carga**.
+   - Los estados (revisión, etapa, hora de escritura) **persisten** al cerrar y abrir la app; una prueba lo comprueba.
+6. **Coherencia.** El mismo texto aparece en la barra superior, en Today (cabecera y acciones), en Sell queue y en Data › Status. Una prueba compara los cuatro.
 
 Esto se implementa en N-20 y N-12 **sin otra iteración del prototipo**: es un cambio de texto y de chip, con su prueba.
 
@@ -589,7 +617,7 @@ Todo con la clásica a un clic.
 | Cimientos: referencia Windows, rutas, tokens, componentes, refresco seguro | N-00…N-04 |
 | Exportación extraída, *shell* nuevo, atajos (F1 y Ctrl+/ con las páginas provisionales de §2.1) y modo de prueba seguro | N-06, N-10, 11, 05 |
 | Data › Status y las señales | N-12 |
-| Tamaños y escalados Windows (1280×720 a 1920×1080, 100–150 %) | N-13 |
+| Tamaños y escalados Windows (9 tamaños, de 853×432 a 1920×1032 de espacio disponible) | N-13 |
 | **Today nuevo** completo | N-20 |
 | **Sell queue v2** | N-21 |
 | **Flips** (bandeja única) y **Shopping list** | N-22, 23, 24 |
@@ -656,18 +684,91 @@ El desglose por fase está en la tabla anterior. La 1.ª revisión señaló que 
 
 ## 11. Decisiones que necesita el PO
 
-| Id | Decisión | Recomendación |
-|---|---|---|
-| D-01 | Aprobar el plan y el orden de fases | Sí |
-| D-02 | Convivencia: clásica por defecto hasta aceptar el MVP, después nueva con la clásica a un clic | Sí |
-| D-03 | Alcance del MVP (§8) | Sí |
-| D-04 | KPI de Today y Results antes de ECO-01: «Net realised profit» y «Capital at cost» usan el coste FIFO con defectos P0 conocidos (informe 46: coste 0 en ventas con sufijo; My flips atribuye cualquier venta) | **Ocultarlos** hasta que ECO-01 se fusione, con «Available after the accounting fix (ECO-01)». Mostrar solo «Cash flow 7 d» (libro de oro, exacto). Results › Profit y Trades siguen como hoy, con la etiqueta «not canonical yet» |
-| D-05 | Orden con B2a en la Shopping list | Fusionar B2a (tras tu autorización) **antes** de N-24. Si B2a se retrasa, N-24 se construye sin la sección Automatic purchases y N-40 la añade |
-| D-06 | «Loaded: unknown» (observación del asesor) | Aceptar §3.4: chip distinto, verbo «Check in AF-Sell, then post», sin bloqueo |
-| D-07 | Pruebas en tu Windows con una copia de la carpeta de la app y `--preview` | Sí, una sesión por fase, solo cuando lo indiques |
-| D-08 | Autorizar la **implementación** en PR borrador de las fases 0 y 1 (sin merge; cada merge con tu autorización al SHA) | Sí |
-| D-09 | Criterio de retirada de la clásica | MVP aceptado + 2 versiones o 60 días + 0 críticos + tu decisión |
-| D-10 | Job nuevo de capturas en Windows (solo bajo demanda, en ramas que no son `main`; gasta minutos de Actions). N-00 depende de esta decisión | Sí; el detalle irá en el PR antes de activarlo |
-| D-11 | N-06: extraer la exportación de Data.lua de la GUI a un servicio, sin cambiar su comportamiento. Es un PR económicamente sensible | Sí, con *golden* byte a byte y revisión económica |
-| D-12 | Orden de ECO-01c (pantallas del motor de lotes) respecto a la nueva UX | ECO-01c directamente en las páginas nuevas; en la clásica, solo la etiqueta «not canonical yet» |
-| D-13 | UX-022 (prellenar «Pay at most» como precio pagado cambia el coste registrado) y UX-036 (diversificación del presupuesto) son **económicos** | Sacarlos del plan UX y decidirlos como cambios económicos, aparte |
+| Id | Decisión | Recomendación | Estado (22-12) |
+|---|---|---|---|
+| D-01 | Aprobar el plan y el orden de fases | Sí | **Aprobada** |
+| D-02 | Convivencia: clásica por defecto hasta aceptar el MVP, después nueva con la clásica a un clic | Sí | **Aprobada** |
+| D-03 | Alcance del MVP (§8) | Sí | **Aprobada** |
+| D-04 | KPI de Today y Results antes de ECO-01: «Net realised profit» y «Capital at cost» usan el coste FIFO con defectos P0 conocidos (informe 46: coste 0 en ventas con sufijo; My flips atribuye cualquier venta) | **Ocultarlos** hasta que ECO-01 se fusione, con «Available after the accounting fix (ECO-01)». Mostrar solo «Cash flow 7 d» (libro de oro, exacto). Results › Profit y Trades siguen como hoy, con la etiqueta «not canonical yet» | **Aprobada** |
+| D-05 | Orden con B2a en la Shopping list | Fusionar B2a (tras tu autorización) **antes** de N-24. Si B2a se retrasa, N-24 se construye sin la sección Automatic purchases y N-40 la añade | **Aprobada** |
+| D-06 | «Loaded: unknown» (observación del asesor) | Aceptar §3.4: chip distinto, verbo «Check in AF-Sell, then post», sin bloqueo | **Aprobada** |
+| D-07 | Pruebas en tu Windows con una copia de la carpeta de la app y `--preview` | Sí, una sesión por fase, solo cuando lo indiques | **Aprobada** |
+| D-08 | Autorizar la **implementación** en PR borrador de las fases 0 y 1 (sin merge; cada merge con tu autorización al SHA) | Sí | **Aprobada** |
+| D-09 | Criterio de retirada de la clásica | MVP aceptado + 2 versiones o 60 días + 0 críticos + tu decisión | **Aprobada** |
+| D-10 | Job nuevo de capturas en Windows (solo bajo demanda, en ramas que no son `main`; gasta minutos de Actions). N-00 depende de esta decisión | Sí; el detalle irá en el PR antes de activarlo | **Aprobada** |
+| D-11 | N-06: extraer la exportación de Data.lua de la GUI a un servicio, sin cambiar su comportamiento. Es un PR económicamente sensible | Sí, con *golden* byte a byte y revisión económica | **Aprobada** |
+| D-12 | Orden de ECO-01c (pantallas del motor de lotes) respecto a la nueva UX | ECO-01c directamente en las páginas nuevas; en la clásica, solo la etiqueta «not canonical yet» | **Aprobada** |
+| D-13 | UX-022 (prellenar «Pay at most» como precio pagado cambia el coste registrado) y UX-036 (diversificación del presupuesto) son **económicos** | Sacarlos del plan UX y decidirlos como cambios económicos, aparte | **Aprobada** |
+
+---
+
+## 12. Decisiones del 22-12 y condiciones reforzadas
+
+Las decisiones están en [20](20_DECISIONES_PO.md) §22-12. Aquí se recoge cómo cambian el plan.
+
+**Alcance autorizado (D-08).** Se pueden implementar en PR **borrador** solo estos PR: N-00, N-01, N-02, N-03, N-04, N-05, N-06, N-10, N-11, N-12 y N-13.
+
+Lo que **no** autoriza:
+- merge, publicación o instalación;
+- datos o configuración reales;
+- las fases 2–5;
+- mezclar cambios económicos en PR de UX.
+
+**Hitos de entrega:**
+- **Al terminar la fase 0:** informe con PR y SHA, pruebas, revisiones independientes, riesgos residuales, capturas de referencia, esfuerzo real y estimación revisada. Después se puede continuar con la fase 1, salvo que aparezca un problema crítico que cuestione el diseño.
+- **Al terminar la fase 1:** demostración navegable en PySide6 con datos ficticios, capturas comparativas y un guion de aceptación de unos 15 minutos. El PO la revisa antes de autorizar la fase 2.
+
+**N-04 (D-04).** «Net realised profit» y «Capital at cost» se ocultan en los indicadores principales de Today y Results hasta que ECO-01 esté fusionado y verificado.
+- «Cash flow 7 d» se mantiene, con su explicación: oro que entró menos oro que salió en 7 días, sin valorar el stock.
+- Las pantallas históricas con cálculos FIFO llevan una advertencia visible. Esto se hace en las páginas nuevas (fase 2) y, en la clásica, con la banda de §2.1 desde N-10.
+
+**N-06 (D-11, condición 2 del asesor):**
+1. **Inventario previo de todas las vías de exportación** y de quién las llama. Incluye `broker_export.export_after_download()`, señalado por el asesor, además de `SettingsPage.send_broker_prices`/`_export_job` y `listsync`.
+2. **Referencia de comportamiento anterior a la extracción.** Se graba **antes** de tocar el código y es independiente de la función nueva:
+   - datos ficticios, reloj controlado y entradas deterministas;
+   - archivo Data.lua byte a byte;
+   - estados de sincronización y revisiones;
+   - mensajes de error;
+   - efectos secundarios (archivos, metadatos, preferencias).
+3. **Casos:**
+   - exportación manual;
+   - exportación automática tras la descarga y el recálculo;
+   - añadir, editar, quitar y vaciar listas;
+   - exportación al arrancar y al cerrar;
+   - cambio de mercado y de presupuesto;
+   - exportaciones simultáneas;
+   - exportación durante un cambio de configuración;
+   - una exportación antigua que termina después de una más reciente;
+   - fallo de escritura y recuperación;
+   - configuración incompleta o inválida;
+   - base de datos ocupada;
+   - bloqueo de flips automáticos.
+4. Tras extraer, los mismos casos deben dar **exactamente** la misma referencia.
+5. **Revisión económica independiente específica** de N-06, aparte de la revisión de código.
+
+**N-05 (condición 3 del asesor).** Preview impide **activamente** cualquier escritura fuera de la carpeta de prueba, incluidas las rutas elegidas en diálogos. Se prueban:
+- rutas absolutas y relativas;
+- enlaces simbólicos y *junctions* de Windows;
+- cambios de ruta después del arranque y reinicios;
+- procesos secundarios (los *JobProcess*), tareas en segundo plano y operaciones al cerrar;
+- el cambio entre la interfaz clásica y la nueva, que conserva el aislamiento.
+
+Ante cualquier duda, **falla de forma segura**: no arranca, o desactiva la acción. Todas las pruebas usan instalaciones y datos ficticios.
+
+**N-10 (condición 4 del asesor).** Cambiar entre interfaces:
+- no duplica temporizadores, descargas ni importaciones;
+- no pierde cambios pendientes;
+- no altera decisiones económicas ni presupuestos;
+- no hace exportaciones innecesarias;
+- conserva las preferencias compatibles;
+- si la nueva falla al arrancar, abre la clásica.
+
+Cada punto tiene una prueba.
+
+**N-00 (D-10).**
+- Se reutiliza el workflow existente con `workflow_dispatch`, con una entrada opcional `ui_captures` (desactivada por defecto) y la condición de que la rama **no** sea `main`.
+- Las compilaciones de producción, el actualizador y la publicación de artefactos **no cambian**.
+- Solo datos ficticios.
+- El PR incluye la estimación de minutos y de almacenamiento de artefactos.
+
+**Ramas.** Cada PR tiene su rama (base `main`, o el PR del que depende) y una rama de integración `claude/ux-phase0-integration` en borrador. La integración solo sirve para comprobar el conjunto, igual que se hizo en la fase 1 de integridad.

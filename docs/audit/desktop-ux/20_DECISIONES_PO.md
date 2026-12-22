@@ -71,3 +71,38 @@ Se conservan todas las versiones del prototipo (v1, v2, v2.1, v2.2, v2.3 y v2.3.
 5. El mismo texto aparece en la barra superior, en Today, en Sell queue y en Data › Status, con una prueba que lo compara.
 
 Se implementa en N-12 y N-20, sin otra iteración del prototipo. **Pendiente de la decisión D-06 del PO.**
+
+---
+
+# Decisiones del PO del 22-12-2026 (06:07 UTC), sobre el plan 25–27
+
+**Aprobadas: D-01 a D-13.** Detalle y efecto en el plan: [25](25_PLAN_IMPLEMENTACION.md) §12.
+
+**Las que acotan el trabajo:**
+- **D-08.** Se autoriza implementar **solo** N-00, N-01, N-02, N-03, N-04, N-05, N-06, N-10, N-11, N-12 y N-13, en PR **borrador**. No hay merge, publicación, instalación ni cambios en los datos o la configuración reales.
+- **D-03.** El MVP queda aprobado como objetivo de diseño; implementarlo requerirá una autorización posterior.
+- **D-07.** Ejecutar pruebas en el ordenador del PO o usar copias de sus datos requiere una autorización expresa posterior.
+- **D-09.** La interfaz clásica nunca se retira automáticamente.
+
+**D-04.**
+- Se ocultan «Net realised profit» y «Capital at cost» en Today y Results hasta que ECO-01 esté fusionado y **verificado**.
+- «Cash flow 7 d» se mantiene, con su explicación.
+- Las pantallas históricas con FIFO llevan una advertencia visible.
+
+**D-06** se aprueba con estas condiciones:
+- un indicador distinto del estado confirmado;
+- **nunca verde** sin un recibo válido de **la revisión exportada**;
+- la acción «Check in AF-Sell, then post» y la cola consultable;
+- 30 minutos para pasar de «pending» a «loaded: unknown». Ni el tiempo ni «I typed /reload» son evidencia de carga;
+- **no** se implementa «Checked in game»;
+- una exportación nueva invalida cualquier confirmación anterior;
+- un recibo retrasado de una revisión anterior nunca confirma la actual;
+- los estados persisten al cerrar y volver a abrir la app.
+
+**Condiciones del asesor:**
+- tamaños de Windows coherentes con el prototipo (853×432 a 1920×1032);
+- inventario y referencia de comportamiento independiente para N-06, con revisión económica específica;
+- aislamiento activo de `--preview`;
+- comprobaciones de la convivencia de interfaces;
+- informe al final de la fase 0;
+- demostración y guion de 15 minutos al final de la fase 1, antes de la fase 2.
