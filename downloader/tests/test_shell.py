@@ -394,8 +394,8 @@ def test_help_and_provisional_pages(window, monkeypatch):
     window.go("help/glossary")
     page = window.current_page()
     assert page.key == "checks" and page.tabs.tabText(page.tabs.currentIndex()) == "Learn"
-    window.go("data/status")
-    assert window.panels["data/status"].isVisibleTo(window)
+    window.go("data/status")   # N-12: its own page, no provisional panel
+    assert "data/status" not in window.panels and window.current_page().key == "status"
     window.go("settings/preferences")
     assert window.panels["settings/preferences"].isVisibleTo(window)
     window.go("settings/essentials")

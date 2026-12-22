@@ -26,7 +26,10 @@ What only this window shows:
 * Lab (App accuracy, Validation Center, Profiling) only with "Show
   developer tools" (Settings › Preferences or the ☰ menu);
 * provisional panels of Help (Getting started, workflow, shortcuts, release
-  notes), Data › Status and Lab › Profiling (§2.1) above the page they host.
+  notes) and Lab › Profiling (§2.1) above the page they host;
+* its own page Data › Status (N-12, page_status.py) and the sync chip of the
+  top bar: the six stages of App -> Data.lua -> /reload -> game (plan 25
+  §3.4), the same texts on both, kept across restarts (prefs ``sync_state``);
 * the window sizes of §3.2 (UX N-13, gui/fit.py): it fits 853x432 logical
   px; each hosted page scrolls vertically (Today, Flips and Sell queue never
   sideways), header buttons and sub page tabs that do not fit go to "⋯",
@@ -57,13 +60,14 @@ from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QButtonGroup, QCheckBox,
                                QComboBox, QCompleter, QFrame, QGridLayout, QHBoxLayout, QLabel,
                                QLineEdit, QListWidget, QListWidgetItem, QMenu, QMessageBox,
-                               QPlainTextEdit, QPushButton, QRadioButton, QTabBar,
+                               QPlainTextEdit, QPushButton, QRadioButton, QSpinBox, QTabBar,
                                QTabWidget, QTextEdit, QToolButton, QVBoxLayout, QWidget)
 
 from .. import __version__
 from . import fit, host, nav
 from . import shortcuts as sc
 from .main_window import MainWindow
+from .page_status import StatusPage, SyncTracker, TopSyncChip
 from .syncbuttons import SyncButton
 from .ui.notice import Notice
 from .ui.style import Themed, qss
@@ -112,6 +116,14 @@ LAB_HIDDEN = ("{label} is in Lab, shown with Show developer tools (Settings › 
               " the ☰ menu).")
 # Routes that show the whole Settings page (one page until N-33): one title.
 WHOLE_PAGE_TITLES = {"settings": "Settings"}
+# Settings › Advanced of the new layout (N-12, plan 25 §3.4).
+RELOAD_LABEL = "<b>New layout</b>: \"Type /reload\" shown for up to"
+RELOAD_HELP = ("After Data.lua is written, the top bar and Data › Status say \"Written HH:MM ·"
+               " type /reload\" and the posts that need the new file wait. After this long (or"
+               " earlier, with \"I typed /reload\" or a load record of the addon imported after"
+               " the write) they say \"Written HH:MM · load not confirmed\": check in AF-Sell,"
+               " then post. The time is not evidence that the game loaded the file; only a"
+               " receipt of the addon for that file is, and the addon does not send one yet.")
 # Help › Game and app workflow: the sections of Formulas & methodology it shows (§2.1).
 WORKFLOW_SECTIONS = (("basics", "Data and markets"), ("timing", "When the numbers are updated"),
                      ("listsync", "Your lists reach the addon"),
@@ -178,6 +190,10 @@ def editing_field(widget: QWidget | None) -> QWidget | None:
     return None
 
 
+# Status lines (set_status) start a read of the sync stage at most this often.
+SYNC_STATUS_GAP_S = 1.0
+
+
 class ShellWindow(MainWindow):
     """The new interface (host.WindowHost)."""
 
@@ -202,7 +218,10 @@ class ShellWindow(MainWindow):
         self._dest_keys: list[QShortcut] = []
         self.scheme_radios: list[dict[str, QRadioButton]] = []
         self.help_anchor_shown: str | None = None
+        # N-12: the App -> game sync stage (made before the pages: Data › Status shows it).
+        self.sync_tracker = SyncTracker(shared)
         super().__init__(shared)
+        self.sync_tracker.setParent(self)
         self.setWindowTitle(f"Auction Forever {__version__} · new layout")
         self._apply_d04()
         # UX N-13 (plan 25 §3.2): the smallest approved space, 853x432, fits.
@@ -214,6 +233,18 @@ class ShellWindow(MainWindow):
             app.installEventFilter(self.dialog_fitter)
         self._update_side_mode()
         self._start_shortcut_transition(retired)
+        # Read on the window's own timers (no timer or connection of its own, so
+        # both windows run the same ones): the light (update_light, every
+        # syncstatus.POLL_SECONDS at most), the status line (set_status: a line of
+        # the list synchronisation) and refresh_status (every 30 s, after imports).
+        self._sync_polled = 0.0
+        self._sync_soon = False                # a read asked by a status line is due
+        self.sync_tracker.changed.connect(self._sync_changed)
+        self.sync_tracker.poll(full=True)
+        self._sync_changed()
+
+    def _page_classes(self) -> tuple:
+        return super()._page_classes() + (StatusPage,)
 
     # -- building (hooks of MainWindow) -------------------------------------------------
     def _build_central(self) -> QWidget:
@@ -335,8 +366,12 @@ class ShellWindow(MainWindow):
         self.signal_ingame = QToolButton(objectName="ShellSignal")
         self.signal_ingame.setToolTip("Newest in-game scan copied. Click for Data › Status.")
         self.signal_ingame.clicked.connect(lambda: self.go("data/status"))
+        # N-12: the stage of App -> game (the same chip and texts as Data › Status).
+        self.signal_sync = TopSyncChip(self.sync_tracker.model)
+        self.signal_sync.clicked.connect(lambda: self.go("data/status"))
         layout.addWidget(self.signal_data)
         layout.addWidget(self.signal_ingame)
+        layout.addWidget(self.signal_sync)
         layout.addWidget(self._switch_button(host.CLASSIC))
         self.more_button = QToolButton(text="More \u2630")
         self.more_button.setPopupMode(QToolButton.InstantPopup)
@@ -462,12 +497,43 @@ class ShellWindow(MainWindow):
         panels["help/releases"] = panel(
             f"<b>Release notes</b> are not in the app yet (N-34). This is version {__version__};"
             " the formulas below are those of this version.")
-        panels["data/status"] = panel(
-            "<b>Status</b> gets its own page in N-12 (game → app → game, with the 6 stages)."
-            " Until then: Sync & health.")
+        panels["settings/advanced"] = self._advanced_panel()
         panels["lab/profiling"] = panel(
             "<b>Profiling</b>: \"Activate profiling\" and the folder are on the Log page below.")
         return panels
+
+    def _advanced_panel(self) -> QFrame:
+        """Settings › Advanced of the new layout (N-12): the time limit of "type
+        /reload" (a window preference: it never changes Data.lua)."""
+        from .. import syncstatus
+
+        frame = QFrame(objectName="ShellPanel")
+        grid = QGridLayout(frame)
+        grid.setContentsMargins(12, 8, 12, 8)
+        grid.addWidget(QLabel(RELOAD_LABEL), 0, 0)
+        self.reload_minutes = QSpinBox()
+        lo, hi = syncstatus.RELOAD_MINUTES_RANGE
+        self.reload_minutes.setRange(lo, hi)
+        self.reload_minutes.setSuffix(" min")
+        self.reload_minutes.setValue(int(round(syncstatus.reload_minutes(
+            self.shared.prefs[syncstatus.RELOAD_PREF]))))
+        self.reload_minutes.setToolTip(RELOAD_HELP)
+        self.reload_minutes.setAccessibleName(RELOAD_LABEL)
+        self.reload_minutes.valueChanged.connect(self._reload_minutes_changed)
+        grid.addWidget(self.reload_minutes, 0, 1)
+        help_ = QLabel(RELOAD_HELP)
+        help_.setWordWrap(True)
+        help_.setObjectName("Muted")
+        grid.addWidget(help_, 1, 0, 1, 3)
+        grid.setColumnStretch(2, 1)
+        frame.hide()
+        return frame
+
+    def _reload_minutes_changed(self, value: int) -> None:
+        from .. import syncstatus
+
+        self.shared.prefs[syncstatus.RELOAD_PREF] = float(value)
+        self._poll_sync()
 
     def _start_page(self) -> str:
         """The route of the last session in this window, else the classic
@@ -1085,8 +1151,51 @@ class ShellWindow(MainWindow):
             self.signal_data.setText("\u25cb No data yet")
             self.signal_data.setStyleSheet("")
         copied = (self._ingame_status or {}).get("last_copy_at")
-        self.signal_ingame.setText(f"In-game {fmt.time_text(copied)[-5:]}" if copied
+        self.signal_ingame.setText(f"In-game scan {fmt.time_text(copied)[-5:]}" if copied
                                    else "In-game: no scan")
+        if hasattr(self, "signal_sync"):
+            self.signal_sync.refresh()   # the time limit of /reload pending
+
+    # -- N-12: the sync stage ---------------------------------------------------------
+    def _sync_changed(self) -> None:
+        """The model moved (or was replaced): the top bar and Data › Status."""
+        model = self.sync_tracker.model
+        if self.signal_sync.model is not model:
+            self.signal_sync.set_model(model)
+        else:
+            self.signal_sync.refresh()
+        page = self.pages.get("status")
+        if page is not None:
+            page.show_sync()
+
+    def _poll_sync(self, full: bool = False) -> None:
+        tracker = getattr(self, "sync_tracker", None)
+        if tracker is None or not hasattr(self, "signal_sync"):
+            return     # still being built
+        self._sync_polled = time.monotonic()
+        self._sync_soon = False
+        tracker.poll_async(full=full)      # read in a thread: never blocks the window
+
+    def refresh_status(self) -> None:
+        super().refresh_status()
+        self._poll_sync(full=True)   # an in-game import may hold a new addon load record
+
+    def update_light(self) -> None:
+        super().update_light()
+        from .. import syncstatus
+        if time.monotonic() - getattr(self, "_sync_polled", 0.0) >= syncstatus.POLL_SECONDS:
+            self._poll_sync()
+
+    def set_status(self, text: str) -> None:
+        super().set_status(text)
+        # a line of the list synchronisation (written, failed...): read the stage
+        # soon, at most once per SYNC_STATUS_GAP_S (maintenance jobs send bursts)
+        if getattr(self, "_sync_soon", True):
+            return     # one is due already (or the window is still being built)
+        self._sync_soon = True
+        since = time.monotonic() - self._sync_polled
+        QTimer.singleShot(int(max(0.0, SYNC_STATUS_GAP_S - since) * 1000), self,
+                          self._poll_sync)   # dropped if the window is gone
 
     # -- developer tools ---------------------------------------------------------------
     def set_dev_tools(self, on: bool) -> None:

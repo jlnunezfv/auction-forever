@@ -1183,7 +1183,7 @@ CLASSIC_USES = {"page_settings.py": "from .ui.draft import FIELD_TYPES, DraftGua
 
 
 # The new interface's own modules (UX N-10 and later): not classic pages.
-NEW_INTERFACE = {"shell.py"}
+NEW_INTERFACE = {"shell.py", "page_status.py"}
 
 
 def test_no_classic_page_uses_the_library_yet():

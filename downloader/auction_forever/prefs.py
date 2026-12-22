@@ -54,6 +54,10 @@ DEFAULTS = {
     "shortcut_hint_until": 0,   # end of the hints after a key that changed (0 = not started)
     "shortcut_hint_counts": {},  # key -> hints shown (at most 3 per key)
     "what_moved_seen": "",      # version whose "What moved" card was closed ("" = not yet)
+    "sync_state": None,         # new interface: the App -> game sync stage (gui/ui/sync.py,
+                                # SyncModel.to_dict), kept across restarts (plan 25 §3.4)
+    "sync_reload_minutes": 30.0,  # new interface, Settings › Advanced: "type /reload" shown
+                                # this long after a write, then "load not confirmed"
     "splitters": {},
 }
 

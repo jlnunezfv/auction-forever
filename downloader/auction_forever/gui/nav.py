@@ -151,7 +151,7 @@ NEW: tuple[Dest, ...] = (
         Sub("items", "Items", (Host("market"),), note="N-32"),
         Sub("watchlist", "Watchlist", (Host("watchlist"),), note="N-32")), "Ctrl+6"),
     Dest("data", "Data", "\u2261", (
-        Sub("status", "Status", (Host("synchealth"),), note="its own page in N-12"),
+        Sub("status", "Status", (Host("status"),), note="N-12: game → app → game"),
         Sub("downloads", "Downloads", (Host("downloads"),
                                        Host("auctions", as_tab="Download history")), note="N-32"),
         Sub("ingame", "In-game scans", (Host("ingame"),)),
@@ -181,6 +181,10 @@ NEW: tuple[Dest, ...] = (
 
 # Pages shown outside the tree, the same way in both windows (the item sheet).
 DETAIL_PAGES = ("item",)
+
+# Pages only the new window has (its own pages, plan 25 §2.1): the classic
+# window never makes them.
+SHELL_PAGES = ("status",)
 
 # Keys the new window keeps for itself (plan 25 §1.1), besides the
 # destinations' own (Dest.shortcut).
