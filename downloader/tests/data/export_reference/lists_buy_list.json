@@ -1,0 +1,276 @@
+{
+ "case": "lists_buy_list",
+ "steps": [
+  {
+   "addon_folder_files": [
+    "Data.lua",
+    "PriceBrokerForever_Data.toc"
+   ],
+   "broker_status": [
+    "Writing the prices..."
+   ],
+   "data_dir_files": [
+    "_forever_",
+    "addon.db",
+    "history.db",
+    "price-broker-export.json",
+    "stats.db"
+   ],
+   "data_lua_sha256": "2aec2959bee61e72c12023d4c4f050397b75cb161aae5873dc133202e7f00f70",
+   "listsync": {
+    "lists_rev": 1,
+    "settings_rev": 0,
+    "stats_rev": 0,
+    "written_at": 1797700000,
+    "written_gen": 1,
+    "written_lists_rev": 1,
+    "written_settings_rev": 0,
+    "written_stats_rev": 0
+   },
+   "prefs_file": null,
+   "publications": [
+    [
+     1797700000,
+     1797700000,
+     "written",
+     null
+    ]
+   ],
+   "retries_waiting": 0,
+   "show_broker_calls": 1,
+   "status_bar": [
+    "Your lists are sent: Price Broker Forever's Data.lua was written at 17:06:40. Type /reload in the game to load them."
+   ],
+   "status_file": {
+    "at": 1797700000,
+    "constants": 281,
+    "error": "",
+    "folder": "<ROOT>/_forever_/Interface/AddOns/PriceBrokerForever_Data",
+    "generated_at": 1797700000,
+    "items": 3,
+    "markets": 2
+   },
+   "step": "add",
+   "tasks": [
+    [
+     "Sending prices to Price Broker Forever",
+     "writing the prices"
+    ]
+   ],
+   "toc_sha256": "8c77cd12038f3ddf7434f0528db28a065fd2bd82cbf6849382fb5bef2ae715dd"
+  },
+  {
+   "addon_folder_files": [
+    "Data.lua",
+    "PriceBrokerForever_Data.toc"
+   ],
+   "broker_status": [
+    "Writing the prices..."
+   ],
+   "data_dir_files": [
+    "_forever_",
+    "addon.db",
+    "history.db",
+    "price-broker-export.json",
+    "stats.db"
+   ],
+   "data_lua_sha256": "1c2947fc8f23319587c103a5ab1758a6e9e5661d19370d91e27640c20062dbc6",
+   "listsync": {
+    "lists_rev": 2,
+    "settings_rev": 0,
+    "stats_rev": 0,
+    "written_at": 1797700000,
+    "written_gen": 2,
+    "written_lists_rev": 2,
+    "written_settings_rev": 0,
+    "written_stats_rev": 0
+   },
+   "prefs_file": null,
+   "publications": [
+    [
+     1797700000,
+     1797700000,
+     "written",
+     null
+    ],
+    [
+     1797700000,
+     1797700000,
+     "written",
+     null
+    ]
+   ],
+   "retries_waiting": 0,
+   "show_broker_calls": 1,
+   "status_bar": [
+    "Your lists are sent: Price Broker Forever's Data.lua was written at 17:06:40. Type /reload in the game to load them."
+   ],
+   "status_file": {
+    "at": 1797700000,
+    "constants": 281,
+    "error": "",
+    "folder": "<ROOT>/_forever_/Interface/AddOns/PriceBrokerForever_Data",
+    "generated_at": 1797700000,
+    "items": 3,
+    "markets": 2
+   },
+   "step": "edit",
+   "tasks": [
+    [
+     "Sending prices to Price Broker Forever",
+     "writing the prices"
+    ]
+   ],
+   "toc_sha256": "8c77cd12038f3ddf7434f0528db28a065fd2bd82cbf6849382fb5bef2ae715dd"
+  },
+  {
+   "addon_folder_files": [
+    "Data.lua",
+    "PriceBrokerForever_Data.toc"
+   ],
+   "broker_status": [
+    "Writing the prices..."
+   ],
+   "data_dir_files": [
+    "_forever_",
+    "addon.db",
+    "history.db",
+    "price-broker-export.json",
+    "stats.db"
+   ],
+   "data_lua_sha256": "8ea8556ea67dab1ef57955bfaa3ea9c7d901d168e10e4755d84e7d5b25cd9c33",
+   "listsync": {
+    "lists_rev": 3,
+    "settings_rev": 0,
+    "stats_rev": 0,
+    "written_at": 1797700000,
+    "written_gen": 3,
+    "written_lists_rev": 3,
+    "written_settings_rev": 0,
+    "written_stats_rev": 0
+   },
+   "prefs_file": null,
+   "publications": [
+    [
+     1797700000,
+     1797700000,
+     "written",
+     null
+    ],
+    [
+     1797700000,
+     1797700000,
+     "written",
+     null
+    ],
+    [
+     1797700000,
+     1797700000,
+     "written",
+     null
+    ]
+   ],
+   "retries_waiting": 0,
+   "show_broker_calls": 1,
+   "status_bar": [
+    "Your lists are sent: Price Broker Forever's Data.lua was written at 17:06:40. Type /reload in the game to load them."
+   ],
+   "status_file": {
+    "at": 1797700000,
+    "constants": 284,
+    "error": "",
+    "folder": "<ROOT>/_forever_/Interface/AddOns/PriceBrokerForever_Data",
+    "generated_at": 1797700000,
+    "items": 3,
+    "markets": 2
+   },
+   "step": "add another market",
+   "tasks": [
+    [
+     "Sending prices to Price Broker Forever",
+     "writing the prices"
+    ]
+   ],
+   "toc_sha256": "8c77cd12038f3ddf7434f0528db28a065fd2bd82cbf6849382fb5bef2ae715dd"
+  },
+  {
+   "addon_folder_files": [
+    "Data.lua",
+    "PriceBrokerForever_Data.toc"
+   ],
+   "broker_status": [
+    "Writing the prices..."
+   ],
+   "data_dir_files": [
+    "_forever_",
+    "addon.db",
+    "history.db",
+    "price-broker-export.json",
+    "stats.db"
+   ],
+   "data_lua_sha256": "a42fa7c2409ab1ea2caf814a74c49ef4076be72c2ebf7d211367389ea943d73d",
+   "listsync": {
+    "lists_rev": 7,
+    "settings_rev": 0,
+    "stats_rev": 0,
+    "written_at": 1797700000,
+    "written_gen": 4,
+    "written_lists_rev": 7,
+    "written_settings_rev": 0,
+    "written_stats_rev": 0
+   },
+   "page_text": [
+    "2 removed from the buy list. Saved; sending it to Price Broker Forever... Removing an entry means you no longer want that trade: an automatic flip of the same item is not sent again until you add the item again yourself (Settings, Flipping). Crafting reagents are not affected."
+   ],
+   "prefs_file": null,
+   "publications": [
+    [
+     1797700000,
+     1797700000,
+     "written",
+     null
+    ],
+    [
+     1797700000,
+     1797700000,
+     "written",
+     null
+    ],
+    [
+     1797700000,
+     1797700000,
+     "written",
+     null
+    ],
+    [
+     1797700000,
+     1797700000,
+     "written",
+     null
+    ]
+   ],
+   "retries_waiting": 0,
+   "show_broker_calls": 1,
+   "status_bar": [
+    "Your lists are sent: Price Broker Forever's Data.lua was written at 17:06:40. Type /reload in the game to load them."
+   ],
+   "status_file": {
+    "at": 1797700000,
+    "constants": 269,
+    "error": "",
+    "folder": "<ROOT>/_forever_/Interface/AddOns/PriceBrokerForever_Data",
+    "generated_at": 1797700000,
+    "items": 3,
+    "markets": 2
+   },
+   "step": "remove both (clear)",
+   "tasks": [
+    [
+     "Sending prices to Price Broker Forever",
+     "writing the prices"
+    ]
+   ],
+   "toc_sha256": "8c77cd12038f3ddf7434f0528db28a065fd2bd82cbf6849382fb5bef2ae715dd"
+  }
+ ]
+}

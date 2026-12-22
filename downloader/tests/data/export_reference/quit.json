@@ -1,0 +1,500 @@
+{
+ "case": "quit",
+ "steps": [
+  {
+   "addon_folder_files": null,
+   "asked": [],
+   "broker_status": [],
+   "data_dir_files": [
+    "_forever_",
+    "addon.db",
+    "history.db",
+    "stats.db"
+   ],
+   "data_lua_sha256": null,
+   "listsync": {
+    "lists_rev": 0,
+    "settings_rev": 0,
+    "stats_rev": 0,
+    "written_at": 0,
+    "written_gen": 0,
+    "written_lists_rev": 0,
+    "written_settings_rev": 0,
+    "written_stats_rev": 0
+   },
+   "prefs_file": null,
+   "publications": [],
+   "quit": true,
+   "retries_waiting": 0,
+   "show_broker_calls": 0,
+   "status_bar": [],
+   "status_file": null,
+   "step": "nothing pending: quit",
+   "tasks": [],
+   "toc_sha256": null
+  },
+  {
+   "addon_folder_files": null,
+   "broker_status": [
+    "Writing the prices..."
+   ],
+   "data_dir_files": [
+    "_forever_",
+    "addon.db",
+    "history.db",
+    "stats.db"
+   ],
+   "data_lua_sha256": null,
+   "listsync": {
+    "lists_rev": 1,
+    "settings_rev": 0,
+    "stats_rev": 0,
+    "written_at": 0,
+    "written_gen": 0,
+    "written_lists_rev": 0,
+    "written_settings_rev": 0,
+    "written_stats_rev": 0
+   },
+   "pending": [
+    "saved changes not written to Data.lua yet"
+   ],
+   "prefs_file": null,
+   "publications": [],
+   "retries_waiting": 0,
+   "show_broker_calls": 0,
+   "status_bar": [
+    "Added to the sell queue of PvE Horde, at Price Broker's live price. Saved; sending it to Price Broker Forever..."
+   ],
+   "status_file": null,
+   "step": "export in flight",
+   "tasks": [
+    [
+     "Sending prices to Price Broker Forever",
+     "writing the prices"
+    ]
+   ],
+   "toc_sha256": null
+  },
+  {
+   "addon_folder_files": [
+    "Data.lua",
+    "PriceBrokerForever_Data.toc"
+   ],
+   "asked": [],
+   "broker_status": [],
+   "data_dir_files": [
+    "_forever_",
+    "addon.db",
+    "history.db",
+    "price-broker-export.json",
+    "stats.db"
+   ],
+   "data_lua_sha256": "5beb681898c0b275f9f06178156744d7e2942435811319a3d0864378837f6441",
+   "listsync": {
+    "lists_rev": 1,
+    "settings_rev": 0,
+    "stats_rev": 0,
+    "written_at": 1797700000,
+    "written_gen": 1,
+    "written_lists_rev": 1,
+    "written_settings_rev": 0,
+    "written_stats_rev": 0
+   },
+   "prefs_file": null,
+   "publications": [
+    [
+     1797700000,
+     1797700000,
+     "written",
+     null
+    ]
+   ],
+   "quit": true,
+   "retries_waiting": 0,
+   "show_broker_calls": 1,
+   "status_bar": [],
+   "status_file": {
+    "at": 1797700000,
+    "constants": 275,
+    "error": "",
+    "folder": "<ROOT>/_forever_/Interface/AddOns/PriceBrokerForever_Data",
+    "generated_at": 1797700000,
+    "items": 3,
+    "markets": 2
+   },
+   "step": "quit flushes",
+   "tasks": [],
+   "toc_sha256": "8c77cd12038f3ddf7434f0528db28a065fd2bd82cbf6849382fb5bef2ae715dd"
+  },
+  {
+   "addon_folder_files": [
+    "Data.lua",
+    "PriceBrokerForever_Data.toc"
+   ],
+   "broker_status": [],
+   "data_dir_files": [
+    "_forever_",
+    "addon.db",
+    "history.db",
+    "price-broker-export.json",
+    "stats.db"
+   ],
+   "data_lua_sha256": "5beb681898c0b275f9f06178156744d7e2942435811319a3d0864378837f6441",
+   "listsync": {
+    "lists_rev": 1,
+    "settings_rev": 0,
+    "stats_rev": 0,
+    "written_at": 1797700000,
+    "written_gen": 2,
+    "written_lists_rev": 1,
+    "written_settings_rev": 0,
+    "written_stats_rev": 0
+   },
+   "prefs_file": null,
+   "publications": [
+    [
+     1797700000,
+     1797700000,
+     "written",
+     null
+    ],
+    [
+     1797700000,
+     1797700000,
+     "written",
+     null
+    ]
+   ],
+   "retries_waiting": 0,
+   "show_broker_calls": 1,
+   "status_bar": [
+    "Your lists are sent: Price Broker Forever's Data.lua was written at 17:06:40. Type /reload in the game to load them."
+   ],
+   "status_file": {
+    "at": 1797700000,
+    "constants": 275,
+    "error": "",
+    "folder": "<ROOT>/_forever_/Interface/AddOns/PriceBrokerForever_Data",
+    "generated_at": 1797700000,
+    "items": 3,
+    "markets": 2
+   },
+   "step": "the job in flight ends",
+   "tasks": [],
+   "toc_sha256": "8c77cd12038f3ddf7434f0528db28a065fd2bd82cbf6849382fb5bef2ae715dd"
+  },
+  {
+   "addon_folder_files": [
+    "Data.lua",
+    "PriceBrokerForever_Data.toc"
+   ],
+   "asked": [
+    [
+     "Quit Auction Forever",
+     "Your lists are saved in the app but NOT sent to the addon: disk full (test) They are sent when the app starts again.\n\nQuit anyway?"
+    ]
+   ],
+   "broker_status": [
+    "Writing the prices..."
+   ],
+   "data_dir_files": [
+    "_forever_",
+    "addon.db",
+    "history.db",
+    "price-broker-export.json",
+    "stats.db"
+   ],
+   "data_lua_sha256": "5beb681898c0b275f9f06178156744d7e2942435811319a3d0864378837f6441",
+   "listsync": {
+    "lists_rev": 2,
+    "settings_rev": 0,
+    "stats_rev": 0,
+    "written_at": 1797700000,
+    "written_gen": 2,
+    "written_lists_rev": 1,
+    "written_settings_rev": 0,
+    "written_stats_rev": 0
+   },
+   "prefs_file": null,
+   "publications": [
+    [
+     1797700000,
+     1797700000,
+     "written",
+     null
+    ],
+    [
+     1797700000,
+     1797700000,
+     "written",
+     null
+    ],
+    [
+     1797700000,
+     1797700000,
+     "failed",
+     "disk full (test)"
+    ]
+   ],
+   "quit": false,
+   "retries_waiting": 0,
+   "show_broker_calls": 1,
+   "status_bar": [
+    "Added to the sell queue of PvE Horde, at Price Broker's live price. Saved; sending it to Price Broker Forever..."
+   ],
+   "status_file": {
+    "at": 1797700000,
+    "constants": 275,
+    "error": "disk full (test)",
+    "folder": "<ROOT>/_forever_/Interface/AddOns/PriceBrokerForever_Data",
+    "generated_at": 1797700000,
+    "items": 3,
+    "markets": 2
+   },
+   "step": "quit, write fails, Cancel",
+   "tasks": [
+    [
+     "Sending prices to Price Broker Forever",
+     "writing the prices"
+    ]
+   ],
+   "toc_sha256": "8c77cd12038f3ddf7434f0528db28a065fd2bd82cbf6849382fb5bef2ae715dd"
+  },
+  {
+   "addon_folder_files": [
+    "Data.lua",
+    "PriceBrokerForever_Data.toc"
+   ],
+   "asked": [
+    [
+     "Quit Auction Forever",
+     "Your lists are saved in the app but NOT sent to the addon: disk full (test) They are sent when the app starts again.\n\nQuit anyway?"
+    ],
+    [
+     "Quit Auction Forever",
+     "Your lists are saved in the app but NOT sent to the addon: disk full (test) They are sent when the app starts again.\n\nQuit anyway?"
+    ]
+   ],
+   "broker_status": [],
+   "data_dir_files": [
+    "_forever_",
+    "addon.db",
+    "history.db",
+    "price-broker-export.json",
+    "stats.db"
+   ],
+   "data_lua_sha256": "5beb681898c0b275f9f06178156744d7e2942435811319a3d0864378837f6441",
+   "listsync": {
+    "lists_rev": 2,
+    "settings_rev": 0,
+    "stats_rev": 0,
+    "written_at": 1797700000,
+    "written_gen": 2,
+    "written_lists_rev": 1,
+    "written_settings_rev": 0,
+    "written_stats_rev": 0
+   },
+   "prefs_file": null,
+   "publications": [
+    [
+     1797700000,
+     1797700000,
+     "written",
+     null
+    ],
+    [
+     1797700000,
+     1797700000,
+     "written",
+     null
+    ],
+    [
+     1797700000,
+     1797700000,
+     "failed",
+     "disk full (test)"
+    ],
+    [
+     1797700000,
+     1797700000,
+     "failed",
+     "disk full (test)"
+    ]
+   ],
+   "quit": true,
+   "retries_waiting": 0,
+   "show_broker_calls": 1,
+   "status_bar": [],
+   "status_file": {
+    "at": 1797700000,
+    "constants": 275,
+    "error": "disk full (test)",
+    "folder": "<ROOT>/_forever_/Interface/AddOns/PriceBrokerForever_Data",
+    "generated_at": 1797700000,
+    "items": 3,
+    "markets": 2
+   },
+   "step": "quit, write fails, Yes",
+   "tasks": [],
+   "toc_sha256": "8c77cd12038f3ddf7434f0528db28a065fd2bd82cbf6849382fb5bef2ae715dd"
+  },
+  {
+   "addon_folder_files": [
+    "Data.lua",
+    "PriceBrokerForever_Data.toc"
+   ],
+   "asked": [
+    [
+     "Quit Auction Forever",
+     "Your lists are saved in the app but NOT sent to the addon: disk full (test) They are sent when the app starts again.\n\nQuit anyway?"
+    ],
+    [
+     "Quit Auction Forever",
+     "Your lists are saved in the app but NOT sent to the addon: disk full (test) They are sent when the app starts again.\n\nQuit anyway?"
+    ]
+   ],
+   "broker_status": [],
+   "data_dir_files": [
+    "_forever_",
+    "addon.db",
+    "history.db",
+    "price-broker-export.json",
+    "stats.db"
+   ],
+   "data_lua_sha256": "020bc198c3633c40ff25d48fa5246a7ee50aa3765391365eeab3815febb646ec",
+   "listsync": {
+    "lists_rev": 2,
+    "settings_rev": 0,
+    "stats_rev": 0,
+    "written_at": 1797700000,
+    "written_gen": 3,
+    "written_lists_rev": 2,
+    "written_settings_rev": 0,
+    "written_stats_rev": 0
+   },
+   "prefs_file": null,
+   "publications": [
+    [
+     1797700000,
+     1797700000,
+     "written",
+     null
+    ],
+    [
+     1797700000,
+     1797700000,
+     "written",
+     null
+    ],
+    [
+     1797700000,
+     1797700000,
+     "failed",
+     "disk full (test)"
+    ],
+    [
+     1797700000,
+     1797700000,
+     "failed",
+     "disk full (test)"
+    ],
+    [
+     1797700000,
+     1797700000,
+     "written",
+     null
+    ]
+   ],
+   "quit": true,
+   "retries_waiting": 0,
+   "show_broker_calls": 1,
+   "status_bar": [],
+   "status_file": {
+    "at": 1797700000,
+    "constants": 275,
+    "error": "",
+    "folder": "<ROOT>/_forever_/Interface/AddOns/PriceBrokerForever_Data",
+    "generated_at": 1797700000,
+    "items": 3,
+    "markets": 2
+   },
+   "step": "quit, write works",
+   "tasks": [],
+   "toc_sha256": "8c77cd12038f3ddf7434f0528db28a065fd2bd82cbf6849382fb5bef2ae715dd"
+  },
+  {
+   "addon_folder_files": [
+    "Data.lua",
+    "PriceBrokerForever_Data.toc"
+   ],
+   "broker_status": [],
+   "data_dir_files": [
+    "_forever_",
+    "addon.db",
+    "history.db",
+    "price-broker-export.json",
+    "stats.db"
+   ],
+   "data_lua_sha256": "020bc198c3633c40ff25d48fa5246a7ee50aa3765391365eeab3815febb646ec",
+   "listsync": {
+    "lists_rev": 2,
+    "settings_rev": 0,
+    "stats_rev": 0,
+    "written_at": 1797700000,
+    "written_gen": 3,
+    "written_lists_rev": 2,
+    "written_settings_rev": 0,
+    "written_stats_rev": 0
+   },
+   "prefs_file": null,
+   "publications": [
+    [
+     1797700000,
+     1797700000,
+     "written",
+     null
+    ],
+    [
+     1797700000,
+     1797700000,
+     "written",
+     null
+    ],
+    [
+     1797700000,
+     1797700000,
+     "failed",
+     "disk full (test)"
+    ],
+    [
+     1797700000,
+     1797700000,
+     "failed",
+     "disk full (test)"
+    ],
+    [
+     1797700000,
+     1797700000,
+     "written",
+     null
+    ]
+   ],
+   "quit": true,
+   "retries_waiting": 0,
+   "show_broker_calls": 0,
+   "status_bar": [],
+   "status_file": {
+    "at": 1797700000,
+    "constants": 275,
+    "error": "",
+    "folder": "<ROOT>/_forever_/Interface/AddOns/PriceBrokerForever_Data",
+    "generated_at": 1797700000,
+    "items": 3,
+    "markets": 2
+   },
+   "step": "quit without a window",
+   "tasks": [],
+   "toc_sha256": "8c77cd12038f3ddf7434f0528db28a065fd2bd82cbf6849382fb5bef2ae715dd"
+  }
+ ]
+}
