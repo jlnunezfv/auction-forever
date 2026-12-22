@@ -13,13 +13,15 @@ from test_checks_page import RESULT
 
 from auction_forever import accuracy, kpisnapshot, readiness10g, reconfigure
 from auction_forever import checks_guide as guide
-from auction_forever.gui.theme import LIGHT
 
 # The golden tables were recorded with the light theme's orange of that time
 # (#b45309). UX N-02 darkened it for contrast (UX-030): only that colour is
-# translated, every number and text is compared as recorded.
+# translated, every number and text is compared as recorded. The new value is
+# hard-coded (not read from theme.LIGHT) so this test does not follow a later,
+# accidental change of the token; test_theme_tokens.py pins it as well.
+LIGHT_ORANGE_N02 = "#a14a00"
 GOLDEN = json.loads((Path(__file__).parent / "data" / "accuracy_golden_d6a8669.json")
-                    .read_text(encoding="utf-8").replace("#b45309", LIGHT["orange"]))
+                    .read_text(encoding="utf-8").replace("#b45309", LIGHT_ORANGE_N02))
 NOW = 1_800_000_000
 READY = {"computed": True, "computed_at": NOW - 3600, "region": "eu",
          "track_status": {"C": {"status": "not_evaluable", "confirmatory_eligible": 0,
