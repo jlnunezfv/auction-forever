@@ -4,11 +4,20 @@
 * Inventory: every button, action, inner tab, shortcut and row menu entry
   found on the classic window has a home in the new tree (a route hosting its
   page, and its inner tab). The list is read from the widgets, not written
-  by hand.
+  by hand, and compared with a frozen golden list, tests/data/nav_inventory.json
+  ((page, kind, inner tab, name) -> route): any element added, removed or no
+  longer hosted by its route fails until the golden list is updated with a
+  reviewed route for it (granularity: one element per page, kind, inner tab
+  and name; a second element with the same name in the same place is the same
+  entry). Dialogs opened from pages and context menus built on demand (other
+  than the tables' row menus) are not walked.
 * The new routes, the aliases and the migration of the "page" preference.
 
 Skipped when PySide6 is not installed. Runs without a screen."""
+import json
 import os
+import re
+from pathlib import Path
 
 import pytest
 
@@ -74,6 +83,11 @@ ALLOWLIST: dict[tuple[str, str], str] = {}
 # The sidebar's sync and addon tiles (window chrome, not a page): their new
 # home, where their menu entries lead (plan 26 §5: Data > Status and the top
 # bar signals; the addon versions in Settings > Files & addons).
+GOLDEN = Path(__file__).resolve().parent / "data" / "nav_inventory.json"
+# NAV_INVENTORY_UPDATE=1 rewrites the golden list from the window (a new
+# element gets the route _home suggests): review every changed route.
+UPDATE_ENV = "NAV_INVENTORY_UPDATE"
+
 CHROME_HOMES = {"Download API": "data/status", "Import in-game": "data/status",
                 "Scanner": "settings/files", "Price Broker": "settings/files"}
 
@@ -190,7 +204,7 @@ def test_every_classic_route_has_an_alias_or_the_same_route():
         assert d.key in nav.ROUTE_ALIASES or d.key in {n.key for n in nav.NEW}, d.key
     for key, target in nav.ROUTE_ALIASES.items():
         assert key not in nav.NEW_ROUTES, key
-        assert nav.migrate_page_pref(target) == target, key
+        assert nav.migrate_page_pref(target, dev_tools=True) == target, key
 
 
 def test_migrate_page_pref():
@@ -205,21 +219,47 @@ def test_migrate_page_pref():
     assert m("settings") == "settings/essentials"
     assert m("craft") == "craft/recipes"
     assert m("sell") == "sell/auctions"
-    for nothing in ("", None, 3, "item", "nowhere", "buy/nowhere", "market/items#nowhere"):
+    for nothing in ("", None, 3, "item", "nowhere", "buy/nowhere", "#x", "buy/nowhere#x"):
         assert m(nothing) == ""
+    # an unknown anchor is dropped, the route is kept (review P3-4)
+    assert m("market/items#nowhere") == "market/items"
+    assert m("today/today#x") == "today/today"
+    assert m("results/myflips#x") == "results/trades#my-flips"
     values = (set(nav.CLASSIC_ROUTES) | set(nav.NEW_ROUTES) | set(nav.ROUTE_ALIASES)
               | set(nav.ROUTE_ALIASES.values()) | {d.key for d in nav.CLASSIC + nav.NEW}
               | {h.page for s in nav.CLASSIC_ROUTES.values() for h in s.hosts}
-              | {"", "item", "nowhere"})
-    for value in values:
-        once = m(value)
-        assert m(once) == once, value   # idempotent
-        if value and value != "item" and value != "nowhere":
-            assert once.partition("#")[0] in nav.NEW_ROUTES, value
-    # Classic values land on a route showing the same page.
+              | {f"{r}#{a}" for r in nav.NEW_ROUTES for a in nav.route_tabs(r)}
+              | {"", "item", "nowhere", "today/today#x"})
+    for dev in (False, True):
+        for value in values:
+            once = m(value, dev_tools=dev)
+            assert m(once, dev_tools=dev) == once, (value, dev)   # idempotent
+            # never a route the window does not show (review P2-2)
+            assert once == "" or nav.shown(once, dev), (value, dev, once)
+            if dev and value and value not in ("item", "nowhere"):
+                assert once.partition("#")[0] in nav.NEW_ROUTES, value
+    # Classic values land on a route showing the same page (developer tools on,
+    # so that App accuracy and the Validation Center reach Lab).
     for rid, sub in nav.CLASSIC_ROUTES.items():
-        new = nav.NEW_ROUTES[m(rid).partition("#")[0]]
+        new = nav.NEW_ROUTES[m(rid, dev_tools=True).partition("#")[0]]
         assert sub.page in {h.page for h in new.hosts}, rid
+
+
+def test_migration_never_lands_on_a_hidden_route():
+    """Review P2-2: Sell > Positions is hidden (ECO-01) and Lab is shown only
+    with the developer tools: a stored value never opens them."""
+    m = nav.migrate_page_pref
+    hidden = [r for r in nav.NEW_ROUTES if not nav.NEW_ROUTES[r].visible]
+    assert hidden == ["sell/positions"]
+    assert m("sell/positions") == m("sell/positions", dev_tools=True) == "sell/auctions"
+    assert m("sell/positions#my-flips") == "sell/auctions"
+    for value in ("checks", "results/accuracy", "validation", "data/validation", "lab",
+                  "lab/accuracy", "lab/validation", "lab/profiling"):
+        assert m(value) == "", value                       # the window's first page
+        assert m(value, dev_tools=True).startswith("lab/"), value
+    assert not nav.shown("lab/accuracy") and nav.shown("lab/accuracy", dev_tools=True)
+    assert not nav.shown("sell/positions", dev_tools=True)
+    assert nav.shown("data/downloads#download-history") and not nav.shown("nowhere/x")
 
 
 def test_migration_does_not_touch_the_classic_window(window):
@@ -302,14 +342,76 @@ def inventory(window) -> list[tuple[str, str, str | None, str]]:
 
 
 def _home(key: str, tab: str | None) -> str | None:
-    """The new route where an element of a page (and inner tab) lives."""
+    """The new route where an element of a page (and inner tab) lives: a
+    shown route first (a hidden one, like Sell > Positions, only when no
+    shown route hosts it)."""
     if key in nav.DETAIL_PAGES:
         return "detail"
-    for rid, sub in nav.NEW_ROUTES.items():
-        for host in sub.hosts:
-            if host.page == key and (tab is None or not host.tabs or tab in host.tabs):
-                return rid
-    return None
+    hosting = [rid for rid, sub in nav.NEW_ROUTES.items() for host in sub.hosts
+               if host.page == key and (tab is None or not host.tabs or tab in host.tabs)]
+    shown = [rid for rid in hosting if nav.NEW_ROUTES[rid].visible]
+    return (shown or hosting or [None])[0]
+
+
+def _stable(text: str) -> str:
+    """A name without the count some tabs show: "Listed now (3)" -> "Listed now"."""
+    return re.sub(r"\s*\(\d+\)$", "", text)
+
+
+def _key(element: tuple[str, str, str | None, str]) -> str:
+    page, kind, tab, name = element
+    return f"{page} | {kind} | {_stable(tab) if tab is not None else '-'} | {_stable(name)}"
+
+
+def _hosts(route: str, page: str, tab: str | None) -> bool:
+    """True when `route` shows `page` (and its inner tab `tab`)."""
+    if route == "detail":
+        return page in nav.DETAIL_PAGES
+    sub = nav.NEW_ROUTES.get(route)
+    return sub is not None and any(
+        h.page == page and (tab is None or not h.tabs or tab in h.tabs) for h in sub.hosts)
+
+
+def golden_problems(found, golden: dict[str, str]) -> list[str]:
+    """What differs between the elements found on the window and the golden
+    list (key -> route): new elements, elements gone, routes that do not host
+    their element (any of them fails the test)."""
+    named = {_key(f): f for f in found if f[3]}
+    problems = [f"new element, add it to {GOLDEN.name} with its route: {k!r}"
+                f" (suggested: {_home(*_split(named[k]))})"
+                for k in sorted(set(named) - set(golden))]
+    problems += [f"element gone, remove it from {GOLDEN.name}: {k!r}"
+                 for k in sorted(set(golden) - set(named))]
+    for k in sorted(set(golden) & set(named)):
+        page, _kind, tab, _name = named[k]
+        if not _hosts(golden[k], page, tab):
+            problems.append(f"{k!r}: the route {golden[k]!r} does not show it")
+    return problems
+
+
+def _split(element) -> tuple[str, str | None]:
+    return element[0], element[2]
+
+
+def test_golden_list_catches_a_new_button_on_a_routed_page():
+    """Review P2-1: a new button on a page (or tab) that already has a home
+    fails until it is added to the golden list with a route."""
+    golden = json.loads(GOLDEN.read_text(encoding="utf-8"))["elements"]
+    found = [tuple(k.split(" | ")) for k in golden]
+    found = [(p, kind, None if tab == "-" else tab, name) for p, kind, tab, name in found]
+    assert golden_problems(found, golden) == []
+    orphan = ("gold", "QPushButton", None, "Orphan action nobody routed")
+    in_tab = ("portfolio", "QPushButton", "Holdings", "Orphan in tab")
+    problems = golden_problems(found + [orphan, in_tab], golden)
+    assert len(problems) == 2 and all("new element" in p for p in problems)
+    assert "results/gold" in problems[0] + problems[1]
+    # an element removed, and one whose route no longer shows it
+    assert any("element gone" in p for p in golden_problems(found[1:], golden))
+    ledger = "gold | tab | Ledger | Ledger"
+    assert golden[ledger] == "results/gold"
+    moved = dict(golden, **{ledger: "help/formulas"})
+    assert golden_problems(found, moved) == [f"{ledger!r}: the route 'help/formulas' does not"
+                                             " show it"]
 
 
 def test_inventory_every_classic_element_has_a_home(window, capsys):
@@ -344,6 +446,22 @@ def test_inventory_every_classic_element_has_a_home(window, capsys):
               f" mapped {mapped}, allowlisted {len(allowed)}, missing {len(missing)};"
               f" {unnamed} unnamed Qt internals; window chrome {chrome} (all mapped)")
     assert not missing, missing
+    # The golden list (review P2-1): every element, one by one, with its route.
+    current = {_key(f): _home(f[0], f[2]) for f in named}
+    if os.environ.get(UPDATE_ENV):
+        old = json.loads(GOLDEN.read_text(encoding="utf-8"))["elements"] \
+            if GOLDEN.exists() else {}
+        GOLDEN.parent.mkdir(exist_ok=True)
+        GOLDEN.write_text(json.dumps({
+            "note": "N-01 navigation inventory: (page | kind | inner tab | name) -> route of"
+                    " the new tree. Frozen: a new, removed or re-homed element fails"
+                    " tests/test_nav_inventory.py until this list is updated (run it with"
+                    f" {UPDATE_ENV}=1 and review every route).",
+            "elements": {k: old.get(k, v) for k, v in sorted(current.items())}},
+            indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+    golden = json.loads(GOLDEN.read_text(encoding="utf-8"))["elements"]
+    problems = golden_problems(found, golden)
+    assert not problems, "\n".join(problems)
     # Not vacuous: every page was walked, with its tabs and row menus.
     assert {f[0] for f in named} == set(window.pages)
     assert kinds.get("row menu", 0) > 0 and kinds.get("tab", 0) > 30

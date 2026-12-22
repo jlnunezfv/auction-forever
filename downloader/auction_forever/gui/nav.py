@@ -10,10 +10,13 @@ Two trees live here:
   the inner tabs it shows (§2.1). Nothing shows this tree yet (that is N-10).
 
 A route is "dest/sub"; "dest/sub#anchor" also names an inner tab of the route
-(the anchor is ``anchor(tab name)``). ``ROUTE_ALIASES`` sends the classic
-routes that changed to their new route, and ``migrate_page_pref`` turns a
-stored "page" / "last_sub" preference into a new route. This module is pure
-(no Qt): the classic window does not call the migration.
+(the anchor is ``anchor(tab name)``, e.g. ``data/downloads#download-history``).
+``ROUTE_ALIASES`` sends the classic routes that changed to their new route,
+and ``migrate_page_pref`` turns the stored "page" preference (prefs.json)
+into a new route that is shown. The last sub page of each destination
+(``MainWindow.last_sub``) is kept in memory only, not stored: there is
+nothing of it to migrate. This module is pure (no Qt): the classic window
+does not call the migration.
 """
 
 from __future__ import annotations
@@ -249,22 +252,64 @@ def _is_new_route(value: str) -> bool:
     return route in NEW_ROUTES and (not tab or tab in route_tabs(route))
 
 
-def migrate_page_pref(value: object) -> str:
-    """A stored "page" or "last_sub" preference (written by the classic
-    window, or an older version: a route, a destination or a page key) -> the
-    route of the new tree, or "" when it names none (the window then opens
-    its first page; the item sheet is never the start page). Pure and
-    idempotent: a new route is returned as it is."""
-    if not isinstance(value, str) or not value:
+def _dest(route: str) -> Dest | None:
+    key = route.partition("#")[0].partition("/")[0]
+    return next((d for d in NEW if d.key == key), None)
+
+
+def shown(route: str, dev_tools: bool = False) -> bool:
+    """True when the new window shows `route` ("dest/sub" or with an anchor):
+    the sub page is visible and its destination is not developer-only (Lab),
+    unless the developer tools are on."""
+    sub = NEW_ROUTES.get(route.partition("#")[0])
+    dest = _dest(route)
+    return sub is not None and dest is not None and sub.visible and (
+        dev_tools or not dest.dev_only)
+
+
+def _first_shown(dest: Dest, dev_tools: bool) -> str:
+    """The destination's first shown sub page ("" when none is shown)."""
+    if dest.dev_only and not dev_tools:
         return ""
+    return next((f"{dest.key}/{s.key}" for s in dest.subs if s.visible), "")
+
+
+def _migrate(value: str) -> str:
+    """The new route a stored value names (shown or not), or ""."""
     if value in ROUTE_ALIASES:
         return ROUTE_ALIASES[value]
+    route, sep, _tab = value.partition("#")
     if _is_new_route(value):
         return value
+    if sep and route in NEW_ROUTES:
+        return route              # an anchor that no longer exists: the route stays
+    if sep:
+        return _migrate(route) if route else ""
     classic = _classic_resolve(value)
     if classic is not None:
         return ROUTE_ALIASES.get(classic, classic)
     for d in NEW:
         if value == d.key:
-            return f"{d.key}/{next(s for s in d.subs if s.visible).key}"
+            return f"{d.key}/{d.subs[0].key}"
     return ""
+
+
+def migrate_page_pref(value: object, dev_tools: bool = False) -> str:
+    """The stored "page" preference (written by the classic window, or an
+    older version: a route, a destination or a page key) -> a route of the
+    new tree that the window shows, or "" when it names none (the window
+    then opens its first page; the item sheet is never the start page).
+
+    A route the window does not show (a hidden sub page such as Sell >
+    Positions, or Lab while the developer tools are off) falls back to the
+    first shown sub page of its destination, or to "" when the whole
+    destination is not shown. An unknown anchor is dropped and the route is
+    kept. Pure and idempotent (for the same dev_tools): a shown new route is
+    returned as it is."""
+    if not isinstance(value, str) or not value:
+        return ""
+    route = _migrate(value)
+    if not route or shown(route, dev_tools):
+        return route
+    dest = _dest(route)
+    return _first_shown(dest, dev_tools) if dest is not None else ""
