@@ -18,17 +18,19 @@ process (switching restarts the app, plan 25 §5).
 What only this window shows:
 
 * the band "not canonical yet · costs wait for the accounting fix (ECO-01)"
-  on Results › Overview and Results › Profit, and (PO decision D-04) no
-  "Profit made" (net realised profit) or "Not yet made" (it is valued at
-  cost: capital at cost) card on the Results pages; "Cash flow" stays, with
-  what it means. The classic window is unchanged;
+  on Results › Overview, Results › Profit, Results › Trades (My flips) and
+  Sell › Inventory (the cost per row), and (PO decision D-04) no "Profit
+  made" (net realised profit), "Not yet made" (it is valued at cost: capital
+  at cost), "Money won / lost" or "Profitability" (My flips) card; "Cash
+  flow" stays, with what it means. The classic window is unchanged;
 * Lab (App accuracy, Validation Center, Profiling) only with "Show
   developer tools" (Settings › Preferences or the ☰ menu);
 * provisional panels of Help (Getting started, workflow, shortcuts, release
   notes), Data › Status and Lab › Profiling (§2.1) above the page they host.
 
-No economic logic lives here: the market chip only opens Settings (it does
-not write the auction house), and nothing here exports, queues or changes a
+No economic logic lives here: the market chip only opens Settings at
+"Auction house shown now" (what the pages show; it does not write your own
+auction house), and nothing here exports, queues or changes a
 list, a budget or the automatic-flip lock.
 """
 
@@ -56,17 +58,39 @@ OVERLAY_BELOW = 960
 SIDEBAR_WIDTH = 200
 RAIL_WIDTH = 60
 
-# §2.1 and PO decision D-04 (22-12): the FIFO / historical screens.
-BAND_ROUTES = ("results/overview", "results/profit")
+# §2.1 and PO decision D-04 (22-12): the FIFO / historical screens. Their KPI
+# cards of realised profit and capital at cost are hidden (HIDDEN_CARDS); their
+# tables keep the columns, under this band.
+BAND_ROUTES = ("results/overview", "results/profit", "results/trades", "sell/inventory")
 BAND_TEXT = ("Not canonical yet · costs wait for the accounting fix (ECO-01). Figures that use"
              " the FIFO cost of the units (Cost (FIFO), Profit, Return, Not yet made) are"
              " provisional. \"Profit made\" and \"Not yet made\" are hidden until then;"
              " Cash flow is gold in minus gold out, the stock is not valued.")
+BAND_TEXTS = {
+    "results/trades": (
+        "Not canonical yet · costs wait for the accounting fix (ECO-01). In My flips the"
+        " cost of each flip and the columns built on it (Profit / loss, Return, Stock value,"
+        " If stock sells) are provisional. \"Money won / lost\" and \"Profitability\" are"
+        " hidden until then."),
+    "sell/inventory": (
+        "Not canonical yet · costs wait for the accounting fix (ECO-01). The Cost of each"
+        " row and \"Not yet made\" (worth minus that cost) are provisional; \"Worth (after"
+        " cut)\" does not use the cost."),
+}
+# The labels D-04 hides (KPI cards) and the columns it bands, in Today, Sell
+# and Results (tests/test_shell.py walks every hosted page for them).
+D04_HIDDEN_LABELS = ("Profit made", "Not yet made", "Money won / lost", "Profitability",
+                     "Capital at cost", "Net realised profit")
+D04_BANDED_COLUMNS = ("Cost (FIFO)", "Profit", "Return", "Not yet made", "Profit / loss",
+                      "If stock sells", "Return if sells", "Cost")
 CASH_FLOW_TIP = ("Cash flow: gold that came in minus gold that went out in the period (sales"
                  " after the cut minus lost deposits minus purchases). The stock is not valued:"
                  " buying stock lowers it.")
-# D-04: the KPI cards hidden in the new window until ECO-01 is merged and checked.
-HIDDEN_CARDS = {"portfolio": ("realized", "unrealized")}
+# D-04: the KPI cards hidden in the new window until ECO-01 is merged and checked
+# (page key -> its card dict attribute -> cards). My flips' cards live only in
+# its own tab, so Buy › Flips is not affected.
+HIDDEN_CARDS = {"portfolio": ("cards", ("realized", "unrealized")),
+                "opportunities": ("mine_cards", ("net", "profitability"))}
 LAB_HIDDEN = ("{label} is in Lab, shown with Show developer tools (Settings › Preferences, or"
               " the ☰ menu).")
 # Routes that show the whole Settings page (one page until N-33): one title.
@@ -125,6 +149,8 @@ def host_anchor(host_: nav.Host) -> str:
 
 class ShellWindow(MainWindow):
     """The new interface (host.WindowHost)."""
+
+    SHELL = host.NEW
 
     def __init__(self, shared):
         self.dev_tools = bool(shared.prefs[host.DEV_TOOLS_PREF])
@@ -213,10 +239,10 @@ class ShellWindow(MainWindow):
         self.forward_button.clicked.connect(self.forward)
         for w in (self.menu_button, self.back_button, self.forward_button):
             layout.addWidget(w)
-        # The context of the classic window: the hidden auction house list
-        # (_fill_context) and the item search, the same widgets.
+        # The context of the classic window: the auction house list
+        # (_fill_context; Settings › Window shows it as "Auction house shown
+        # now", it is not in the top bar) and the item search, the same widgets.
         self.market = QComboBox()
-        self.market.hide()
         self.market.currentIndexChanged.connect(self._market_picked)
         self.search = QLineEdit(placeholderText="Search items   (Ctrl+K)")
         self.search.setClearButtonEnabled(True)
@@ -233,9 +259,10 @@ class ShellWindow(MainWindow):
         layout.addWidget(self.search, 1)
         # Shows the auction house; it does not change it (Settings does).
         self.market_chip = QToolButton(objectName="MarketChip")
-        self.market_chip.setToolTip("The auction house the pages show. Change it in Settings"
-                                    " (Window).")
-        self.market_chip.clicked.connect(lambda: self.go("settings/preferences"))
+        self.market_chip.setToolTip("The auction house the pages show. Click to change it:"
+                                    " Settings, \"Auction house shown now\" (it does not"
+                                    " change your own auction house).")
+        self.market_chip.clicked.connect(self.show_market_setting)
         layout.addWidget(self.market_chip)
         layout.addStretch(1)
         self.signal_data = QToolButton(objectName="ShellSignal")
@@ -415,10 +442,10 @@ class ShellWindow(MainWindow):
     def _apply_d04(self) -> None:
         """PO decision D-04: no net realised profit and no capital at cost in
         the new window's KPI places until ECO-01; Cash flow says what it is."""
-        for key, cards in HIDDEN_CARDS.items():
+        for key, (attr, cards) in HIDDEN_CARDS.items():
             page = self.pages.get(key)
             for name in cards:
-                card = getattr(page, "cards", {}).get(name)
+                card = getattr(page, attr, {}).get(name)
                 if card is not None:
                     card.hide()
         portfolio = self.pages.get("portfolio")
@@ -526,6 +553,8 @@ class ShellWindow(MainWindow):
         return page
 
     def _show_panels(self, base: str | None) -> None:
+        if base in BAND_ROUTES:
+            self.band.text.setText(BAND_TEXTS.get(base, BAND_TEXT))
         self.band.setVisible(base in BAND_ROUTES)
         for route, panel in self.panels.items():
             panel.setVisible(route == base)
@@ -543,6 +572,14 @@ class ShellWindow(MainWindow):
             self.go(value)
         elif kind == "anchor":
             self.pages["methodology"].text.scrollToAnchor(value)
+
+    def show_market_setting(self) -> None:
+        """The market chip: Settings with "Auction house shown now" found
+        (only the view changes: "My auction house" is another setting)."""
+        self.go("settings/preferences")
+        settings = self.pages.get("settings")
+        if settings is not None and hasattr(settings, "show_advanced"):
+            settings.show_advanced("Auction house shown now")
 
     def _open_setup(self) -> None:
         settings = self.pages.get("settings")
