@@ -71,12 +71,26 @@ def pending_timeout_s(value: object = None) -> float:
 
 
 # -- the app's side ---------------------------------------------------------------
-# A locked or busy database: each statement of a read gives up after this long
-# (the poll is then skipped and the stage shown stays as it was; a few
-# statements, so about 1.5 s at worst). The reads run off the window's
-# thread (SyncTracker.poll_async); the short limit also bounds the synchronous
-# first read when the window opens.
+# A locked or busy database: the WHOLE read gives up after this long (the poll
+# is then skipped and the stage shown stays as it was). It is one budget for
+# every statement of the read, not a limit per statement: SQLite's busy
+# timeout counts per statement, and opening the files alone runs several
+# (dbfiles.is_split once per split part, which takes a lock error for "not
+# split"), so a per-statement limit made a locked read last 3x the limit, and
+# on Windows (coarse Sleep, SQLite's retries of the lock) over 5 s, longer
+# than the poll interval: the window then read without pause. The reads run
+# off the window's thread (SyncTracker.poll_async); the short limit also
+# bounds the synchronous first read when the window opens.
 BUSY_TIMEOUT_S = 0.5
+
+
+def _within(conn: sqlite3.Connection, deadline: float) -> None:
+    """The next statements may wait for a lock only until ``deadline``
+    (raises the lock error once it has passed)."""
+    left = deadline - time.monotonic()
+    if left <= 0:
+        raise sqlite3.OperationalError("database is locked (read time used up)")
+    conn.execute(f"PRAGMA busy_timeout={max(1, int(left * 1000))}")
 
 
 @dataclass(frozen=True)
@@ -132,13 +146,25 @@ def read(snap: SyncSnapshot, db_path, region: str = "", full: bool = False,
     if db_path is None:
         return Reading(True, AppSide(snap.unwritten, snap.exporting, snap.problem), full)
     conn = None
+    deadline = time.monotonic() + timeout
     try:
-        conn = dbfiles.connect_ro(db_path, timeout=timeout)
+        # dbfiles.connect_ro in two steps, so a locked history.db is seen by ONE
+        # statement before the split files are looked for (is_split takes a
+        # lock error for "not split" after waiting the whole limit).
+        conn = sqlite3.connect(dbfiles.uri(db_path, "ro"), uri=True, timeout=timeout)
+        _within(conn, deadline)
+        conn.execute("SELECT count(*) FROM main.sqlite_master").fetchone()
+        _within(conn, deadline)
+        dbfiles.attach_all(conn, db_path, readonly=True)
         # Every file readable now, or this poll is skipped at once (the readers
-        # below take a lock error for "no record", which would look like news).
+        # below take a lock error for "no record", which would look like news;
+        # a split part missed because history.db was locked meanwhile has used
+        # up the time, so _within skips the poll then).
         for _seq, name, _file in conn.execute("PRAGMA database_list").fetchall():
             if name != "temp":
+                _within(conn, deadline)
                 conn.execute(f'SELECT count(*) FROM "{name}".sqlite_master').fetchone()
+        _within(conn, deadline)
         state = listsync.state(conn)
         unwritten, prices_only = snap.unwritten, False
         if not unwritten and not snap.exporting:
