@@ -65,7 +65,9 @@ for each size × each sub page of `main_window.SUBS` (23) × both themes:
   frame, so the measured frame (in logical px) is about 1/scale of the real frame at 125/150 %
   (≈ 3–13 px too much inner area). Read the 125/150 % numbers with that in mind.
 
-The window cannot be made smaller than its minimum size (Qt enforces it). When the minimum is
+The window cannot be made smaller than its minimum size (Qt enforces it: per dimension the
+explicit `minimumSize()` when one is set, else `minimumSizeHint()`; `ui_matrix.min_size`, used for
+`expected_window`, `below_minimum`, `minimum_window` and the dialogs' minimum). When the minimum is
 larger than the available space, the report says it does not fit, and shows how much of the
 window is on the screen. Every widget beyond the available space counts as outside or clipped.
 
@@ -112,13 +114,15 @@ if: github.event_name == 'workflow_dispatch' && inputs.ui_captures && github.ref
 
 ### Retention: under 24 hours (corrected)
 
-The job sets `retention-days: 7`, but **the artifact is kept only until the next daily clean,
-that is less than 24 hours**. `.github/workflows/clean-artifacts.yml` runs every day at 03:17 UTC
-(`cron: "17 3 * * *"`). For each artifact name it keeps the 3 newest artifacts **of `main`** and
-deletes every other artifact that has not expired. `ui-captures` never runs on `main`, so every
-copy is deleted at the next 03:17 UTC: a run started in the evening (Europe) can be gone a few
-hours later. (Its `workflow_run` trigger does nothing for runs of other branches, so nothing is
-deleted right after the run itself.)
+The job sets `retention-days: 7`, but **the artifact is kept only until the next clean, that is
+less than 24 hours and possibly only minutes**. `.github/workflows/clean-artifacts.yml` runs every
+day at 03:17 UTC (`cron: "17 3 * * *"`) **and also after every completed "Build downloader" or
+"Build addon" run on `main`** (`workflow_run`, job condition `head_branch == 'main'`). Each run
+keeps, for each artifact name, the 3 newest artifacts **of `main`** and deletes every other
+artifact that has not expired. `ui-captures` never runs on `main`, so every copy is deleted at the
+next 03:17 UTC **or at the next completed build of `main`, whichever comes first**: a push to
+`main` a few minutes after the captures run deletes the artifact at once. (A build of another
+branch does not start the clean: its `workflow_run` job is skipped.)
 
 So:
 - **Download the artifact at once** after the run (or read the summary in the log / run page).
@@ -157,7 +161,7 @@ Measured locally (Linux offscreen, 4 shared CPUs): the full matrix takes **≈ 1
 | Billed minutes (Windows counts 2×) | **≈ 10–16 min** per run (each job is rounded up to the whole minute) |
 | Jobs a manual run already started before this PR | `test` ≈ 4 min Linux, plus `windows-exe` ≈ 10 min wall = 20 billed (last manual run, 20-12). These do not change, but they run too, so a run with captures costs ≈ 34–40 billed minutes in total |
 | Artifact size | ≈ 100–150 MB. 75 MB at scale 1; at 125 % and 150 % the PNGs have 1.56× and 2.25× the pixels: (1 + 1.56 + 2.25) / 3 ≈ 1.6 × 75 MB ≈ 120 MB |
-| Artifact storage | ≈ 120 MB for **less than 24 h** (deleted by the next daily clean, see above) ≈ 0.12 GB-days ≈ **0.004 GB-months per run**. While it is kept, it roughly doubles the repository's live artifacts (≈ 134 MB on 22-12). With the optional keep rule (2 newest): ≈ 240 MB for as long as they are the newest |
+| Artifact storage | ≈ 120 MB for **less than 24 h** (deleted by the next daily clean or the next build of `main`, see above) ≈ 0.12 GB-days ≈ **0.004 GB-months per run**. While it is kept, it roughly doubles the repository's live artifacts (≈ 134 MB on 22-12). With the optional keep rule (2 newest): ≈ 240 MB for as long as they are the newest |
 
 To make it cheaper, run the tool by hand with fewer sizes, pages or themes (`--sizes`,
 `--pages`, `--themes`), or delete the artifact after downloading it.

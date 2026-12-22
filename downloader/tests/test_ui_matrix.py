@@ -206,3 +206,19 @@ def test_dialog_size_and_position_are_checked(qt):
     assert "Moved OK" in _names(e_moved["outside"])
     for d in (big, small, moved):
         d.close()
+
+
+def test_min_size_uses_the_explicit_minimum_first(qt):
+    """N-00 review 2 P3-2: Qt enforces an explicit minimumSize(), which can differ
+    from minimumSizeHint() in either direction."""
+    from PySide6.QtWidgets import QPushButton, QVBoxLayout, QWidget
+
+    w = QWidget()
+    QVBoxLayout(w).addWidget(QPushButton("A button with a fairly long text"))
+    hint = w.minimumSizeHint()
+    assert ui_matrix.min_size(w) == (hint.width(), hint.height())
+    w.setMinimumSize(hint.width() + 300, hint.height() + 200)        # larger than the hint
+    assert ui_matrix.min_size(w) == (hint.width() + 300, hint.height() + 200)
+    w.setMinimumSize(10, 0)                                         # smaller width, no height
+    assert ui_matrix.min_size(w) == (10, hint.height())
+    assert ui_matrix.min_size(QWidget()) == (0, 0)                  # no hint, no minimum

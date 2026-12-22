@@ -378,6 +378,16 @@ def _dialog_place(dialog, window, size: Size, frame):
     return visible, entry
 
 
+def min_size(widget) -> tuple[int, int]:
+    """The minimum size Qt enforces on ``widget`` (like Qt's qSmartMinSize): per
+    dimension the explicit ``minimumSize()`` when one is set (non-zero), else
+    ``minimumSizeHint()`` (0 when the hint is invalid). N-00 review 2 P3-2: an
+    explicit minimum can differ from the hint, in either direction."""
+    explicit, hint = widget.minimumSize(), widget.minimumSizeHint()
+    return (explicit.width() if explicit.width() > 0 else max(0, hint.width()),
+            explicit.height() if explicit.height() > 0 else max(0, hint.height()))
+
+
 def _fit(w: int, h: int, size: Size, frame) -> dict:
     aw, ah = size.available
     over = [max(0, w + frame[0] - aw), max(0, h + frame[1] - ah)]
@@ -519,11 +529,9 @@ def run_worker(args) -> None:
                    "startup_errors": start_errors,
                    "default_window": [default.width(), default.height()],
                    "frame": list(frame), "frame_source": frame_source,
-                   "minimum_window": [window.minimumSizeHint().width(),
-                                      window.minimumSizeHint().height()],
+                   "minimum_window": list(min_size(window)),
                    # the stack of pages is as large as its largest page
-                   "page_minimums": {k: [p.minimumSizeHint().width(), p.minimumSizeHint().height()]
-                                     for k, p in window.pages.items()},
+                   "page_minimums": {k: list(min_size(p)) for k, p in window.pages.items()},
                    "default_fits": {s.id: _fit(default.width(), default.height(), s, frame)
                                     for s in sizes}}
             result["runs"].append(run)
@@ -554,11 +562,11 @@ def run_worker(args) -> None:
                     stem.parent.mkdir(parents=True, exist_ok=True)
                     pixmap.save(str(stem) + ".png")
                     actual = window.size()
-                    minimum = window.minimumSizeHint()
+                    min_w, min_h = min_size(window)
                     # Qt cannot make the window smaller than its minimum; any
                     # other difference was made by the system (e.g. Windows
                     # clamps a window to the screen, possibly below its minimum)
-                    expected = (max(want[0], minimum.width()), max(want[1], minimum.height()))
+                    expected = (max(want[0], min_w), max(want[1], min_h))
                     report = {
                         "note": NOTE, "size": size.id, "screen_physical": [size.width, size.height],
                         "scale": size.scale, "logical": list(size.logical),
@@ -572,8 +580,7 @@ def run_worker(args) -> None:
                         # only means Qt kept a larger minimum of an earlier page)
                         "runner_clamped": actual.width() < expected[0]
                         or actual.height() < expected[1],
-                        "below_minimum": actual.width() < minimum.width()
-                        or actual.height() < minimum.height(),
+                        "below_minimum": actual.width() < min_w or actual.height() < min_h,
                         **_fit(actual.width(), actual.height(), size, frame),
                         "png": stem.name + ".png", "png_px": [pixmap.width(), pixmap.height()],
                         "switch_ms": round((switched - t1) * 1000), "first_visit": cold,
@@ -597,8 +604,8 @@ def run_worker(args) -> None:
                     _pump(app, 0.1)
                     _settle(app, window)
                     d = dialog.size()
-                    hint = dialog.minimumSizeHint()
-                    if not hint.isValid():   # e.g. QWizard: its minimum is its size
+                    hint = type(d)(*min_size(dialog))   # explicit minimum, else the hint
+                    if hint.isNull():   # e.g. QWizard (no valid hint): its minimum is its size
                         hint = d
                     stem = out / "captures" / "dialogs" / f"scale{round((float(env_scale or 1)) * 100)}" \
                         / theme / name
