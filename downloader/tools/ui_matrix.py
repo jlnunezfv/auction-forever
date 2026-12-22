@@ -1,0 +1,899 @@
+"""UI capture matrix of the current (classic) window: plan 25 §3.2, PR N-00.
+
+Opens the real MainWindow on a FICTITIOUS database (tools/ui_fake_data.py,
+built in a temporary folder: nothing of a real installation is read or
+written, and the network is switched off in the capture processes), and for
+each of the 9 reference sizes of plan §3.2, each sub page (main_window.SUBS)
+and both themes saves a QWidget.grab() PNG and a JSON report:
+
+- does the window fit the available space (screen minus taskbar)?
+- widgets out of the visible area or clipped, texts cut (QLabel / button
+  whose size hint is wider than the widget), horizontal scroll bars shown;
+- the main dialogs that open without side effects: do they fit? (the others
+  are listed with the reason they are skipped);
+- start-up time and page switch times.
+
+Then a summary (SUMMARY.md, report.json) with a side-by-side table against
+the results of the approved prototype v2.3.1 (informative only: nothing here
+fails on it), and a ZIP of everything.
+
+Sizes. The 9 sizes are available spaces (plan §3.2, corrected 22-12):
+physical screen / Windows scaling = logical pixels, minus a 48 px taskbar.
+The window's inside is that minus the Windows frame (title 31 px + borders
+8 px, or the frame measured on a real screen).
+- `--scaling qt` (default on Windows): one process per scaling with
+  QT_SCALE_FACTOR = 1 / 1.25 / 1.5 and the window at the fixed logical size;
+- `--scaling logical` (default elsewhere, e.g. QT_QPA_PLATFORM=offscreen):
+  one process, scale 1, the window at the logical size only.
+
+    python tools/ui_matrix.py --out <folder> [--sizes 1366x768@150,...]
+        [--pages today/today,buy/flips] [--themes light,dark] [--no-dialogs]
+        [--no-zip] [--scaling auto|qt|logical] [--hours 120]
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+import statistics
+import subprocess
+import sys
+import tempfile
+import time
+import zipfile
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any, cast
+
+HERE = Path(__file__).resolve().parent
+DOWNLOADER = HERE.parent
+for _path in (DOWNLOADER, HERE):   # auction_forever and ui_fake_data
+    if str(_path) not in sys.path:
+        sys.path.insert(0, str(_path))
+
+TASKBAR = 48            # logical px of the Windows taskbar (plan §3.2)
+FRAME = (16, 39)        # assumed Windows frame: 2 x 8 px borders; 31 px title + 8 px border
+THEMES = ("light", "dark")
+NOTE = "FICTITIOUS DATA (tools/ui_fake_data.py): every number and name is invented."
+
+
+@dataclass(frozen=True)
+class Size:
+    """A screen at a Windows scaling. All the derived sizes are logical px."""
+    width: int          # physical screen
+    height: int
+    scale: float        # Windows scaling (1.0, 1.25, 1.5)
+
+    @property
+    def id(self) -> str:
+        return f"{self.width}x{self.height}@{round(self.scale * 100)}"
+
+    @property
+    def logical(self) -> tuple[int, int]:
+        return round(self.width / self.scale), round(self.height / self.scale)
+
+    @property
+    def available(self) -> tuple[int, int]:
+        w, h = self.logical
+        return w, h - TASKBAR
+
+
+# The matrix of plan §3.2 (the same as the prototype v2.3.1's).
+SIZES = tuple(Size(w, h, s) for w, h in ((1280, 720), (1366, 768), (1920, 1080))
+              for s in (1.0, 1.25, 1.5))
+SIZE_BY_ID = {s.id: s for s in SIZES}
+
+# Results of the approved prototype v2.3.1 (docs/audit/desktop-ux/maquetas/
+# v2_3_1/resultados, 21-12-2026, Playwright Chromium on fictitious data):
+# metricas_v2_3_1.json (7 tasks per size, largest scroll in a task),
+# scroll_9_tamanos.txt (Today: scroll to the first "Queue", Recent / Aging),
+# layout_v2_3_1.json (70 screens, 4 of the 9 sizes only). Read again with
+# --prototype <resultados folder>.
+PROTOTYPE_V231: dict[str, dict] = {
+    "1280x720@100": {"tasks_ok": "7/7", "max_task_scroll": 162, "today_scroll": [0, 0],
+                     "layout_fail": 0, "hscroll": 0, "min_font_px": 10},
+    "1280x720@125": {"tasks_ok": "7/7", "max_task_scroll": 405, "today_scroll": [0, 11]},
+    "1280x720@150": {"tasks_ok": "7/7", "max_task_scroll": 529, "today_scroll": [100, 102]},
+    "1366x768@100": {"tasks_ok": "7/7", "max_task_scroll": 114, "today_scroll": [0, 0],
+                     "layout_fail": 0, "hscroll": 0, "min_font_px": 10},
+    "1366x768@125": {"tasks_ok": "7/7", "max_task_scroll": 351, "today_scroll": [0, 0],
+                     "layout_fail": 0, "hscroll": 0, "min_font_px": 10},
+    "1366x768@150": {"tasks_ok": "7/7", "max_task_scroll": 474, "today_scroll": [68, 70],
+                     "layout_fail": 1, "hscroll": 0, "min_font_px": 10},
+    "1920x1080@100": {"tasks_ok": "7/7", "max_task_scroll": 0, "today_scroll": [0, 0]},
+    "1920x1080@125": {"tasks_ok": "7/7", "max_task_scroll": 0, "today_scroll": [0, 0]},
+    "1920x1080@150": {"tasks_ok": "7/7", "max_task_scroll": 162, "today_scroll": [0, 0]},
+}
+
+
+def read_prototype(folder: Path) -> dict[str, dict]:
+    """PROTOTYPE_V231 read from the prototype's results folder."""
+    metrics = json.loads((folder / "metricas_v2_3_1.json").read_text(encoding="utf-8"))
+    out: dict[str, dict] = {}
+    for r in metrics["rows"]:
+        key = f"{r['res']}@{r['zoom']}"
+        row = out.setdefault(key, {"ok": 0, "n": 0, "max_task_scroll": 0})
+        row["n"] += 1
+        row["ok"] += bool(r["ok"])
+        row["max_task_scroll"] = max(row["max_task_scroll"], r["scroll"])
+    lines = [line for line in (folder / "scroll_9_tamanos.txt").read_text(
+        encoding="utf-8").splitlines() if line.strip()]
+    recent, aging = json.loads(lines[1]), json.loads(lines[3])   # the v2.3.1 lines
+    layout = json.loads((folder / "layout_v2_3_1.json").read_text(encoding="utf-8"))["report"]
+    for key, row in out.items():
+        row["tasks_ok"] = f"{row.pop('ok')}/{row.pop('n')}"
+        row["today_scroll"] = [recent[key], aging[key]]
+        if key in layout:
+            one = layout[key]
+            row["layout_fail"] = sum(len(v) for v in one["fail"].values())
+            row["hscroll"] = len(one["hscroll"])
+            row["min_font_px"] = one["minFont"]
+    return out
+
+
+# -- the capture process (Qt) ---------------------------------------------------
+
+def _block_network() -> None:
+    """No request leaves a capture process (Wowhead names, API, GitHub)."""
+    import socket
+    import urllib.request
+
+    plain_connect = socket.socket.connect
+
+    def connect(sock, address):
+        if isinstance(address, tuple):   # an internet address (local sockets are paths)
+            raise OSError("network disabled in ui_matrix (fictitious data only)")
+        return plain_connect(sock, address)
+
+    socket.socket.connect = connect  # type: ignore[method-assign]
+
+    def refuse(*_a, **_k):
+        raise OSError("network disabled in ui_matrix (fictitious data only)")
+
+    urllib.request.urlopen = refuse  # type: ignore[assignment]
+    from auction_forever import wowhead
+    wowhead.fetch_name = lambda *_a, **_k: None  # type: ignore[assignment]
+
+
+def _pump(app, seconds: float = 0.0) -> None:
+    end = time.perf_counter() + seconds
+    while True:
+        app.processEvents()
+        if time.perf_counter() >= end:
+            return
+        time.sleep(0.005)
+
+
+def _settle(app, window, pages=None, timeout: float = 30.0) -> bool:
+    """Wait until the pages (default: all) have shown their data. False on timeout."""
+    pages = list(window.pages.values()) if pages is None else pages
+    end = time.perf_counter() + timeout
+    while time.perf_counter() < end:
+        app.processEvents()
+        if all(p.loading.isHidden() for p in pages):
+            for _ in range(3):
+                app.processEvents()
+            return True
+        time.sleep(0.005)
+    return False
+
+
+def _describe(w) -> dict:
+    from PySide6.QtWidgets import QAbstractButton, QLabel, QLineEdit
+
+    text = ""
+    if isinstance(w, (QLabel, QAbstractButton)):
+        text = w.text()
+    elif isinstance(w, QLineEdit):
+        text = w.placeholderText() or w.text()
+    text = " ".join(text.replace("<", " <").split())
+    out = {"class": type(w).__name__, "name": w.objectName(), "text": text[:60]}
+    page = w.parentWidget()
+    while page is not None and page.objectName() != "Page":
+        page = page.parentWidget()
+    key = getattr(page, "key", "") if page is not None else ""
+    if key:
+        out["page"] = key
+    return out
+
+
+def _xywh(r) -> list[int]:
+    return [r.x(), r.y(), r.width(), r.height()]
+
+
+def _rect_in(w, root):
+    from PySide6.QtCore import QPoint, QRect
+
+    return QRect(w.mapTo(root, QPoint(0, 0)), w.size())
+
+
+def analyse(root, area) -> dict:
+    """The widgets of `root` (a window or dialog) seen in `area` (a QRect in
+    root's coordinates: the part of it on the available space).
+
+    - outside: a control, text or scroll area with no part visible, cut by
+      the window / available space ("window") or by a parent ("parent");
+    - clipped: the same, partly visible;
+    - scroll_needed: inside a scroll area and not fully in view: reachable
+      by scrolling (the scroll area itself is checked as above);
+    - covered: a control whose centre, on the window, belongs to another
+      widget drawn over it (QWidget.childAt of the top-level window at the
+      control's centre is neither the control nor one of its children);
+    - truncated: QLabel / button / check box whose size hint is wider than it
+      (labels that wrap are not counted);
+    - hscroll: scroll areas and tables showing a horizontal scroll bar;
+    - vscroll_px: the largest vertical scroll range of a scroll area that is
+      not a table (how much of a page is below the fold);
+    - min_font_px: the smallest text shown."""
+    from PySide6.QtGui import QFontInfo
+    from PySide6.QtWidgets import (QAbstractButton, QAbstractItemView, QAbstractScrollArea,
+                                   QAbstractSlider, QAbstractSpinBox, QCheckBox, QComboBox,
+                                   QLabel, QLineEdit, QPushButton, QRadioButton, QScrollBar,
+                                   QTabBar, QTextEdit, QPlainTextEdit, QWidget)
+
+    controls = (QAbstractButton, QLineEdit, QComboBox, QAbstractSpinBox, QTabBar,
+                QAbstractScrollArea, QAbstractSlider)
+    compound = (QAbstractSpinBox, QComboBox, QTabBar, QScrollBar)  # their insides are theirs
+    texts = (QLabel, QPushButton, QCheckBox, QRadioButton)
+    out: dict = {"outside": [], "clipped": [], "scroll_needed": 0, "covered": [],
+                 "truncated": [], "hscroll": [], "vscroll_px": 0, "min_font_px": None,
+                 "checked": 0}
+    for w in root.findChildren(QAbstractScrollArea):
+        if not w.isVisible():
+            continue
+        bar = w.horizontalScrollBar()
+        if bar.isVisible() and bar.maximum() > 0:
+            kind = ("table" if isinstance(w, QAbstractItemView) else
+                    "text" if isinstance(w, (QTextEdit, QPlainTextEdit)) else "area")
+            out["hscroll"].append(dict(_describe(w), kind=kind, range_px=bar.maximum()))
+        vbar = w.verticalScrollBar()
+        if not isinstance(w, QAbstractItemView) and vbar.isVisible():
+            out["vscroll_px"] = max(out["vscroll_px"], vbar.maximum())
+    for w in root.findChildren(QWidget):
+        if w is root or not isinstance(w, controls + texts) or not w.isVisibleTo(root):
+            continue
+        if w.width() <= 0 or w.height() <= 0:
+            continue
+        if isinstance(w, QLabel) and not w.text().strip():
+            continue
+        parent, inside_compound = w.parentWidget(), False
+        while parent is not None and parent is not root:
+            if isinstance(parent, compound):
+                inside_compound = True
+                break
+            parent = parent.parentWidget()
+        if inside_compound or isinstance(w, QScrollBar):
+            continue
+        out["checked"] += 1
+        rect = _rect_in(w, root)
+        # Inside a scroll area's viewport, the scroll area decides: the widget
+        # is reachable by scrolling, and the scroll area (the outermost one)
+        # is checked itself. Elsewhere every parent and the area can cut it.
+        clip, in_viewport = area, False
+        p = w.parentWidget()
+        while p is not None and p is not root:
+            holder = p.parentWidget()
+            if isinstance(holder, QAbstractScrollArea) and holder.viewport() is p:
+                in_viewport = True
+            clip = clip.intersected(_rect_in(p, root))
+            p = holder
+        if in_viewport:
+            if not clip.contains(rect):
+                out["scroll_needed"] += 1
+        elif not clip.contains(rect):
+            item = dict(_describe(w), rect=_xywh(rect),
+                        cut_by="window" if not area.contains(rect) else "parent")
+            out["outside" if clip.intersected(rect).isEmpty() else "clipped"].append(item)
+        if isinstance(w, controls) and clip.contains(rect.center()):
+            over = _covered_by(w)
+            if over is not None:
+                out["covered"].append(dict(_describe(w), rect=_xywh(rect),
+                                           covered_by=_describe(over)))
+        if isinstance(w, texts):
+            px = QFontInfo(w.font()).pixelSize()
+            if out["min_font_px"] is None or px < out["min_font_px"]:
+                out["min_font_px"] = px
+            if isinstance(w, QLabel) and w.wordWrap():
+                continue
+            hint = w.sizeHint().width()
+            if hint > w.width() + 1:
+                out["truncated"].append(dict(_describe(w), hint=hint, width=w.width()))
+    return out
+
+
+def _covered_by(w):
+    """The widget drawn over the centre of `w` (None: `w` itself, one of its
+    children, or a parent that lets the clicks through, is there)."""
+    from PySide6.QtCore import QPoint
+
+    top = w.window()
+    centre = w.mapTo(top, QPoint(w.width() // 2, w.height() // 2))
+    hit = top.childAt(centre)
+    if hit is None or hit is w or w.isAncestorOf(hit) or hit.isAncestorOf(w):
+        return None
+    return hit
+
+
+def _frame(window, real_screen: bool) -> tuple[tuple[int, int], str]:
+    """The window frame: measured on a real screen, else the Windows one
+    assumed by plan §3.2 (offscreen invents a small frame of its own)."""
+    if not real_screen:
+        return FRAME, "assumed"
+    fg, g = window.frameGeometry(), window.geometry()
+    dw, dh = fg.width() - g.width(), fg.height() - g.height()
+    if dw > 0 and dh > 0:
+        return (dw, dh), "measured"
+    return FRAME, "assumed"
+
+
+def _area(widget, size: Size, frame):
+    from PySide6.QtCore import QRect
+
+    aw, ah = size.available
+    return QRect(0, 0, min(widget.width(), aw - frame[0]), min(widget.height(), ah - frame[1]))
+
+
+def _window_origin(frame) -> tuple[int, int]:
+    """Where the tool places the window's inside on the available space (its
+    frame at the top-left corner)."""
+    return frame[0] // 2, frame[1] - frame[0] // 2
+
+
+def _dialog_place(dialog, window, size: Size, frame):
+    """The dialog's place on the available space of `size` (logical px, the
+    available space's top-left = 0,0), modelled as Qt places it: centred on
+    the window (placed at the top-left, at its actual size), then moved
+    inside the available space when it fits (QDialog.adjustPosition). A
+    dialog that was moved on purpose (WA_Moved) keeps its offset from the
+    window instead. Returns the QRect of its inside, its area on the
+    available space in its own coordinates, and the report entry."""
+    from PySide6.QtCore import QRect, Qt
+
+    aw, ah = size.available
+    wx, wy = _window_origin(frame)
+    dw, dh = dialog.width() + frame[0], dialog.height() + frame[1]   # with its frame
+    if dialog.testAttribute(Qt.WidgetAttribute.WA_Moved):
+        offset = dialog.pos() - window.pos()
+        fx, fy = wx - frame[0] // 2 + offset.x(), wy - (frame[1] - frame[0] // 2) + offset.y()
+        moved = True
+    else:
+        ww, wh = window.width() + frame[0], window.height() + frame[1]
+        fx = wx - frame[0] // 2 + (ww - dw) // 2
+        fy = wy - (frame[1] - frame[0] // 2) + (wh - dh) // 2
+        # adjustPosition: kept on the available space where it can be
+        fx = max(0, min(fx, aw - dw)) if dw <= aw else 0
+        fy = max(0, min(fy, ah - dh)) if dh <= ah else 0
+        moved = False
+    outer = QRect(fx, fy, dw, dh)
+    inside = QRect(fx + frame[0] // 2, fy + frame[1] - frame[0] // 2, dialog.width(),
+                   dialog.height())
+    screen = QRect(0, 0, aw, ah)
+    visible = screen.intersected(inside).translated(-inside.x(), -inside.y())
+    off = [max(0, -outer.left()), max(0, -outer.top()), max(0, outer.right() - screen.right()),
+           max(0, outer.bottom() - screen.bottom())]
+    entry = {"position": [fx, fy], "moved": moved, "on_available": screen.contains(outer),
+             "off_px": off}
+    return visible, entry
+
+
+def min_size(widget) -> tuple[int, int]:
+    """The minimum size Qt enforces on ``widget`` (like Qt's qSmartMinSize): per
+    dimension the explicit ``minimumSize()`` when one is set (non-zero), else
+    ``minimumSizeHint()`` (0 when the hint is invalid). N-00 review 2 P3-2: an
+    explicit minimum can differ from the hint, in either direction."""
+    explicit, hint = widget.minimumSize(), widget.minimumSizeHint()
+    return (explicit.width() if explicit.width() > 0 else max(0, hint.width()),
+            explicit.height() if explicit.height() > 0 else max(0, hint.height()))
+
+
+def _fit(w: int, h: int, size: Size, frame) -> dict:
+    aw, ah = size.available
+    over = [max(0, w + frame[0] - aw), max(0, h + frame[1] - ah)]
+    return {"fits": over == [0, 0], "overflow_px": over}
+
+
+def _dialog_entry(dialog, window, size: Size, frame, hint) -> dict:
+    """A dialog at one size: does its size fit, is it placed on the available
+    space (_dialog_place), and its controls outside / clipped / covered."""
+    area, place = _dialog_place(dialog, window, size, frame)
+    entry = dict(_fit(dialog.width(), dialog.height(), size, frame),
+                 minimum_fits=_fit(hint.width(), hint.height(), size, frame)["fits"], **place)
+    entry["fits"] = entry["fits"] and place["on_available"]
+    entry.update({k: v for k, v in analyse(dialog, area).items()
+                  if k in ("outside", "clipped", "covered")})
+    return entry
+
+
+def _save(path: Path, data: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, indent=1, ensure_ascii=False), encoding="utf-8")
+
+
+def _dialogs(app, window) -> list[tuple[str, Any, str]]:
+    """The main dialogs that open without side effects: (name, dialog or
+    None, reason it is skipped). Each is opened as the app opens it and
+    closed again without accepting."""
+    from PySide6.QtWidgets import QToolButton
+
+    from auction_forever.gui.page_auctions import AuctionDialog, BookDialog
+    from auction_forever.gui.page_item import AlertDialog
+    from auction_forever.gui.page_portfolio import TradeDialog
+
+    found: list[tuple[str, Any, str]] = []
+    pages = window.pages
+    found.append(("setup_wizard", pages["settings"].open_setup(), ""))
+    found.append(("trade_buy", TradeDialog(pages["portfolio"], "Record a purchase",
+                                           "Earthroot", 20, 140, 180, "buy"), ""))
+    found.append(("trade_shopping_exception", TradeDialog(
+        pages["portfolio"], "Add to the buy list", "Arthas' Tears", 40, 900, 1300, "shopping",
+        "The app does not recommend this flip: it fails a flip check (see Why not)<br>Adding it"
+        " is your own decision (a manual exception): the reason is kept in the entry's note."),
+        ""))
+    found.append(("price_alert", AlertDialog(window, "Arthas' Tears", 900, 0.2), ""))
+    window.go("results/accuracy")
+    _settle(app, window)
+    buttons = [b for b in pages["checks"].findChildren(QToolButton, "InfoButton")]
+    if buttons:
+        buttons[0].click()
+        found.append(("check_info", getattr(pages["checks"], "dialog", None), ""))
+    else:
+        found.append(("check_info", None, "no check with an explanation on App accuracy"))
+    from auction_forever import dbfiles
+    conn = dbfiles.connect_ro(window.shared.data.db_path)
+    try:
+        row = conn.execute("SELECT region, house_id, auction_id, item_id, last_seen, suffix"
+                           " FROM auctions ORDER BY last_seen DESC, auction_id LIMIT 1").fetchone()
+    finally:
+        conn.close()
+    if row:
+        region, house, auction, item, seen, suffix = row
+        found.append(("auction", AuctionDialog(pages["auctions"], region, house, auction, seen,
+                                               window), ""))
+        found.append(("order_book", BookDialog(pages["auctions"], {
+            "region": region, "house_id": house, "auction_id": auction, "item_id": item,
+            "suffix": suffix or ""}, seen), ""))
+    found.append(("reconfigure", None, "needs a computed check verdict (App accuracy); its"
+                                       " Save button writes the settings"))
+    found.append(("validation_dialogs", None, "built inside a modal exec() whose result is acted"
+                                              " on at once (page_validation.py)"))
+    found.append(("confirmations", None, "QMessageBox confirmations run their action when"
+                                         " answered (delete, export, clear database)"))
+    return found
+
+
+def run_worker(args) -> None:
+    """One process: one Windows scaling (QT_SCALE_FACTOR set by the parent)."""
+    from PySide6.QtWidgets import QApplication
+
+    _block_network()
+    from auction_forever import buylist
+    from auction_forever.config import Config
+    from auction_forever.gui.core import Shared
+    from auction_forever.gui.main_window import SUBS, MainWindow
+    from auction_forever.gui.theme import apply_theme
+    from auction_forever.prefs import Prefs
+
+    import ui_fake_data
+
+    import logging
+
+    errors: list[str] = []   # the app's errors (log records), reported with the capture
+
+    class Collect(logging.Handler):
+        def emit(self, record: logging.LogRecord) -> None:
+            errors.append(f"{record.name}: {record.getMessage().splitlines()[0][:200]}")
+
+    logging.getLogger().addHandler(Collect(logging.ERROR))
+    out = Path(args.out)
+    sizes = [SIZE_BY_ID[s] for s in args.sizes.split(",")]
+    pages = list(SUBS) if args.pages == "all" else args.pages.split(",")
+    app = cast(QApplication, QApplication.instance() or QApplication([sys.argv[0]]))
+    app.setApplicationName("Auction Forever (ui_matrix, fictitious data)")
+    screen = app.primaryScreen()
+    env_scale = os.environ.get("QT_SCALE_FACTOR", "")
+    result: dict = {
+        "platform": app.platformName(), "qt_scale_factor": env_scale or None,
+        "screen": {"geometry": _xywh(screen.geometry()),
+                   "available": _xywh(screen.availableGeometry()),
+                   "device_pixel_ratio": screen.devicePixelRatio(),
+                   "logical_dpi": screen.logicalDotsPerInch()},
+        "runs": [], "captures": [], "dialogs": []}
+    real_screen = app.platformName() not in ("offscreen", "minimal")
+    for theme in args.themes.split(","):
+        work = Path(tempfile.mkdtemp(prefix=f"ui_matrix_{theme}_"))
+        try:
+            shutil.copytree(args.db, work, dirs_exist_ok=True)
+            prefs = Prefs(work / "prefs.json")
+            prefs["market"] = ui_fake_data.MARKET
+            prefs["theme"] = theme
+            prefs["setup_done"] = True
+            prefs[buylist.PREF_KEY] = True   # the one-time B1 notice was seen already
+            apply_theme(app, theme)
+            shared = Shared(work / "history.db", prefs, region=ui_fake_data.REGION)
+            cfg = Config(client_id="fictitious", client_secret="fictitious")
+            shared.actions.update({"config": lambda cfg=cfg: cfg, "save_config": lambda _c: "",
+                                   "interval": lambda: 15, "progress": lambda: None})
+            t0 = time.perf_counter()
+            window = MainWindow(shared)
+            built = time.perf_counter()
+            window.show()
+            settled = _settle(app, window)
+            startup = time.perf_counter()
+            start_errors = list(errors)
+            frame, frame_source = _frame(window, real_screen)
+            default = window.size()
+            run = {"theme": theme, "build_ms": round((built - t0) * 1000),
+                   "startup_ms": round((startup - t0) * 1000), "startup_settled": settled,
+                   "startup_errors": start_errors,
+                   "default_window": [default.width(), default.height()],
+                   "frame": list(frame), "frame_source": frame_source,
+                   "minimum_window": list(min_size(window)),
+                   # the stack of pages is as large as its largest page
+                   "page_minimums": {k: list(min_size(p)) for k, p in window.pages.items()},
+                   "default_fits": {s.id: _fit(default.width(), default.height(), s, frame)
+                                    for s in sizes}}
+            result["runs"].append(run)
+            seen_pages: set[str] = set()
+            for size in sizes:
+                aw, ah = size.available
+                want = (aw - frame[0], ah - frame[1])
+                window.showNormal()
+                window.resize(*want)
+                if real_screen:
+                    top = screen.availableGeometry().topLeft()
+                    window.move(top.x() + frame[0] // 2, top.y() + frame[1] - frame[0] // 2)
+                _settle(app, window)
+                _pump(app, 0.05)
+                for sid in pages:
+                    cold = SUBS[sid][3] not in seen_pages
+                    seen_pages.add(SUBS[sid][3])
+                    errors.clear()
+                    t1 = time.perf_counter()
+                    window.go(sid)
+                    ok = _settle(app, window, [window.current_page()])
+                    switched = time.perf_counter()
+                    _settle(app, window)
+                    t2 = time.perf_counter()
+                    pixmap = window.grab()
+                    grab_ms = round((time.perf_counter() - t2) * 1000)
+                    stem = out / "captures" / size.id / theme / sid.replace("/", "_")
+                    stem.parent.mkdir(parents=True, exist_ok=True)
+                    pixmap.save(str(stem) + ".png")
+                    actual = window.size()
+                    min_w, min_h = min_size(window)
+                    # Qt cannot make the window smaller than its minimum; any
+                    # other difference was made by the system (e.g. Windows
+                    # clamps a window to the screen, possibly below its minimum)
+                    expected = (max(want[0], min_w), max(want[1], min_h))
+                    report = {
+                        "note": NOTE, "size": size.id, "screen_physical": [size.width, size.height],
+                        "scale": size.scale, "logical": list(size.logical),
+                        "available": list(size.available), "theme": theme, "page": sid,
+                        "label": SUBS[sid][2], "requested_window": list(want),
+                        "actual_window": [actual.width(), actual.height()],
+                        "frame": list(frame), "frame_source": frame_source,
+                        "size_differs": [actual.width(), actual.height()] != list(want),
+                        "expected_window": list(expected),
+                        # smaller than Qt allows: clamped by the system (larger
+                        # only means Qt kept a larger minimum of an earlier page)
+                        "runner_clamped": actual.width() < expected[0]
+                        or actual.height() < expected[1],
+                        "below_minimum": actual.width() < min_w or actual.height() < min_h,
+                        **_fit(actual.width(), actual.height(), size, frame),
+                        "png": stem.name + ".png", "png_px": [pixmap.width(), pixmap.height()],
+                        "switch_ms": round((switched - t1) * 1000), "first_visit": cold,
+                        "loaded": ok, "grab_ms": grab_ms, "app_errors": list(errors),
+                        **analyse(window, _area(window, size, frame)),
+                    }
+                    if real_screen:   # the window as placed on the runner's real screen
+                        report["frame_geometry"] = _xywh(window.frameGeometry())
+                        report["screen_geometry"] = _xywh(screen.geometry())
+                        report["screen_available"] = _xywh(screen.availableGeometry())
+                    _save(Path(str(stem) + ".json"), report)
+                    result["captures"].append(report)
+            if not args.no_dialogs:
+                for name, dialog, reason in _dialogs(app, window):
+                    entry: dict = {"name": name, "theme": theme}
+                    if dialog is None:
+                        entry["skipped"] = reason
+                        result["dialogs"].append(entry)
+                        continue
+                    dialog.show()
+                    _pump(app, 0.1)
+                    _settle(app, window)
+                    d = dialog.size()
+                    hint = type(d)(*min_size(dialog))   # explicit minimum, else the hint
+                    if hint.isNull():   # e.g. QWizard (no valid hint): its minimum is its size
+                        hint = d
+                    stem = out / "captures" / "dialogs" / f"scale{round((float(env_scale or 1)) * 100)}" \
+                        / theme / name
+                    stem.parent.mkdir(parents=True, exist_ok=True)
+                    dialog.grab().save(str(stem) + ".png")
+                    entry.update({
+                        "title": dialog.windowTitle(), "size": [d.width(), d.height()],
+                        "minimum": [hint.width(), hint.height()], "png": stem.name + ".png",
+                        "per_size": {s.id: _dialog_entry(dialog, window, s, frame, hint)
+                                     for s in sizes}})
+                    if real_screen:
+                        fg = dialog.frameGeometry()
+                        entry["on_screen"] = screen.availableGeometry().contains(fg)
+                        entry["frame_geometry"] = _xywh(fg)
+                    _save(Path(str(stem) + ".json"), dict(entry, note=NOTE))
+                    result["dialogs"].append(entry)
+                    dialog.reject()
+                    _pump(app, 0.05)
+            window.close()
+            window.deleteLater()
+            _pump(app, 0.1)
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
+    _save(Path(args.result), result)
+
+
+# -- the summary ----------------------------------------------------------------
+
+def _ms(values: list[int]) -> str:
+    if not values:
+        return "-"
+    return f"{round(statistics.median(values))} / {max(values)}"
+
+
+def summarise(results: list[dict], sizes: list[Size], prototype: dict[str, dict],
+              meta: dict) -> tuple[str, dict]:
+    """SUMMARY.md and the aggregated report from the capture processes."""
+    captures = [c for r in results for c in r["captures"]]
+    dialogs = [d for r in results for d in r["dialogs"]]
+    runs = [dict(run, process=r["qt_scale_factor"] or "1", platform=r["platform"], screen=r["screen"])
+            for r in results for run in r["runs"]]
+    per_size: dict[str, dict] = {}
+    for size in sizes:
+        rows = [c for c in captures if c["size"] == size.id]
+        if not rows:
+            continue
+        opened = [d for d in dialogs if "per_size" in d]
+        fits = [d for d in opened if d["per_size"].get(size.id, {}).get("fits")]
+        per_size[size.id] = {
+            "available": "×".join(map(str, size.available)),
+            "window": "×".join(map(str, rows[0]["actual_window"])),
+            "fits": all(c["fits"] for c in rows),
+            # the part of the window on the available space (width x height)
+            "visible": "×".join(f"{min(100, round(100 * r / a))} %" for r, a in zip(
+                rows[0]["requested_window"], rows[0]["actual_window"])),
+            "captures": len(rows),
+            "with_outside": sum(bool(c["outside"]) for c in rows),
+            "with_clipped": sum(bool(c["clipped"]) for c in rows),
+            "outside": sum(len(c["outside"]) for c in rows),
+            "clipped": sum(len(c["clipped"]) for c in rows),
+            "covered": sum(len(c.get("covered", [])) for c in rows),
+            "with_covered": sum(bool(c.get("covered")) for c in rows),
+            "size_differs": sum(bool(c.get("size_differs")) for c in rows),
+            "runner_clamped": sum(bool(c.get("runner_clamped")) for c in rows),
+            "truncated": sum(len(c["truncated"]) for c in rows),
+            "with_truncated": sum(bool(c["truncated"]) for c in rows),
+            "with_hscroll": sum(bool(c["hscroll"]) for c in rows),
+            "hscroll_tables": sum(sum(h["kind"] == "table" for h in c["hscroll"]) for c in rows),
+            "hscroll_areas": sum(sum(h["kind"] != "table" for h in c["hscroll"]) for c in rows),
+            "today_vscroll": max((c["vscroll_px"] for c in rows if c["page"] == "today/today"),
+                                 default=None),
+            "min_font_px": min((c["min_font_px"] for c in rows if c["min_font_px"]), default=None),
+            "dialogs_fit": f"{len(fits)}/{len(opened)}",
+            "switch_ms": _ms([c["switch_ms"] for c in rows if not c["first_visit"]]),
+        }
+    lines = [
+        "# UI matrix of the classic window (N-00)", "",
+        f"_{NOTE} Generated {meta['generated']} by `downloader/tools/ui_matrix.py`"
+        f" (platform `{meta['platform']}`, scaling `{meta['scaling']}`)._", "",
+        f"Sizes: {len(per_size)} · pages: {meta['pages']} · themes: {meta['themes']} ·"
+        f" captures: {len(captures)} · dialogs opened: {sum('per_size' in d for d in dialogs)}"
+        f" (skipped: {sum('skipped' in d for d in dialogs)}).", "",
+        "Available = logical screen minus a 48 px taskbar (plan §3.2). The window's inside is"
+        " that minus the Windows frame (assumed 16×39 px off a real screen). Off a real screen"
+        " the window cannot shrink below its minimum size: then it does not fit, and every"
+        " widget beyond the available space counts as outside / clipped.", "",
+        "## Key results", "",
+    ]
+    for sid, r in per_size.items():
+        lines.append(
+            f"- {sid}: {'fits' if r['fits'] else 'does NOT fit'} (window part visible"
+            f" {r['visible']}); pages with widgets outside {r['with_outside']}/{r['captures']},"
+            f" clipped {r['with_clipped']}, covered controls {r['covered']}, cut texts"
+            f" {r['truncated']}; dialogs that fit {r['dialogs_fit']}; window size differs from"
+            f" the requested one in {r['size_differs']} captures (by the system, not Qt's"
+            f" minimum: {r['runner_clamped']}).")
+    lines += [
+        "",
+        "## Per size", "",
+        "| Size (screen@scaling) | Available | Window | Fits | Window part visible | Pages with widgets outside /"
+        " clipped (count) | Covered controls (pages) | Cut texts (pages) | Pages with h-scroll"
+        " (tables / areas) | Today below the fold px | Min font px | Dialogs that fit | Switch ms"
+        " median / max (cached) | Size differs / clamped by the system |",
+        "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",
+    ]
+    for sid, r in per_size.items():
+        lines.append(
+            f"| {sid} | {r['available']} | {r['window']} | {'yes' if r['fits'] else '**no**'} |"
+            f" {r['visible']} |"
+            f" {r['with_outside']} / {r['with_clipped']} of {r['captures']}"
+            f" ({r['outside']} / {r['clipped']}) | {r['covered']} ({r['with_covered']}) |"
+            f" {r['truncated']} ({r['with_truncated']}) |"
+            f" {r['with_hscroll']} ({r['hscroll_tables']} / {r['hscroll_areas']}) |"
+            f" {r['today_vscroll'] if r['today_vscroll'] is not None else '-'} |"
+            f" {r['min_font_px']} | {r['dialogs_fit']} | {r['switch_ms']} |"
+            f" {r['size_differs']} / {r['runner_clamped']} |")
+    lines += ["", "Window part visible: the window cannot be made smaller than its minimum size,"
+              " so on a smaller available space only this part of it is on the screen. Size"
+              " differs: the window's size is not the one asked for; clamped by the system: it"
+              " is smaller than max(asked, the window's minimum), which Qt alone never does"
+              " (e.g. Windows kept it within the screen, below its minimum). Covered: a control whose centre belongs to another"
+              " widget drawn over it."]
+    lines += ["", "## Start-up and first visits", "",
+              "| Process (QT_SCALE_FACTOR) | Theme | Window built ms | Start-up until every page"
+              " loaded ms | Default window | Minimum window | Default fits (sizes) |",
+              "|---|---|---|---|---|---|---|"]
+    for run in runs:
+        fits = sum(v["fits"] for v in run["default_fits"].values())
+        lines.append(f"| {run['process']} | {run['theme']} | {run['build_ms']} |"
+                     f" {run['startup_ms']} | {'×'.join(map(str, run['default_window']))} |"
+                     f" {'×'.join(map(str, run['minimum_window']))} |"
+                     f" {fits}/{len(run['default_fits'])} |")
+    if runs:
+        mins = runs[0]["page_minimums"]
+        wide = sorted(mins.items(), key=lambda kv: -kv[1][0])[:3]
+        tall = sorted(mins.items(), key=lambda kv: -kv[1][1])[:3]
+        lines += ["", "The minimum window comes from the largest pages (minimum size of the page"
+                  " alone, without the 210 px sidebar and the bars): widest " + ", ".join(
+                      f"`{k}` {v[0]} px" for k, v in wide) + "; tallest " + ", ".join(
+                      f"`{k}` {v[1]} px" for k, v in tall) + "."]
+    broken = sorted({c["page"] for c in captures if c["app_errors"] or not c["loaded"]})
+    start_errors = sum(len(run["startup_errors"]) for run in runs)
+    lines += ["", f"App errors logged: at start-up {start_errors}; pages with an error or not"
+              f" loaded in 30 s: {', '.join(f'`{p}`' for p in broken) if broken else 'none'}."]
+    first = [c for c in captures if c["first_visit"]]
+    if first:
+        slow = sorted(first, key=lambda c: -c["switch_ms"])[:5]
+        lines += ["", "First visit of a page (loads its data), slowest: " + ", ".join(
+            f"`{c['page']}` ({c['theme']}) {c['switch_ms']} ms" for c in slow) + "."]
+    # the pages with the most problems, over every size and theme
+    worst: dict[str, list[int]] = {}
+    for c in captures:
+        w = worst.setdefault(c["page"], [0, 0, 0, 0])
+        w[0] += len(c["outside"])
+        w[1] += len(c["clipped"])
+        w[2] += len(c["truncated"])
+        w[3] += bool(c["hscroll"])
+    lines += ["", "## Per page (every size and theme)", "",
+              "| Page | Widgets outside | Clipped | Cut texts | Captures with h-scroll |",
+              "|---|---|---|---|---|"]
+    for page, w in sorted(worst.items(), key=lambda kv: -sum(kv[1][:3])):
+        lines.append(f"| `{page}` | {w[0]} | {w[1]} | {w[2]} | {w[3]} |")
+    if dialogs:
+        lines += ["", "## Dialogs", "", "Fits: the dialog's size fits the available space and,"
+                  " placed as Qt places it (centred on the window at the top-left, then kept on"
+                  " the available space; a dialog moved on purpose keeps its offset), it is"
+                  " wholly on it.", "",
+                  "| Dialog | Size | Minimum | Fits in (sizes) | Skipped because |",
+                  "|---|---|---|---|---|"]
+        done: set[str] = set()
+        for d in dialogs:
+            if d["name"] in done:
+                continue
+            done.add(d["name"])
+            if "skipped" in d:
+                lines.append(f"| {d['name']} | - | - | - | {d['skipped']} |")
+                continue
+            fit = [s for s, v in d["per_size"].items() if v["fits"]]
+            lines.append(f"| {d['name']} | {'×'.join(map(str, d['size']))} |"
+                         f" {'×'.join(map(str, d['minimum']))} | {len(fit)}/{len(d['per_size'])}"
+                         f" | |")
+    lines += ["", "## Side by side with the prototype v2.3.1 (informative, not a check)", "",
+              "Prototype: browser simulation, 21-12-2026, its own fictitious data; the page always"
+              " fits its viewport. Its layout check ran on 4 of the 9 sizes. \"Today scroll\" is"
+              " the scroll to the first Queue button (Recent / Aging data); for the app it is how"
+              " far Today runs below the fold. The two are not the same measurement.", "",
+              "| Size | Proto: 7 tasks ok | Proto: largest scroll in a task px | Proto: Today"
+              " scroll px | Proto: layout faults | Proto: h-scroll | App: fits (part visible) | App: pages with"
+              " widgets outside or clipped | App: cut texts | App: pages with h-scroll | App:"
+              " Today below the fold px |", "|---|---|---|---|---|---|---|---|---|---|---|"]
+    for size in sizes:
+        p = prototype.get(size.id, {})
+        a = per_size.get(size.id)
+        app_cols = ("- | - | - | - | -" if a is None else
+                    f"{'yes' if a['fits'] else 'no'} ({a['visible']}) |"
+                    f" {max(a['with_outside'], a['with_clipped'])}/{a['captures']} |"
+                    f" {a['truncated']} | {a['with_hscroll']}/{a['captures']} |"
+                    f" {a['today_vscroll'] if a['today_vscroll'] is not None else '-'}")
+        today = p.get("today_scroll")
+        lines.append(f"| {size.id} | {p.get('tasks_ok', '-')} | {p.get('max_task_scroll', '-')} |"
+                     f" {'/'.join(map(str, today)) if today else '-'} |"
+                     f" {p.get('layout_fail', 'n/a')} | {p.get('hscroll', 'n/a')} | {app_cols} |")
+    report = {"meta": meta, "per_size": per_size, "runs": runs, "dialogs": dialogs,
+              "prototype_v2_3_1": prototype,
+              "captures": [{k: v for k, v in c.items() if k != "note"} for c in captures]}
+    return "\n".join(lines) + "\n", report
+
+
+# -- the parent process -----------------------------------------------------------
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("--out", required=True)
+    parser.add_argument("--sizes", default="all", help="all, or ids like 1366x768@150")
+    parser.add_argument("--pages", default="all", help="all, or sub pages like buy/flips")
+    parser.add_argument("--themes", default=",".join(THEMES))
+    parser.add_argument("--scaling", choices=("auto", "qt", "logical"), default="auto")
+    parser.add_argument("--hours", type=int, default=120, help="hours of fictitious scans")
+    parser.add_argument("--no-dialogs", action="store_true")
+    parser.add_argument("--no-zip", action="store_true")
+    parser.add_argument("--prototype", help="the prototype's resultados folder (default: the"
+                                            " numbers copied into this file)")
+    parser.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--db", help=argparse.SUPPRESS)
+    parser.add_argument("--result", help=argparse.SUPPRESS)
+    args = parser.parse_args(argv)
+    if args.worker:
+        run_worker(args)
+        return 0
+
+    import ui_fake_data
+
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    sizes = list(SIZES) if args.sizes == "all" else [SIZE_BY_ID[s] for s in args.sizes.split(",")]
+    from auction_forever.gui.main_window import SUBS   # checks the names before starting
+
+    if args.pages != "all":
+        unknown = [p for p in args.pages.split(",") if p not in SUBS]
+        if unknown:
+            parser.error(f"unknown pages: {', '.join(unknown)} (known: {', '.join(SUBS)})")
+    platform = os.environ.get("QT_QPA_PLATFORM") or sys.platform
+    scaling = args.scaling
+    if scaling == "auto":
+        scaling = "qt" if sys.platform == "win32" and not os.environ.get("QT_QPA_PLATFORM") \
+            else "logical"
+    groups: dict[float, list[Size]] = {}
+    for size in sizes:
+        groups.setdefault(size.scale if scaling == "qt" else 1.0, []).append(size)
+    started = time.perf_counter()
+    # data anchored on the current hour: the app compares it with the wall clock
+    end = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0) \
+        - timedelta(minutes=12)
+    results = []
+    with tempfile.TemporaryDirectory(prefix="ui_matrix_db_") as tmp:
+        db_dir = Path(tmp) / "data"
+        ui_fake_data.build(db_dir, args.hours, end)
+        for scale, group in groups.items():
+            env = dict(os.environ)
+            env.pop("QT_SCALE_FACTOR", None)
+            if scaling == "qt":
+                env["QT_SCALE_FACTOR"] = f"{scale:g}"
+            result_file = Path(tmp) / f"result_{scale:g}.json"
+            cmd = [sys.executable, str(Path(__file__).resolve()), "--worker", "--out", str(out),
+                   "--db", str(db_dir), "--result", str(result_file),
+                   "--sizes", ",".join(s.id for s in group), "--pages", args.pages,
+                   "--themes", args.themes] + (["--no-dialogs"] if args.no_dialogs else [])
+            print(f"ui_matrix: scaling {scale:g}: {', '.join(s.id for s in group)}", flush=True)
+            subprocess.run(cmd, env=env, check=True, cwd=str(DOWNLOADER))
+            results.append(json.loads(result_file.read_text(encoding="utf-8")))
+    prototype = read_prototype(Path(args.prototype)) if args.prototype else PROTOTYPE_V231
+    meta = {"generated": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
+            "platform": results[0]["platform"] if results else platform, "scaling": scaling,
+            "pages": len(SUBS) if args.pages == "all" else len(args.pages.split(",")),
+            "themes": args.themes, "seconds": round(time.perf_counter() - started),
+            "fake_data_end": end.isoformat(), "fake_data_hours": args.hours}
+    summary, report = summarise(results, sizes, prototype, meta)
+    summary += f"\nTotal run time: {meta['seconds']} s.\n"
+    (out / "SUMMARY.md").write_text(summary, encoding="utf-8")
+    _save(out / "report.json", report)
+    if not args.no_zip:
+        with zipfile.ZipFile(out / "ui_matrix.zip", "w", zipfile.ZIP_DEFLATED) as z:
+            for f in sorted(out.rglob("*")):
+                if f.is_file() and f.name != "ui_matrix.zip":
+                    z.write(f, f.relative_to(out))
+    print(f"ui_matrix: {len(report['captures'])} captures in {meta['seconds']} s -> {out}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
