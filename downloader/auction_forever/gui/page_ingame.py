@@ -247,7 +247,8 @@ class InGamePage(Page):
                                      f"{fmt.num(latest['auction_count'])} auctions")
         else:
             self.cards["latest"].set("–", "no complete scan yet")
-        self.scans.set_rows(scans, keep="scan_id")
+        self.scans.set_rows(scans, keep="scan_id",
+                           context=self.table_context(channel=None, every_market=True))
         if self.scans.current() is None:
             self.scans.select_first()
         self._fill_auctions()
@@ -298,7 +299,7 @@ class InGamePage(Page):
             self.cards["match"].set("–", "this scan has no auctions stored")
         self.load_async((scan["scan_id"], self.match.currentData() or "", self.filter.text()),
                         self._load_auctions, lambda r: self._show_auctions(scan, *r),
-                        "auctions")
+                        "auctions", channel="auctions")
 
     def _load_auctions(self, params):
         """In a thread: the auctions of a scan."""
@@ -307,7 +308,8 @@ class InGamePage(Page):
 
     def _show_auctions(self, scan, rows, total) -> None:
         stored = scan["rows_stored"] or 0
-        self.auctions.set_rows(rows)
+        self.auctions.set_rows(rows, context=self.table_context(
+            self.loaded_params("auctions"), channel="auctions", every_market=True))
         if stored:
             shown = f"first {len(rows):,} of {total:,}" if total > len(rows) else f"{total:,}"
             self.count.setText(f"{shown} auctions" + (f" (of {stored:,})" if total != stored

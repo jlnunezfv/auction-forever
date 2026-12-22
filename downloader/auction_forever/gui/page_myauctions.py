@@ -208,17 +208,21 @@ class MyAuctionsPage(Page):
     def refresh(self) -> None:
         if not self.shared.busy(SELL_TASK):
             market = self.shared.ctx.market
+            # what the rows mean, taken when they are read (UX-015)
+            selling = self.table_context(channel=None)
             self.shared.run_task(SELL_TASK,
                                  lambda _report: self.data.sell_results(market=market),
-                                 self._show_selling,
+                                 lambda result: self._show_selling(result, market, selling),
                                  lambda message: self.sell_note.setText(message))
         if self.shared.busy(TASK):
             return
         self.note.setText("Reading your auctions...")
-        self.shared.run_task(TASK, lambda report: self.data.my_auctions(report), self._show,
+        mine = self.table_context(channel=None, every_market=True)
+        self.shared.run_task(TASK, lambda report: self.data.my_auctions(report),
+                             lambda result: self._show(result, mine),
                              lambda message: self.note.setText(message))
 
-    def _show_selling(self, result) -> None:
+    def _show_selling(self, result, market: str | None = None, context=None) -> None:
         s = result.summary
         c = self.sell_cards
         days = s.get("days")
@@ -274,7 +278,7 @@ class MyAuctionsPage(Page):
         for r in result.posts:
             r["followed_text"] = ("yes" if r.get("followed") else
                                   "no" if r.get("suggested") else "")
-        self.selling.set_rows(result.posts)
+        self.selling.set_rows(result.posts, context=context)   # UX-015
         self.tabs.setTabText(self.tabs.indexOf(self.selling.parentWidget()),
                              f"Selling results ({s.get('posts', 0)})")
 
@@ -324,7 +328,7 @@ class MyAuctionsPage(Page):
                 + "".join(cells) + "</table>")
         return "<br>".join(parts)
 
-    def _show(self, result) -> None:
+    def _show(self, result, mine=None) -> None:
         self.result = result
         s = result.summary
         self.shared.my_summary = s
@@ -357,11 +361,11 @@ class MyAuctionsPage(Page):
                           " The game writes the addons' files only on /reload or logout: after"
                           " posting or scanning, type /reload so the app sees them (a few"
                           " minutes later).")
-        self.listed.set_rows(result.listed)
+        self.listed.set_rows(result.listed, context=mine)
         for r in result.ended:
             r["outcome_text"] = OUTCOME_TEXT.get(r.get("outcome"), r.get("outcome") or "")
-        self.ended.set_rows(result.ended)
-        self.history.set_rows(result.history)
+        self.ended.set_rows(result.ended, context=mine)
+        self.history.set_rows(result.history, context=mine)
         self.tabs.setTabText(0, f"Listed now ({len(result.listed)})")
         self.tabs.setTabText(1, f"Ended lately ({len(result.ended)})")
         self._show_why(self.listed.current())
