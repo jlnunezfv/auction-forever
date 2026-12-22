@@ -646,6 +646,9 @@ def run_worker(args) -> None:
     import ui_fake_data
 
     import logging
+    import offscreen_fonts
+
+    offscreen_fonts.apply()   # offscreen on Windows: real fonts, not boxes (before QApplication)
 
     errors: list[str] = []   # the app's errors (log records), reported with the capture
 
