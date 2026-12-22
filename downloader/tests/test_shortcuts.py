@@ -19,8 +19,11 @@ import pytest
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 pytest.importorskip("PySide6.QtWidgets", exc_type=ImportError)
 
+from PySide6.QtCore import Qt  # noqa: E402
 from PySide6.QtGui import QShortcut  # noqa: E402
-from PySide6.QtWidgets import QApplication, QMessageBox, QTabWidget  # noqa: E402
+from PySide6.QtTest import QTest  # noqa: E402
+from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QDialog, QLineEdit,  # noqa: E402
+                               QMessageBox, QTabWidget, QVBoxLayout)
 
 from auction_forever import methodology  # noqa: E402
 from auction_forever.gui import nav, page_settings  # noqa: E402
@@ -61,6 +64,29 @@ def press(window, key: str) -> None:
     by_key = {s.key().toString(): s for s in window.findChildren(QShortcut)
               if s.parent() is window and s.isEnabled()}
     by_key[key].activated.emit()
+
+
+def shown(window) -> None:
+    """Show the window and make it the active one, so that real key presses
+    go through Qt's shortcut routing (context, focus, dialogs)."""
+    for other in QApplication.topLevelWidgets():     # windows left by earlier tests
+        if other is not window and other.isVisible():
+            other.close()
+    window.show()
+    for _attempt in range(3):
+        QApplication.processEvents()
+        window.activateWindow()
+        window.windowHandle().requestActivate()
+        if QTest.qWaitForWindowActive(window, 1000):
+            break
+    assert QApplication.activeWindow() is window, QApplication.activeWindow()
+    QApplication.processEvents()
+
+
+def key(widget, k, mods=Qt.NoModifier) -> None:
+    """A real key press on a widget (not QShortcut.activated.emit())."""
+    QTest.keyClick(widget, k, mods)
+    QApplication.processEvents()
 
 
 def dest_of(window) -> str:
@@ -342,13 +368,97 @@ def test_ctrl_tab_moves_between_sub_pages_or_a_focused_pages_tabs(window):
     window.go("sell/auctions")
     tabs = window.current_page().findChild(QTabWidget)
     assert tabs is not None and tabs.count() > 1
-    window.show()
+    shown(window)
     tabs.setCurrentIndex(0)
     tabs.currentWidget().setFocus()
     QApplication.processEvents()
-    if QApplication.focusWidget() is not None:
-        press(window, "Ctrl+Tab")
-        assert window.route == "sell/auctions" and tabs.currentIndex() == 1
+    focus = QApplication.focusWidget()
+    assert focus is not None and tabs.isAncestorOf(focus)     # never skipped silently
+    press(window, "Ctrl+Tab")
+    assert window.route == "sell/auctions" and tabs.currentIndex() == 1
+    key(focus, Qt.Key_Tab, Qt.ControlModifier)               # the real key, too
+    assert window.route == "sell/auctions" and tabs.currentIndex() == 2 % tabs.count()
+
+
+# == real key presses (QTest, Qt's own shortcut routing) =======================================
+def test_real_keys_navigate_and_typing_or_a_dialog_does_not(window):
+    shown(window)
+    window.go("today/today")
+    key(window, Qt.Key_4, Qt.ControlModifier)
+    assert window.route == "craft/" + window.route.partition("/")[2] and dest_of(window) == "craft"
+    key(window, Qt.Key_6, Qt.ControlModifier)
+    assert dest_of(window) == "market"
+    # typing in the search box: no single printable key is a shortcut
+    window.go("today/today")
+    window.search.setFocus()
+    QTest.keyClicks(window.search, "abc 123 /?")
+    QApplication.processEvents()
+    assert window.route == "today/today" and window.search.text() == "abc 123 /?"
+    # a modal dialog of the window: its keys stay in the dialog
+    dialog = QDialog(window)
+    field = QLineEdit(dialog)
+    QVBoxLayout(dialog).addWidget(field)
+    dialog.setModal(True)
+    dialog.show()
+    dialog.activateWindow()
+    assert QTest.qWaitForWindowActive(dialog)
+    field.setFocus()
+    for k in (Qt.Key_6, Qt.Key_8):
+        key(field, k, Qt.ControlModifier)
+    key(field, Qt.Key_F1)
+    assert window.route == "today/today"
+    dialog.close()
+    dialog.deleteLater()
+
+
+@pytest.mark.parametrize("k, mods", [
+    (Qt.Key_Slash, Qt.ControlModifier),
+    (Qt.Key_Question, Qt.ControlModifier),      # "?" (the platform drops the Shift that made it)
+    (Qt.Key_7, Qt.ControlModifier | Qt.ShiftModifier),            # "/" is Shift+7 (ES, DE)
+])
+def test_ctrl_slash_and_its_alternatives_open_the_list(window, k, mods):
+    shown(window)
+    window.go("today/today")
+    key(window, k, mods)
+    assert window.route == "help/shortcuts"
+    listed = {x.strip() for keys_, _t in sc.rows(window.scheme) for x in keys_.split(",")}
+    assert {"Ctrl+/", "Ctrl+?", "Ctrl+Shift+7"} <= listed
+
+
+def _sheet_spin(window) -> QAbstractSpinBox:
+    item = window.pages["item"]
+    spins = [s for s in item.findChildren(QAbstractSpinBox) if s.isVisibleTo(window)]
+    assert spins
+    return spins[0]
+
+
+def test_esc_in_a_field_leaves_the_field_and_a_second_esc_the_sheet(window):
+    shown(window)
+    window.go("buy/flips")
+    window.show_item(2589)
+    settled(window)
+    item = window.pages["item"]
+    assert window.current_page() is item
+    # the search box: Esc leaves the box, the text and the sheet stay
+    window.search.setFocus()
+    QTest.keyClicks(window.search, "typed")
+    key(window.search, Qt.Key_Escape)
+    assert window.current_page() is item and window.search.text() == "typed"
+    assert QApplication.focusWidget() is not window.search
+    key(window, Qt.Key_Escape)                       # outside a field: back
+    assert window.route == "buy/flips"
+    # a spin box of the sheet: what was typed is not lost
+    window.show_item(2589)
+    settled(window)
+    spin = _sheet_spin(window)
+    spin.setFocus()
+    spin.selectAll()
+    QTest.keyClicks(spin, "77")
+    key(spin, Qt.Key_Escape)
+    assert window.current_page() is item
+    assert QApplication.focusWidget() is not spin and "77" in spin.text()
+    key(window, Qt.Key_Escape)
+    assert window.route == "buy/flips"
 
 
 def _lists(window) -> str:

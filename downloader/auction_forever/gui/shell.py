@@ -48,10 +48,11 @@ import time
 
 from PySide6.QtCore import QEvent, QStringListModel, Qt, QTimer
 from PySide6.QtGui import QKeySequence, QShortcut
-from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QComboBox, QCompleter,
-                               QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget,
-                               QListWidgetItem, QMenu, QMessageBox, QPushButton, QRadioButton,
-                               QStackedWidget, QTabWidget, QToolButton, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QButtonGroup, QCheckBox,
+                               QComboBox, QCompleter, QFrame, QGridLayout, QHBoxLayout, QLabel,
+                               QLineEdit, QListWidget, QListWidgetItem, QMenu, QMessageBox,
+                               QPlainTextEdit, QPushButton, QRadioButton, QStackedWidget,
+                               QTabWidget, QTextEdit, QToolButton, QVBoxLayout, QWidget)
 
 from .. import __version__
 from . import host, nav
@@ -147,6 +148,22 @@ def host_anchor(host_: nav.Host) -> str:
     if host_.as_tab:
         return nav.anchor(host_.as_tab)
     return nav.anchor(host_.tabs[0]) if host_.tabs else ""
+
+
+def editing_field(widget: QWidget | None) -> QWidget | None:
+    """The text field / spin box being typed in (Esc belongs to it), or None.
+    A read-only field, a plain combo box or any other widget: None."""
+    if isinstance(widget, QLineEdit) and not widget.isReadOnly():
+        # an editable combo box's line edit: the combo box itself
+        parent = widget.parentWidget()
+        return parent if isinstance(parent, (QComboBox, QAbstractSpinBox)) else widget
+    if isinstance(widget, QAbstractSpinBox) and not widget.isReadOnly():
+        return widget
+    if isinstance(widget, QComboBox) and widget.isEditable():
+        return widget
+    if isinstance(widget, (QTextEdit, QPlainTextEdit)) and not widget.isReadOnly():
+        return widget
+    return None
 
 
 class ShellWindow(MainWindow):
@@ -440,8 +457,13 @@ class ShellWindow(MainWindow):
             "theme": lambda: self.shared.action("toggle_theme"), "quit": self.quit_asked,
         }
         for c in sc.COMMON:
-            self._keys[c.key] = QShortcut(QKeySequence(c.key), self,
-                                          activated=handlers[c.action])
+            shortcut = QShortcut(QKeySequence(c.key), self, activated=handlers[c.action])
+            if c.action == "shortcuts":
+                # Ctrl+/ and its alternatives may all match one press on a
+                # layout where "/" needs Shift: they do the same, so an
+                # ambiguous match still opens the list.
+                shortcut.activatedAmbiguously.connect(handlers[c.action])
+            self._keys[c.key] = shortcut
         self._register_destinations()
 
     def _register_destinations(self) -> None:
@@ -508,8 +530,14 @@ class ShellWindow(MainWindow):
             self.go(self.subnav.tabData(index))
 
     def escape(self) -> None:
-        """Esc: close the sidebar overlay, else leave the item sheet. It never
-        stops or cancels a task."""
+        """Esc: with the focus in a text field or spin box, only leave the
+        field (what was typed stays, the page does not change); else close
+        the sidebar overlay, else leave the item sheet. It never stops or
+        cancels a task."""
+        field = editing_field(QApplication.focusWidget())
+        if field is not None and field.window() is self:
+            field.clearFocus()
+            return
         if self._overlay_open:
             self._close_overlay()
         elif self.current_page() is self.pages.get("item") and self.history:

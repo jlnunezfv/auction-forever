@@ -18,8 +18,18 @@ does not use this module: it keeps exactly its own keys (F1 = the list).
 No shortcut does anything economic: a key opens a page, moves the focus or
 the view, or runs one of the window's existing commands (read the data
 again, download, export the table shown to a file, theme, quit), the same
-commands as the classic window's keys. ``KINDS`` says which; nothing here
-writes a list, a budget, the auction house, Data.lua or the auto-flip lock.
+commands as the classic window's keys. ``KINDS`` says which; no key changes
+a list, a budget, prices or the auto-flip lock. Ctrl+D starts the same
+download as the Download button and the classic window's Ctrl+D: its
+statistics run sends the prices to the addon (Data.lua), as it always does.
+
+Esc belongs to a text field or spin box while one has the focus: it only
+leaves the field there (nothing typed is lost, no page changes); a second
+Esc, or Esc outside a field, closes the item sheet.
+
+Ctrl+/ has two alternatives for keyboards where "/" needs Shift (Spanish,
+German, ...: Shift+7): Ctrl+? and Ctrl+Shift+7 open the same list, and F1 ›
+Help › Shortcuts always does.
 
 Pure (no Qt).
 """
@@ -77,13 +87,16 @@ class Common:
 COMMON: tuple[Common, ...] = (
     Common("F1", "help_for_page", "Help for the page shown"),
     Common("Ctrl+/", "shortcuts", "Keyboard shortcuts (Help › Shortcuts)"),
+    Common("Ctrl+?", "shortcuts", "Keyboard shortcuts (Help › Shortcuts)"),
+    Common("Ctrl+Shift+7", "shortcuts", "Keyboard shortcuts (Help › Shortcuts)"),
     Common("Ctrl+F", "search", "Search an item"),
     Common("Ctrl+K", "search", "Search an item"),
     Common("Alt+Left", "back", "Back"),
     Common("Alt+Right", "forward", "Forward"),
     Common("Ctrl+Tab", "next_sub", "Next sub page (tab)"),
     Common("Ctrl+Shift+Tab", "prev_sub", "Previous sub page (tab)"),
-    Common("Esc", "escape", "Close the item sheet and go back (never stops a task)"),
+    Common("Esc", "escape", "Leave a text field; else close the item sheet and go back"
+                            " (never stops a task)"),
     Common("F5", "refresh", "Read the data again"),
     Common("Ctrl+D", "download", "Download now"),
     Common("Ctrl+E", "export_table", "Export the table of the page (Excel / CSV)"),
@@ -93,7 +106,8 @@ COMMON: tuple[Common, ...] = (
 
 # What each action does. "navigate": opens a page; "view": moves the focus,
 # the view or the history; "app": a command the classic window's keys
-# already run (none of them changes a list, a budget, prices or the lock).
+# already run (none of them changes a list, a budget, prices or the lock;
+# "download" is the Download button, whose statistics run writes Data.lua).
 KINDS: dict[str, str] = {
     "go": "navigate", "help_for_page": "navigate", "shortcuts": "navigate",
     "back": "navigate", "forward": "navigate", "next_sub": "navigate", "prev_sub": "navigate",

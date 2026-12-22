@@ -184,7 +184,8 @@ DETAIL_PAGES = ("item",)
 
 # Keys the new window keeps for itself (plan 25 §1.1), besides the
 # destinations' own (Dest.shortcut).
-SHELL_KEYS = ("Ctrl+F", "Ctrl+K", "Ctrl+/", "Alt+Left", "Alt+Right", "Ctrl+Tab",
+# Ctrl+? and Ctrl+Shift+7: Ctrl+/ on keyboards where "/" needs Shift (N-11).
+SHELL_KEYS = ("Ctrl+F", "Ctrl+K", "Ctrl+/", "Ctrl+?", "Ctrl+Shift+7", "Alt+Left", "Alt+Right", "Ctrl+Tab",
               "Ctrl+Shift+Tab", "Esc", "Ctrl+=", "Ctrl+-", "Ctrl+0", "F5", "Ctrl+D", "Ctrl+E",
               "Ctrl+L", "Ctrl+Q", "F1")
 
