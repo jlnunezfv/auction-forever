@@ -66,6 +66,8 @@ def resolve(key: str) -> str | None:
 
 
 class MainWindow(QMainWindow):
+    SHELL = "classic"   # host.CLASSIC: which interface this window is (UX N-10)
+
     def __init__(self, shared: Shared):
         super().__init__()
         self.shared = shared
@@ -353,14 +355,13 @@ class MainWindow(QMainWindow):
         self.search.textEdited.connect(self._search_typed)
         self.search.returnPressed.connect(self._search_enter)
         layout.addWidget(self.search, 1)
-        # UX N-10: the way to the new interface (a restart; plan 25 §5).
-        from . import host
-        layout.addWidget(self._switch_button(host.NEW))
         self._fill_context()
         return bar
 
     def _switch_button(self, target: str) -> QPushButton:
-        """"Try the new layout" / "Back to the classic layout" (UX N-10)."""
+        """"Try the new layout" / "Back to the classic layout" (UX N-10): in the
+        classic window it is in Settings › Window (row "Interface") and the
+        tray menu, in the new one in its top bar."""
         from . import host
         button = QPushButton(host.SWITCH_TEXT[target], objectName="ShellSwitch")
         button.setToolTip(host.SWITCH_TIP[target])
@@ -369,16 +370,28 @@ class MainWindow(QMainWindow):
         self.shell_switch = button
         return button
 
+    def unsaved_settings(self) -> bool:
+        """Settings has edits not saved yet (Save settings): a restart loses them."""
+        guard = getattr(self.pages.get("settings"), "draft_guard", None)
+        return bool(guard is not None and guard.drafts)
+
     def switch_layout(self, target: str, ask: bool = True) -> bool:
-        """Open the other interface: asks, then the app's switch (host.switch_shell:
-        the normal quit check, the choice saved, a restart). False when nothing
-        happened."""
+        """Open the other interface: asks (and warns when Settings has edits
+        not saved: the restart loses them), then the app's switch
+        (host.switch_shell: the normal quit check, the choice saved, a
+        restart). False when nothing happened."""
         from . import host
         switch = self.shared.actions.get("switch_shell")
         if switch is None:
             self.set_status("The layout can only be switched in the running app.")
             return False
-        if ask and QMessageBox.question(
+        if ask and self.unsaved_settings():
+            if QMessageBox.warning(
+                    self, host.SWITCH_TEXT[target], host.UNSAVED_SETTINGS_TEXT,
+                    QMessageBox.Yes | QMessageBox.Cancel,
+                    QMessageBox.Cancel) != QMessageBox.Yes:
+                return False
+        elif ask and QMessageBox.question(
                 self, host.SWITCH_TEXT[target], host.SWITCH_TIP[target] + "\n\nRestart now?",
                 QMessageBox.Yes | QMessageBox.No, QMessageBox.Yes) != QMessageBox.Yes:
             return False

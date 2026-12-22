@@ -29,12 +29,20 @@ CLASSIC_FLAG = "--classic"        # forces the classic window; dropped when the 
 SWITCH_TEXT = {NEW: "Try the new layout", CLASSIC: "Back to the classic layout"}
 SWITCH_TIP = {
     NEW: "Open the new layout of the window (a preview: every page of today, in the new"
-         " order). The app restarts in a few seconds; your lists, settings and data stay"
-         " as they are, and changes still being saved are sent first, as when you quit.",
+         " order). The app restarts in a few seconds; your lists, saved settings and data"
+         " stay as they are, and list changes still being saved are sent first, as when you"
+         " quit. Settings edits not saved yet are lost (you are warned first).",
     CLASSIC: "Go back to the classic window. The app restarts in a few seconds; your lists,"
-             " settings and data stay as they are, and changes still being saved are sent"
-             " first, as when you quit.",
+             " saved settings and data stay as they are, and list changes still being saved"
+             " are sent first, as when you quit. Settings edits not saved yet are lost (you"
+             " are warned first).",
 }
+UNSAVED_SETTINGS_TEXT = ("Settings has changes that are not saved yet. Switching the layout"
+                         " restarts the app and those changes are lost (your lists, saved"
+                         " settings and data stay as they are).\n\nTo keep them, choose"
+                         " Cancel, then Save settings.\n\nSwitch anyway?")
+# The quit check's dialog during a switch (Shared.quit_check(action=...)).
+SWITCH_ACTION = "switch"
 FALLBACK_TEXT = ("The new layout could not open, so the classic window opened instead"
                  " ({reason}). Nothing else changed. Try it again with \"Try the new"
                  " layout\".")
@@ -106,7 +114,7 @@ def switch_shell(shared, prefs, target: str, restart: Callable[[], None]) -> boo
     quit check says to stay."""
     if target not in SHELLS:
         raise ValueError(f"unknown interface {target!r}")
-    if not shared.quit_check(shared.window):
+    if not shared.quit_check(shared.window, action=SWITCH_ACTION):
         return False
     prefs[PREF] = target
     restart()

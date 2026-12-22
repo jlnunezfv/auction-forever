@@ -163,6 +163,7 @@
   "settings | QPushButton | Price algorithm | Compare prices": "settings/essentials",
   "settings | QPushButton | Price algorithm | Reset to recommended": "settings/essentials",
   "settings | QPushButton | Window | Reset column order of every table": "settings/essentials",
+  "settings | QPushButton | Window | Try the new layout": "settings/preferences",
   "settings | QToolButton | - | More ▸": "settings/essentials",
   "settings | QToolButton | Price algorithm | ↺": "settings/essentials",
   "settings | tab | Background work | Background work": "settings/essentials",
