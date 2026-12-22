@@ -394,11 +394,11 @@ class OpportunitiesPage(Page):
         self._count()
 
     def _context(self, *extra):
-        """What the rows shown mean (DataTable.set_rows): the market and
-        filters they were read for, plus `extra`. None before the first load
-        (then nothing is kept)."""
+        """What the rows shown mean (DataTable.set_rows): the region, market
+        and filters they were read for, plus `extra`. None before the first
+        load (then nothing is kept)."""
         params = self.loaded_params()
-        return None if params is None else (params, *extra)
+        return None if params is None else self.table_context(params, *extra)
 
     def _show_mine(self, s: dict) -> None:
         money = fmt.format_money
@@ -510,7 +510,7 @@ class WatchlistPage(Page):
 
     def refresh(self) -> None:
         rows = _named(self.data.watchlist(self.shared.ctx))
-        self.table.set_rows(rows, context=self.shared.ctx.market)
+        self.table.set_rows(rows, context=self.table_context(channel=None))
         self.count.setText(f"{len(rows):,} items  ·  {self.shared.context_text()}  ·  green ="
                            " alert reached")
 

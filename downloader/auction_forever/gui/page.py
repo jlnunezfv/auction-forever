@@ -102,6 +102,8 @@ class Page(QWidget):
         pending.add(channel)
         self.loading.setText(f"Loading{' ' + what if what else ''}...")
         self.loading.show()
+        # the region and market the load reads, taken now (table_context)
+        stamp = (self.data.region, self.shared.ctx.market)
 
         def finish() -> bool:
             if tokens.get(channel) != token:
@@ -114,6 +116,7 @@ class Page(QWidget):
         def done(result):
             if finish():
                 self.__dict__.setdefault("_load_shown", {})[channel] = params
+                self.__dict__.setdefault("_load_stamp", {})[channel] = stamp
                 show(result)
 
         def failed(message):
@@ -129,6 +132,25 @@ class Page(QWidget):
         the context of DataTable.set_rows (UX-015: a selection never crosses
         a change of it)."""
         return self.__dict__.get("_load_shown", {}).get(channel)
+
+    def table_context(self, *extra, channel: str | None = "main",
+                      every_market: bool = False):
+        """The context of DataTable.set_rows (UX-015: a selection never
+        crosses a change of it): always the region and the market, then
+        `extra` (filters, character, budget...). With a channel, the region
+        and market are those the shown load_async result of that channel was
+        read with (None before the first one: nothing is kept); with
+        channel=None (rows read now, in the GUI thread) the current ones.
+        every_market: the rows are of every market (each row has its own),
+        so a market switch does not change what they mean."""
+        if channel is None:
+            region, market = self.data.region, self.shared.ctx.market
+        else:
+            stamp = self.__dict__.get("_load_stamp", {}).get(channel)
+            if stamp is None:
+                return None
+            region, market = stamp
+        return (region, None if every_market else market, *extra)
 
     def loading_since(self) -> float | None:
         """When the page started reading its data, while it reads (else None)."""

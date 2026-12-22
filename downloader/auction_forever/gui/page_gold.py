@@ -409,7 +409,7 @@ class GoldPage(Page):
         self.expense_bars.set_rows(sorted(
             [(r["name"], r["expense"], f"{r['name']}: {money(r['expense'])}") for r in income],
             key=lambda r: -r[1]))
-        context = self.loaded_params()   # the filters read (UX-015)
+        context = self.table_context(self.loaded_params())   # the filters read (UX-015)
         self.sources.set_rows(rep.sources, context=context)
         rows = []
         for c in rep.characters:

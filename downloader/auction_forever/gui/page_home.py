@@ -237,7 +237,7 @@ class HomePage(Page):
         alerts_now = [{"item_id": a.item_id, "suffix": a.suffix, "name": a.name,
                        "price": a.price, "reason": a.reason} for a in self.shared.alerts]
         self.table.set_rows(actions(self._listed, self._held, self._flips, alerts_now),
-                            context=self.loaded_params())
+                            context=self.table_context(self.loaded_params()))
 
     def main_table(self):
         return self.table
@@ -316,7 +316,7 @@ class HomePage(Page):
             self.cards["ingame"].set("–", "no scan yet", "orange")
         self._held = held[:30]
         self._flips = deals
-        self.days.set_rows(pf.days, context=self.loaded_params())
+        self.days.set_rows(pf.days, context=self.table_context(self.loaded_params()))
         self._fill_mine()
         self._fill_push()
         self._fill_notice(d["houses"], data_time)

@@ -135,8 +135,8 @@ class MarketPage(Page):
         rows, total = result
         # the market and the per-modifier switch: what a row is (the name filter
         # only narrows the rows, so the selected item stays selected, as before)
-        ctx, _name, by_suffix = self.loaded_params()
-        self.table.set_rows(rows, keep="item_id", context=(ctx.market, by_suffix))
+        _ctx, _name, by_suffix = self.loaded_params()
+        self.table.set_rows(rows, keep="item_id", context=self.table_context(by_suffix))
         shown = f"{len(rows):,} of {total:,}" if total > len(rows) else f"{total:,}"
         self.count.setText(f"{shown} items  ·  {self.shared.context_text()}")
 
@@ -161,7 +161,7 @@ class MarketPage(Page):
             rows.append({"faction": markets.long_name(market), "auctions": f_auctions,
                          "items": items, "value": f_value, "sold": s.get("sold"),
                          "sold_value": s.get("sold_value")})
-        context = self.loaded_params("overview")
+        context = self.table_context(channel="overview")
         self.factions.set_rows(rows, context=context)
         self.sellers.set_rows(sellers, context=context)
         self.count.setText(f"{len(rows)} auction houses  ·  {self.shared.context_text()}")

@@ -21,7 +21,13 @@ or a tick never crosses a change of context (market, filters: the caller's
 row is never selected again, the Reconfigure window saves only its own
 settings, the Data / AddOns folders are not kept unsaved (the exports read
 them from the form), combo drafts are their choice (not their position), and
-a field typed back to its stored value is not a draft."""
+a field typed back to its stored value is not a draft.
+
+Review 2 (6 tests, each failed on 8b5d518): a selection never crosses a region
+change (Opportunities, Sell queue), contexts are those the rows were read
+for, the item sheet tables keep their selection, and the Reconfigure Save
+keeps the other drafts and their "Changed outside" notice also when Settings
+is out of date."""
 
 from __future__ import annotations
 
@@ -730,3 +736,147 @@ def test_put_back_drafts_and_spin_box_typing_follow_the_row_rules(app):
         reason, boxes = build(3)          # a row added on top of the edited one
     assert all("5" not in b.lineEdit().text() and b.value() == 0 for b in boxes)
     assert guard._typing == {}
+
+
+# -- review 2 of PR #172 ------------------------------------------------------------------
+def _opportunities_with_picks(window):
+    window.go("opportunities")
+    settle(window)
+    opp = window.pages["opportunities"]
+    rows = [{"item_id": 4306, "suffix": "", "name": "Silk Cloth", "flip_ok": 1,
+             "flip_units": 4, "flip_cost": 80 * G, "flip_max_buy": 20 * G,
+             "flip_resell": 30 * G, "flip_profit": 25 * G, "flip_prob": 0.8,
+             "flip_exit_h": 12.0, "grade": "A"}]
+    opp._load = lambda _p: ([dict(r) for r in rows], [], [], window.shared.data.flip_results(
+        window.shared.ctx.market))
+    opp.refresh()
+    settle(window)
+    opp.budget.setValue(200)
+    opp.picks.select(lambda r: r["item_id"] == 4306)
+    opp.table.select(lambda r: r["item_id"] == 4306)
+    return opp
+
+
+def test_a_selection_never_crosses_a_region_change(window):
+    """Review 2 P1-1: the market keys are the same in EU and US, so a region
+    saved in Settings (applied live) makes every row another one: the picks
+    and the Flips selection are dropped, never moved to the other region."""
+    opp = _opportunities_with_picks(window)
+    # the same region: a background refresh keeps the selection
+    background_refresh(window)
+    opp.refresh()
+    settle(window)
+    assert [r["item_id"] for r in opp.picked_rows()] == [4306]
+    window.shared.data.region = "us"
+    opp.refresh()
+    settle(window)
+    assert opp.picks.rows()
+    assert opp.picked_rows() == [] and opp.picks.selected() == []
+    assert opp.table.selected() == []
+
+
+def test_the_sell_queue_selection_never_crosses_a_region_change(window):
+    """Review 2 P1-1: Silk queued in EU and US for the same market; Silk
+    selected in EU; the region changes: "Remove selected" removes nothing."""
+    data, store = window.shared.data, window.shared.store
+    market = window.shared.ctx.market
+    for region in ("eu", "us"):
+        store.add_to_sell_queue(region, market, 4306)
+    data.region = "eu"
+    window.go("sellqueue")
+    settle(window)
+    sq = window.pages["sellqueue"]
+    sq.refresh()
+    sq.table.select(lambda r: r["item_id"] == 4306)
+    sq.refresh()                                         # same region: kept
+    assert [r["item_id"] for r in sq.table.selected()] == [4306]
+    data.region = "us"
+    sq.refresh()
+    assert [r["item_id"] for r in sq.table.rows()] == [4306]
+    assert sq.table.selected() == []
+
+
+def test_table_context_is_what_the_rows_were_read_for(window):
+    """Review 2 P3-3: the region and market of a context are those the load
+    read, not those of the moment the result is shown."""
+    page = window.pages["portfolio"]
+    assert page.table_context() is None                  # nothing read yet: nothing kept
+    window.go("portfolio")
+    settle(window)
+    page.refresh()
+    window.shared.data.region = "us"                     # changed while it reads
+    settle(window)
+    pump()
+    market = window.shared.ctx.market
+    assert page.table_context() == ("eu", market)
+    assert page.table_context(channel=None) == ("us", market)
+    assert page.shopping._context == ("eu", None)        # every market: the region only
+    assert page.holdings._context[:2] == ("eu", market)
+
+
+def test_the_item_sheet_tables_keep_their_selection_over_a_refresh(window):
+    """Review 2 P3-1: the item sheet loads in its own channel, so its tables
+    have a context and keep the selection of the order book over a refresh."""
+    window.show_item(2589)
+    page = window.pages["item"]
+    settle(window)
+    page.show_tab("book")
+    assert page.loaded_params("item") is not None
+    page.book_table.select(lambda r: r["auction_id"] == 5)
+    page.refresh()
+    settle(window)
+    page.show_tab("book")
+    assert [r["auction_id"] for r in page.book_table.selected()] == [5]
+
+
+def _reconfigure(window):
+    from auction_forever import reconfigure
+    from auction_forever.gui.reconfigure_window import ReconfigureWindow
+    plan = reconfigure.Plan("n04", "N-04", "orange", "", "", "",
+                            changes=[reconfigure.Change("flip_z", 3.5, "test")])
+    return ReconfigureWindow(window.pages["checks"], "n04", plan), plan
+
+
+def test_reconfigure_save_keeps_other_drafts_when_settings_is_out_of_date(window):
+    """Review 2 P2-1 (the reviewer's sequence): client_id typed, "Put in
+    Settings", go to Checks, a download makes Settings out of date, Save in
+    the Reconfigure window: client_id is not saved and is still a draft."""
+    page = _settings(window)
+    f = page.fields
+    type_into(f["client_id"], "dirty-draft")
+    win, plan = _reconfigure(window)
+    win.put(plan.changes)
+    window.go("checks")
+    settle(window)
+    background_refresh(window)
+    assert "settings" in window.dirty
+    win.save()
+    pump()
+    saved = window.saved[-1]
+    assert saved.client_id == "id"
+    assert abs(saved.analysis["flip_z"] - 3.5) < 1e-9
+    assert f["client_id"].text() == "dirty-draft"
+    assert page.draft_guard.drafts
+    win.close()
+
+
+def test_reconfigure_save_keeps_a_changed_outside_notice(window):
+    """Review 2 P3-2: client_id typed, then changed in config.json: the
+    "Changed outside" notice shows; a Reconfigure Save keeps the draft and
+    its notice (a later Save settings must not overwrite it without asking)."""
+    page = _settings(window)
+    f = page.fields
+    type_into(f["client_id"], "mine")
+    window.cfg_state["cfg"] = dataclasses.replace(window.cfg_state["cfg"], client_id="outside")
+    background_refresh(window)
+    key = page.draft_guard.key_of(f["client_id"])
+    assert page.draft_guard.conflicts.get(key) == "outside"
+    win, plan = _reconfigure(window)
+    win.put(plan.changes)
+    win.save()
+    pump()
+    assert window.saved[-1].client_id == "outside"
+    assert f["client_id"].text() == "mine"
+    assert page.draft_guard.conflicts.get(key) == "outside"
+    assert not page.outside.isHidden()
+    win.close()

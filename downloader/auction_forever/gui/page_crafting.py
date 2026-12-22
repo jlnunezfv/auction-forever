@@ -438,7 +438,7 @@ class CraftingPage(Page):
         if text:
             rows = [r for r in rows if text in (r["name"] or "").lower()
                     or text in (r["item_name"] or "").lower()]
-        self.table.set_rows(rows, keep="recipe_id", context=self.loaded_params())
+        self.table.set_rows(rows, keep="recipe_id", context=self.table_context(self.loaded_params()))
         if not self.all_rows:
             self.table.set_empty("No recipe recorded yet (see above).")
         else:
@@ -594,7 +594,7 @@ class CraftingPage(Page):
                     out["profit"] = out["best"] - out["cost"]
                     out["margin"] = out["profit"] / out["cost"] if out["cost"] else None
             rows.append(out)
-        self.plan.set_rows(rows, keep="recipe_id", context=self.loaded_params())
+        self.plan.set_rows(rows, keep="recipe_id", context=self.table_context(self.loaded_params()))
         self.plan_mats.set_rows(mats)
         buy = sum(m["cost"] or 0 for m in mats)
         self.plan_info.setText(f"{len(rows)} recipe(s), reagents to buy: {fmt.format_money(buy)}"

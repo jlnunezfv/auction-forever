@@ -315,6 +315,10 @@ class DraftGuard:
         """The key of a field in ``drafts`` / ``conflicts``."""
         return _key(w)
 
+    def stored(self, key: str, default: Any = None) -> Any:
+        """The value the last refresh showed for this field (what is stored)."""
+        return self._base.get(key, default)
+
     def put_back(self, drafts: dict[str, Any]) -> None:
         """Show `drafts` (from ``dict(guard.drafts)``) again as drafts, e.g.
         after a save of other fields that reloaded the form."""
