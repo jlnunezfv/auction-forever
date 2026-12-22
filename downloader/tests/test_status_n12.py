@@ -23,6 +23,7 @@ import hashlib
 import os
 import re
 import sqlite3
+import time
 from pathlib import Path
 from types import SimpleNamespace as NS
 
@@ -31,6 +32,7 @@ import pytest
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 pytest.importorskip("PySide6.QtWidgets", exc_type=ImportError)
 
+from PySide6.QtCore import QTimer  # noqa: E402
 from PySide6.QtWidgets import QAbstractButton, QApplication, QLabel  # noqa: E402
 
 from auction_forever import (dbfiles, decisionjournal, listsync, methodology,  # noqa: E402
@@ -405,11 +407,22 @@ def labels(widget) -> list[str]:
     return [w.text() for w in widget.findChildren(QLabel) if w.isVisibleTo(widget.window())]
 
 
+def idle(tracker, seconds: float = 10.0) -> None:
+    """Wait until no poll of the window is reading in its thread."""
+    end = time.monotonic() + seconds
+    while tracker.busy and time.monotonic() < end:
+        QApplication.processEvents()
+        time.sleep(0.01)
+    assert not tracker.busy
+    QApplication.processEvents()
+
+
 def drive(window, monkeypatch, side, receipts=(), ack=None):
     """The window reads this app side, these receipts and this addon load record."""
-    monkeypatch.setattr(syncstatus, "app_side", lambda *_a: side)
-    monkeypatch.setattr(syncstatus, "RECEIPT_SOURCES", [lambda _c, _r: list(receipts)])
-    monkeypatch.setattr(syncstatus, "newest_ack_load", lambda *_a: ack)
+    idle(window.sync_tracker)      # a read of the real database still running ends first
+    monkeypatch.setattr(syncstatus, "read", lambda _snap, _db, _region="", full=False, **_k:
+                        syncstatus.Reading(True, side, full, ack if full else None,
+                                           tuple(receipts) if full else ()))
     window.sync_tracker.poll(full=True)
     QApplication.processEvents()
 
@@ -543,6 +556,235 @@ def test_the_window_keeps_the_stage_across_a_restart(qapp, tmp_path, monkeypatch
     finally:
         dispose(w)
     prefs = Prefs(tmp_path / "prefs.json")
-    assert prefs[PREF] == before
+    assert {k: prefs[PREF][k] for k in before} == before
     restored = S.SyncModel.from_dict(prefs[PREF])
     assert restored.view().short in text and restored.revision == 4
+
+
+# == review 1 fixes ==============================================================================
+def _locked_db(path: Path) -> sqlite3.Connection:
+    """A database in rollback-journal mode with another connection holding an
+    EXCLUSIVE lock (the rare case where a reader waits: WAL readers never do)."""
+    conn = sqlite3.connect(path, isolation_level=None)
+    conn.execute("PRAGMA journal_mode=DELETE")
+    conn.execute("CREATE TABLE IF NOT EXISTS list_sync (key TEXT PRIMARY KEY, value INTEGER)")
+    conn.execute("BEGIN EXCLUSIVE")
+    conn.execute("INSERT OR REPLACE INTO list_sync VALUES ('written_gen', 9)")
+    return conn
+
+
+def test_a_locked_database_gives_up_fast_and_keeps_the_stage(env, tmp_path):
+    t = env.tracker()
+    env.export(t)
+    before = t.model.to_dict()
+    lock = _locked_db(tmp_path / "locked.db")
+    try:
+        start = time.monotonic()
+        reading = syncstatus.read(syncstatus.SyncSnapshot(), tmp_path / "locked.db", "eu",
+                                  full=True)
+        assert time.monotonic() - start < syncstatus.BUSY_TIMEOUT_S * 4
+        assert reading.ok is False
+        env.shared.data.db_path = tmp_path / "locked.db"
+        assert t.poll(full=True) is False
+        assert t.model.to_dict() == before and t.reads_failed == 1
+    finally:
+        lock.execute("ROLLBACK")
+        lock.close()
+
+
+def test_the_window_stays_responsive_while_the_database_is_locked(window, monkeypatch,
+                                                                  tmp_path):
+    """The poll reads in a thread: with the database locked the window goes on
+    (its timers fire), a second poll is not started while one runs, and the
+    stage stays as it was."""
+    tracker = window.sync_tracker
+    before = tracker.model.to_dict()
+    real_read = syncstatus.read
+    locked = tmp_path / "locked.db"
+    started: list = []
+
+    def slow_read(snap, _db, region="", full=False, **_k):
+        started.append(full)          # a lock held for longer than the busy limit
+        return real_read(snap, locked, region, full, timeout=2.0)
+
+    monkeypatch.setattr(syncstatus, "read", slow_read)
+    lock = _locked_db(locked)
+    try:
+        t0 = time.monotonic()
+        window._poll_sync(full=True)
+        assert time.monotonic() - t0 < 0.3 and tracker.busy
+        fired: list = []
+        QTimer.singleShot(50, lambda: fired.append(time.monotonic()))
+        while not fired and time.monotonic() - t0 < 1.5:
+            QApplication.processEvents()
+            time.sleep(0.01)
+        assert fired and tracker.busy          # the window turned while the read waited
+        assert tracker.poll_async() is False   # not two at once
+        for _ in range(30):                    # a burst of status lines
+            window.set_status("Lists sent to the addon.")
+        end = time.monotonic() + 8
+        while (tracker.busy or len(started) < 2) and time.monotonic() < end:
+            QApplication.processEvents()
+            time.sleep(0.02)
+        assert not tracker.busy and len(started) <= 3
+        assert tracker.reads_failed >= 1
+        assert tracker.model.to_dict() == before
+    finally:
+        lock.execute("ROLLBACK")
+        lock.close()
+        end = time.monotonic() + 8
+        while tracker.busy and time.monotonic() < end:
+            QApplication.processEvents()
+            time.sleep(0.02)
+
+
+def test_status_lines_start_at_most_one_read_per_second(window, monkeypatch):
+    tracker = window.sync_tracker
+    calls: list = []
+    monkeypatch.setattr(tracker, "poll_async", lambda full=False: calls.append(full) or True)
+
+    def spin(seconds: float) -> None:
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            QApplication.processEvents()
+            time.sleep(0.01)
+
+    window._sync_polled = time.monotonic() - 5
+    for _ in range(25):
+        window.set_status("Archiving… 10 %")
+    spin(0.2)
+    assert len(calls) == 1
+    for _ in range(25):
+        window.set_status("Archiving… 20 %")
+    spin(0.3)
+    assert len(calls) == 1                     # the next one waits for the second to pass
+    spin(1.0)
+    assert len(calls) == 2
+
+
+def test_a_generation_written_at_another_time_is_another_file(env):
+    """Review P2-2 (a): the revision's identity is the generation AND its
+    record's write time (and the data folder)."""
+    t = env.tracker()
+    gen = env.export(t, at=T0 - 60)
+    env.imported.append(S.LoadReceipt(gen, env.clock.now))
+    t.poll(full=True)
+    assert t.model.confirmed
+    ident = env.shared.prefs[PREF]["identity"]
+    assert ident["generation"] == gen and ident["written_at"] == T0 - 60
+    assert ident["data_id"] == syncstatus.data_id(env.db_path)
+    # the database restored from a copy with the same generation written another time
+    env.conn.execute("UPDATE list_sync SET value = ? WHERE key = 'written_at'", (int(T0 - 30),))
+    env.conn.commit()
+    t.poll()
+    assert not t.model.confirmed and stage(t) == S.PENDING
+    assert t.model.written_at == T0 - 30 and t.observer.record_at == T0 - 30
+    assert t.model.receipt is None
+
+
+def test_a_state_kept_for_another_data_folder_is_not_used(env, tmp_path, monkeypatch, defaults):
+    t = env.tracker()
+    gen = env.export(t, at=T0 - 60)
+    defaults.append(S.LoadReceipt(gen, env.clock.now))
+    t.poll(full=True)
+    assert t.model.confirmed
+    kept = env.shared.prefs[PREF]
+    # another installation, the same generation, another time and folder
+    other = Env(tmp_path / "other", monkeypatch)
+    try:
+        other.clock = env.clock
+        other_t = other.tracker()
+        other.export(other_t, at=T0 - 10)
+        other.shared.prefs[PREF] = kept         # prefs.json of the first folder
+        defaults.clear()                        # no receipt in the other folder
+        moved = other.restart()
+        assert not moved.model.confirmed and moved.model.revision == 0
+        moved.poll(full=True)
+        assert stage(moved) == S.PENDING and not moved.model.confirmed
+        assert moved.model.written_at == T0 - 10
+    finally:
+        other.conn.close()
+
+
+def test_a_stored_loaded_needs_a_good_read_of_the_same_file(env, monkeypatch):
+    """Review P2-2 (b): "Loaded" kept in prefs is not shown until a read of the
+    app's record shows that file; a newer file written while the app was closed
+    and a database that cannot be read at the start never show it."""
+    t = env.tracker()
+    gen = env.export(t)
+    env.imported.append(S.LoadReceipt(gen, env.clock.now))
+    t.poll(full=True)
+    assert t.model.confirmed
+    env.clock.now += 600
+    env.export_done(at=env.clock.now - 300)     # written while the app was closed
+    real_read = syncstatus.read
+    monkeypatch.setattr(syncstatus, "read",
+                        lambda *a, **k: syncstatus.Reading(False, full=k.get("full", False)))
+    t2 = env.restart()
+    assert not t2.model.confirmed and stage(t2) == S.UNKNOWN
+    t2.poll(full=True)                          # the database is locked: still not green
+    assert not t2.model.confirmed and "Loaded" not in t2.model.view().short
+    assert "load not confirmed" in t2.model.view().short
+    monkeypatch.setattr(syncstatus, "read", real_read)
+    t2.poll(full=True)
+    assert stage(t2) == S.PENDING and t2.model.revision == gen + 1
+
+
+def test_the_time_limit_survives_a_clock_set_back(monkeypatch):
+    mono = {"now": 1000.0}
+    monkeypatch.setattr(S, "monotonic", lambda: mono["now"])
+    clock = Clock()
+    m = S.SyncModel(30 * 60, clock)
+    m.written(1, clock.now)
+    clock.now -= 86400                          # the wall clock set back one day
+    mono["now"] += 29 * 60
+    assert m.view().stage == S.PENDING
+    mono["now"] += 2 * 60                       # 31 minutes of the window's own clock
+    assert m.view().stage == S.UNKNOWN and m.unknown_reason == S.REASON_TIMEOUT
+
+
+def test_a_load_record_dated_after_now_is_not_taken():
+    clock = Clock()
+    m = S.SyncModel(30 * 60, clock)
+    m.written(1, clock.now)
+    m.ack_load_seen(clock.now + 86400)          # recorded with a clock a day ahead
+    assert m.view().stage == S.PENDING
+    m.ack_load_seen(clock.now + 5)
+    assert m.view().stage == S.UNKNOWN
+
+
+def test_new_statistics_alone_are_not_a_change_of_the_user(env):
+    t = env.tracker()
+    env.export(t)
+    listsync.bump_stats(env.conn)               # the statistics run published prices
+    env.conn.commit()
+    t.poll()
+    v = t.model.view()
+    assert v.stage == S.SAVED and v.short == "New prices \u00b7 not written yet"
+    assert "change" not in v.text and "Saved in the app" not in v.text
+    env.save_change()                           # now a change of the user's waits too
+    t.poll()
+    assert t.model.view().short == "Saved in the app \u00b7 not written yet"
+    env.start_export()
+    t.poll()
+    env.export_done()
+    t.poll()
+    assert stage(t) == S.PENDING and not t.model.prices_only
+
+
+def test_the_top_bar_chip_works_from_the_keyboard(window):
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    window.go("today/today")
+    chip = window.signal_sync
+    assert chip.focusPolicy() & Qt.TabFocus
+    window.show()
+    chip.setFocus()
+    QTest.keyClick(chip, Qt.Key_Return)
+    QApplication.processEvents()
+    assert window.route == "data/status"
+    window.go("today/today")
+    QTest.keyClick(chip, Qt.Key_Space)
+    QApplication.processEvents()
+    assert window.route == "data/status"
+    assert "Data › Status" in chip.accessibleDescription()

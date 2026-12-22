@@ -71,6 +71,13 @@ def pending_timeout_s(value: object = None) -> float:
 
 
 # -- the app's side ---------------------------------------------------------------
+# A locked or busy database: a read gives up after this long (the poll is then
+# skipped and the stage shown stays as it was). The reads run off the window's
+# thread (SyncTracker.poll_async); the short limit also bounds the synchronous
+# first read when the window opens.
+BUSY_TIMEOUT_S = 0.5
+
+
 @dataclass(frozen=True)
 class AppSide:
     """What the app records about its writes of Data.lua, read at one moment."""
@@ -79,32 +86,94 @@ class AppSide:
     problem: str = ""           # why the last write failed ("" = none)
     written_gen: int = 0        # generation (revision) of the last Data.lua written
     written_at: float | None = None
+    prices_only: bool = False   # what is unwritten is only new statistics (no user change)
 
 
-def app_side(list_sync, db_path) -> AppSide:
-    """AppSide from the window's ListSync and the record of the last Data.lua
-    written (two short read-only reads; a database that cannot be read counts as
-    nothing written)."""
-    from . import listsync
-    state = listsync.read_state(db_path) if db_path is not None else {}
-    unwritten = False
-    exporting = False
-    problem = ""
-    if list_sync is not None:
-        exporting = bool(getattr(list_sync, "exporting", False))
-        problem = str(getattr(list_sync, "problem", "") or "")
-        late = getattr(list_sync, "late", None)
-        waiting = late.pending() if late is not None else 0
-        unwritten = bool(getattr(list_sync, "dirty", False) or waiting)
-        if not unwritten and not exporting and db_path is not None:
-            try:
-                unwritten = bool(listsync.read_pending(
-                    db_path, int(getattr(list_sync, "settings_rev", 0) or 0)))
-            except sqlite3.Error as exc:
-                log.info("Could not read what Data.lua misses: %s", exc)
+@dataclass(frozen=True)
+class SyncSnapshot:
+    """What the window's ListSync says now: taken on the window's thread (its
+    attributes belong there), handed to ``read`` in any thread."""
+    unwritten: bool = False
+    exporting: bool = False
+    problem: str = ""
+    settings_rev: int = 0
+
+
+def snapshot(list_sync) -> SyncSnapshot:
+    if list_sync is None:
+        return SyncSnapshot()
+    late = getattr(list_sync, "late", None)
+    waiting = late.pending() if late is not None else 0
+    return SyncSnapshot(bool(getattr(list_sync, "dirty", False) or waiting),
+                        bool(getattr(list_sync, "exporting", False)),
+                        str(getattr(list_sync, "problem", "") or ""),
+                        int(getattr(list_sync, "settings_rev", 0) or 0))
+
+
+@dataclass(frozen=True)
+class Reading:
+    """One poll: ``ok`` False when the database could not be read (busy,
+    locked, missing): nothing else in it is then known."""
+    ok: bool
+    side: AppSide = AppSide()
+    full: bool = False
+    ack_load_at: float | None = None
+    receipts: tuple = ()
+
+
+def read(snap: SyncSnapshot, db_path, region: str = "", full: bool = False,
+         timeout: float = BUSY_TIMEOUT_S) -> Reading:
+    """The app's side (and, when ``full``, the newest addon load record and the
+    addon receipts) with ONE short read-only connection. Safe in any thread;
+    never raises: a database that cannot be read in ``timeout`` gives
+    ``Reading(ok=False)``."""
+    from . import dbfiles, listsync
+    if db_path is None:
+        return Reading(True, AppSide(snap.unwritten, snap.exporting, snap.problem), full)
+    conn = None
+    try:
+        conn = sqlite3.connect(dbfiles.uri(db_path, "ro"), uri=True, timeout=timeout)
+        # Every file readable now, or this poll is skipped at once (the readers
+        # below take a lock error for "no record", which would look like news).
+        conn.execute("SELECT count(*) FROM main.sqlite_master").fetchone()
+        dbfiles.attach_all(conn, db_path, readonly=True)
+        for _seq, name, _file in conn.execute("PRAGMA database_list").fetchall():
+            if name not in ("main", "temp"):
+                conn.execute(f'SELECT count(*) FROM "{name}".sqlite_master').fetchone()
+        state = listsync.state(conn)
+        unwritten, prices_only = snap.unwritten, False
+        if not unwritten and not snap.exporting:
+            parts = listsync.pending_parts(conn, snap.settings_rev)
+            unwritten = bool(parts)
+            prices_only = unwritten and set(parts) <= {"statistics"}
+        ack_at: float | None = None
+        receipts: tuple = ()
+        if full:
+            ack_at = newest_ack_load(conn, region)
+            receipts = tuple(read_receipts(conn, region))
+    except Exception as exc:   # busy, locked, missing: this poll is skipped
+        log.info("The sync stage could not be read now: %s", exc)
+        return Reading(False, full=full)
+    finally:
+        if conn is not None:
+            conn.close()
     at = state.get("written_at") or 0
-    return AppSide(unwritten, exporting, problem, int(state.get("written_gen", 0) or 0),
-                   float(at) if at else None)
+    side = AppSide(unwritten, snap.exporting, snap.problem,
+                   int(state.get("written_gen", 0) or 0), float(at) if at else None,
+                   prices_only)
+    return Reading(True, side, full, ack_at, receipts)
+
+
+def data_id(db_path) -> str:
+    """The data folder the sync state belongs to (part of the revision's identity)."""
+    import os
+    from pathlib import Path
+    if db_path is None:
+        return ""
+    try:
+        return os.path.normcase(str(Path(db_path).resolve().parent))
+    except (OSError, RuntimeError):
+        return os.path.normcase(str(Path(db_path).parent))
 
 
 def newest_ack_load(conn: sqlite3.Connection | None, region: str) -> float | None:
@@ -149,6 +218,10 @@ class SyncObserver:
     model: "SyncModel"
     timeout_s: float = RELOAD_UNKNOWN_MINUTES * 60.0
     seen_ack_at: float | None = None
+    # the record's own time of the Data.lua of model.revision: with the
+    # generation, the revision's identity (a generation equal to the one kept
+    # but written at another time is another file: start over)
+    record_at: float | None = None
     _receipts_seen: set = field(default_factory=set)
 
     def observe(self, side: AppSide, ack_load_at: float | None = None,
@@ -159,16 +232,27 @@ class SyncObserver:
         before = m.to_dict()
         m.pending_timeout_s = self.timeout_s
         wrote = False
+        other_file = (0 < side.written_gen == m.revision and self.record_at is not None
+                      and side.written_at is not None
+                      and abs(side.written_at - self.record_at) > 0.001)
         if side.written_gen > m.revision:
             wrote = m.written(side.written_gen, side.written_at)
-        elif 0 < side.written_gen < m.revision and not m.writing:
-            # the database was replaced (restored, moved): its record is the truth
-            log.info("sync: Data.lua generation %s is below the one kept (%s); starting over",
-                     side.written_gen, m.revision)
+            if wrote:
+                self.record_at = side.written_at
+        elif (0 < side.written_gen < m.revision or other_file) and not m.writing:
+            # the database was replaced (restored, moved), or this generation is
+            # another file than the one kept: the record is the truth
+            log.info("sync: Data.lua generation %s (written %s) is not the one kept (%s);"
+                     " starting over", side.written_gen, side.written_at, m.revision)
             self.model = m = type(m)(m.pending_timeout_s, m.clock)
             wrote = m.written(side.written_gen, side.written_at)
+            self.record_at = side.written_at
+        elif side.written_gen == m.revision and self.record_at is None:
+            self.record_at = side.written_at     # kept before the identity was
         if side.unwritten and not m.changes:
-            m.mark_saved(1)
+            m.mark_saved(1, prices_only=side.prices_only)
+        elif side.unwritten and not side.prices_only and m.prices_only:
+            m.prices_only = False      # a change of the user's is waiting too
         if side.exporting and not m.writing and not wrote:
             m.start_write()
         elif not side.exporting and m.writing:

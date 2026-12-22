@@ -20,6 +20,7 @@ from __future__ import annotations
 import logging
 import time
 
+import shiboken6
 from PySide6.QtCore import QObject, Qt, Signal
 from PySide6.QtWidgets import (QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton,
                                QVBoxLayout, QWidget)
@@ -27,11 +28,12 @@ from PySide6.QtWidgets import (QFrame, QGridLayout, QHBoxLayout, QLabel, QPushBu
 from .. import syncstatus
 from .page import Page
 from .ui.style import Themed, qss, tone
-from .ui.sync import ERROR, PENDING, SyncChip, SyncModel
+from .ui.sync import ERROR, LOADED, PENDING, UNKNOWN, SyncChip, SyncModel
 
 log = logging.getLogger(__name__)
 
 PREF = "sync_state"
+IDENTITY = "identity"     # of the revision kept: generation, write time, data folder
 RELOAD_TIP = ("Stops waiting for /reload: the stage becomes \"load not confirmed\". It is not"
               " evidence that the game loaded this Data.lua (only a receipt of the addon is).")
 RETRY_TIP = "Write Data.lua again now (the same write as after any change of a list)."
@@ -40,7 +42,18 @@ QUEUE_TIP = ("The sell queue is always shown. Without a receipt, check in AF-Sel
 
 
 class SyncTracker(QObject):
-    """The window's sync model, observed from the app's records and kept in prefs."""
+    """The window's sync model, observed from the app's records and kept in prefs.
+
+    The window polls with ``poll_async``: the database is read in a thread of
+    its own (one short read-only connection, syncstatus.BUSY_TIMEOUT_S), the
+    model is moved here, on the window's thread; a poll asked while one is
+    running is not started twice (a full one asked meanwhile runs after it). A
+    database that cannot be read leaves the stage as it was.
+
+    The revision's identity is (generation, its record's write time, data
+    folder), kept with the state. A state kept for another data folder is not
+    used, and a stored "Loaded" is shown as "load not confirmed" until a read
+    of the app's record shows the same file (D-06: never a stale green)."""
 
     changed = Signal()
 
@@ -49,40 +62,122 @@ class SyncTracker(QObject):
         self.shared = shared
         self.clock = clock
         timeout = syncstatus.pending_timeout_s(shared.prefs[syncstatus.RELOAD_PREF])
-        model = SyncModel.from_dict(shared.prefs[PREF], timeout, clock)
-        self.observer = syncstatus.SyncObserver(model, timeout)
+        stored = shared.prefs[PREF]
+        stored = stored if isinstance(stored, dict) else {}
+        self.data_id = syncstatus.data_id(getattr(shared.data, "db_path", None))
+        identity = stored.get(IDENTITY)
+        identity = identity if isinstance(identity, dict) else {}
+        if identity and identity.get("data_id") != self.data_id:
+            log.info("sync: the state kept is of another data folder; starting over")
+            stored, identity = {}, {}
+        model = SyncModel.from_dict(stored, timeout, clock)
+        record_at = identity.get("written_at")
+        if (identity.get("generation") != model.revision
+                or not isinstance(record_at, (int, float)) or isinstance(record_at, bool)):
+            record_at = None
+        # "Loaded" comes back only once a read shows the same file (_apply)
+        self._held: dict | None = None
+        if model.stage == LOADED:
+            self._held = dict(stored)
+            model = SyncModel.from_dict({**stored, "stage": UNKNOWN, "receipt": None},
+                                        timeout, clock)
+        self.observer = syncstatus.SyncObserver(model, timeout, record_at=record_at)
         self.ack_load_at: float | None = None
-        self._saved = model.to_dict()
+        self._saved = self._state()
+        self._busy = False
+        self._again: bool | None = None     # a poll asked while one ran (True: full)
+        self.reads_failed = 0
 
     @property
     def model(self) -> SyncModel:
         return self.observer.model
 
+    @property
+    def busy(self) -> bool:
+        """A poll is reading the database in its thread."""
+        return self._busy
+
+    def _state(self) -> dict:
+        m = self.model
+        return {**m.to_dict(), IDENTITY: {"generation": m.revision,
+                                          "written_at": self.observer.record_at,
+                                          "data_id": self.data_id}}
+
     def _save(self) -> bool:
         """Keep the model in prefs.json when it changed since it was last kept
         (also a change made by showing it: the time limit). True if it changed."""
-        state = self.model.to_dict()
+        state = self._state()
         if state == self._saved:
             return False
         self._saved = state
         self.shared.prefs[PREF] = state
         return True
 
+    def _request(self, full: bool) -> tuple:
+        """What a read needs, taken on the window's thread."""
+        self.observer.timeout_s = syncstatus.pending_timeout_s(
+            self.shared.prefs[syncstatus.RELOAD_PREF])
+        snap = syncstatus.snapshot(getattr(self.shared, "sync", None))
+        data = self.shared.data
+        return snap, getattr(data, "db_path", None), getattr(data, "region", ""), full
+
     def poll(self, full: bool = False) -> bool:
-        """Read the app's side (and, when full, the addon's load records and
-        receipts kept by the in-game import) and move the model. Never raises."""
+        """Read now, on this thread (the window's first read; tests), and move
+        the model. Never raises; a database that cannot be read in
+        syncstatus.BUSY_TIMEOUT_S leaves the stage as it was."""
         try:
-            self.observer.timeout_s = syncstatus.pending_timeout_s(
-                self.shared.prefs[syncstatus.RELOAD_PREF])
-            side = syncstatus.app_side(getattr(self.shared, "sync", None),
-                                       self.shared.data.db_path)
-            receipts: list = []
-            if full:
-                conn = self.shared.data._connect()
-                region = self.shared.data.region
-                self.ack_load_at = syncstatus.newest_ack_load(conn, region)
-                receipts = syncstatus.read_receipts(conn, region)
-            self.observer.observe(side, self.ack_load_at, receipts)
+            reading = syncstatus.read(*self._request(full))
+        except Exception:   # the status must never break the window
+            log.exception("The sync stage could not be read")
+            return False
+        return self._apply(reading)
+
+    def poll_async(self, full: bool = False) -> bool:
+        """Read in a thread, move the model here when the read ends. False when a
+        poll is already running (this one then runs after it, once)."""
+        if self._busy:
+            self._again = bool(self._again) or full
+            return False
+        background = getattr(self.shared, "background", None)
+        if background is None:
+            self.poll(full)
+            return True
+        request = self._request(full)
+        self._busy = True
+        background(lambda: syncstatus.read(*request), self._read_done, "Sync stage",
+                   self._read_failed)
+        return True
+
+    def _read_done(self, reading) -> None:
+        if not shiboken6.isValid(self):
+            return     # the window is gone
+        self._busy = False
+        self._apply(reading)
+        self._next()
+
+    def _read_failed(self, _message: str) -> None:
+        if not shiboken6.isValid(self):
+            return
+        self._busy = False
+        self.reads_failed += 1
+        self._next()
+
+    def _next(self) -> None:
+        again, self._again = self._again, None
+        if again is not None:
+            self.poll_async(full=again)
+
+    def _apply(self, reading: syncstatus.Reading) -> bool:
+        try:
+            if not reading.ok:
+                self.reads_failed += 1
+                self.model.tick()       # the time limit still counts
+            else:
+                self._restore_held(reading.side)
+                if reading.full:
+                    self.ack_load_at = reading.ack_load_at
+                self.observer.observe(reading.side, self.ack_load_at,
+                                      list(reading.receipts))
         except Exception:   # the status must never break the window
             log.exception("The sync stage could not be read")
             return False
@@ -90,6 +185,24 @@ class SyncTracker(QObject):
         if changed:
             self.changed.emit()
         return changed
+
+    def _restore_held(self, side: syncstatus.AppSide) -> None:
+        """The first good read after the start: a stored "Loaded" comes back only
+        when the app's record shows that same file (generation and write time)
+        with nothing unwritten; otherwise it stays "load not confirmed"."""
+        held, self._held = self._held, None
+        if held is None:
+            return
+        m, record_at = self.model, self.observer.record_at
+        same = (side.written_gen == m.revision > 0 and record_at is not None
+                and side.written_at is not None and abs(side.written_at - record_at) <= 0.001
+                and not side.unwritten and not side.exporting and not side.problem)
+        if not same:
+            log.info("sync: the stored load receipt is not for the file recorded now")
+            return
+        restored = SyncModel.from_dict(held, m.pending_timeout_s, m.clock)
+        if restored.stage == LOADED and restored.revision == m.revision:
+            self.observer.model = restored
 
     def user_typed_reload(self) -> None:
         """"I typed /reload": pending -> loaded: unknown (not load evidence)."""
@@ -99,22 +212,37 @@ class SyncTracker(QObject):
 
 
 class TopSyncChip(SyncChip):
-    """The sync chip of the top bar: a click opens Data › Status."""
+    """The sync chip of the top bar: a click, or Enter / Space with the focus
+    on it (Tab reaches it), opens Data › Status."""
 
     clicked = Signal()
 
     def __init__(self, model: SyncModel | None = None, parent: QWidget | None = None):
         super().__init__(model, parent)
         self.setCursor(Qt.PointingHandCursor)
+        self.setFocusPolicy(Qt.StrongFocus)
+        self.setAccessibleDescription("Opens Data › Status (Enter or Space)")
 
     def refresh(self) -> None:
         super().refresh()
-        self.setToolTip(self.view().tooltip + "\nClick for Data › Status.")
+        self.setToolTip(self.view().tooltip + "\nClick (or Enter) for Data › Status.")
+
+    def style_sheet(self) -> str:
+        fg = tone(str(self.property("tone") or "unknown"))[0]
+        return super().style_sheet() + qss(
+            "#SyncChip:focus {{ border: 2px solid {fg}; }}", fg=fg)
 
     def mousePressEvent(self, event) -> None:  # noqa: N802 - Qt name
         if event.button() == Qt.LeftButton:
             self.clicked.emit()
         super().mousePressEvent(event)
+
+    def keyPressEvent(self, event) -> None:  # noqa: N802 - Qt name
+        if event.key() in (Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space) and not event.modifiers():
+            self.clicked.emit()
+            event.accept()
+            return
+        super().keyPressEvent(event)
 
 
 class _Card(Themed, QFrame):

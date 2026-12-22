@@ -160,6 +160,10 @@ def host_anchor(host_: nav.Host) -> str:
     return nav.anchor(host_.tabs[0]) if host_.tabs else ""
 
 
+# Status lines (set_status) start a read of the sync stage at most this often.
+SYNC_STATUS_GAP_S = 1.0
+
+
 class ShellWindow(MainWindow):
     """The new interface (host.WindowHost)."""
 
@@ -186,6 +190,7 @@ class ShellWindow(MainWindow):
         # syncstatus.POLL_SECONDS at most), the status line (set_status: a line of
         # the list synchronisation) and refresh_status (every 30 s, after imports).
         self._sync_polled = 0.0
+        self._sync_soon = False                # a read asked by a status line is due
         self.sync_tracker.changed.connect(self._sync_changed)
         self.sync_tracker.poll(full=True)
         self._sync_changed()
@@ -818,7 +823,8 @@ class ShellWindow(MainWindow):
         if tracker is None or not hasattr(self, "signal_sync"):
             return     # still being built
         self._sync_polled = time.monotonic()
-        tracker.poll(full=full)
+        self._sync_soon = False
+        tracker.poll_async(full=full)      # read in a thread: never blocks the window
 
     def refresh_status(self) -> None:
         super().refresh_status()
@@ -832,8 +838,14 @@ class ShellWindow(MainWindow):
 
     def set_status(self, text: str) -> None:
         super().set_status(text)
-        # a line of the list synchronisation (written, failed...): read the stage now
-        QTimer.singleShot(0, self, self._poll_sync)   # dropped if the window is gone
+        # a line of the list synchronisation (written, failed...): read the stage
+        # soon, at most once per SYNC_STATUS_GAP_S (maintenance jobs send bursts)
+        if getattr(self, "_sync_soon", True):
+            return     # one is due already (or the window is still being built)
+        self._sync_soon = True
+        since = time.monotonic() - self._sync_polled
+        QTimer.singleShot(int(max(0.0, SYNC_STATUS_GAP_S - since) * 1000), self,
+                          self._poll_sync)   # dropped if the window is gone
 
     # -- developer tools ---------------------------------------------------------------
     def set_dev_tools(self, on: bool) -> None:

@@ -25,6 +25,10 @@ Evidence rules (D-06, 22-12), enforced here and unit-tested:
   subtracts only its own changes; the stage stays "Writing" while any write
   is still running, and a receipt confirms only when no write is in flight,
   no change is unwritten, and it is for the newest written revision;
+* the time limit counts with the window's monotonic clock too, so a wall
+  clock set back does not keep "/reload pending" beyond the limit; an
+  addon load record dated later than now (a clock that was ahead) is not
+  taken;
 * a restored state that does not hold together (timestamps that are not
   finite or out of range, a receipt older than the write, a revision too
   close to ``MAX_REVISION`` to write again) is downgraded or reset, never
@@ -66,6 +70,11 @@ MAX_REVISION = 2**31 - 1
 # A restored revision above this is damage too: the model must still be able to
 # write many more revisions after it (otherwise it would stay "Writing" for good).
 MAX_RESTORED_REVISION = MAX_REVISION // 2
+
+# A wall clock this far ahead of now is a clock that was wrong, not a record.
+CLOCK_SLACK_S = 60.0
+# The window's own clock for the time limit (never set back); tests replace it.
+monotonic: Callable[[], float] = time.monotonic
 
 log = logging.getLogger(__name__)
 
@@ -168,11 +177,17 @@ class SyncModel:
         self.error = ""
         self.unknown_reason: str | None = None
         self.receipt: LoadReceipt | None = None
+        # the changes not written are only new statistics (no change of the user's)
+        self.prices_only = False
+        # monotonic() when the time limit of the current write started counting
+        self._pending_mono: float | None = None
 
     # -- events ------------------------------------------------------------------
-    def mark_saved(self, changes: int = 1) -> None:
-        """Changes saved in the app; Data.lua is written next."""
+    def mark_saved(self, changes: int = 1, prices_only: bool = False) -> None:
+        """Changes saved in the app; Data.lua is written next. ``prices_only``:
+        what waits is only new statistics (the user saved nothing)."""
         n = max(0, int(changes))
+        self.prices_only = bool(prices_only) and (self.prices_only or not self.changes)
         self.changes += n
         self._saved_seq += n
         self.saved_at = self.clock()
@@ -240,9 +255,12 @@ class SyncModel:
         now = self.clock()
         self.written_at = (min(float(at), now) if at is not None and _valid_time(at)
                            else now)
+        self._pending_mono = monotonic()
         if covers > self._written_seq:
             self.changes = max(0, self.changes - (covers - self._written_seq))
             self._written_seq = covers
+        if not self.changes:
+            self.prices_only = False
         self.error = ""
         self.receipt = None
         self.unknown_reason = None
@@ -280,6 +298,7 @@ class SyncModel:
             return
         self._written_seq = self._saved_seq
         self.changes = 0
+        self.prices_only = False
         if self.stage == SAVED and self.revision > 0 and self.written_at is not None:
             self.stage = PENDING
             self.unknown_reason = None
@@ -306,13 +325,22 @@ class SyncModel:
     def ack_load_seen(self, at: float) -> None:
         """An in-game import has an addon load record at ``at``. If it is after the
         write, pending -> unknown; it does not say which revision was loaded."""
+        if at > self.clock() + CLOCK_SLACK_S:
+            return     # dated later than now: recorded with a clock that was ahead
         if self.written_at is not None and at >= self.written_at:
             self._to_unknown(REASON_ACK_LOAD)
 
     def tick(self) -> None:
-        """Pending for longer than the time limit -> unknown (not evidence)."""
-        if (self.stage == PENDING and _valid_time(self.written_at)
-                and self.clock() - self.written_at >= self.pending_timeout_s):
+        """Pending for longer than the time limit -> unknown (not evidence). The
+        time counts by the wall clock since the write and by the monotonic clock
+        since this process saw it pending, whichever is longer: a wall clock set
+        back never keeps "/reload pending" beyond the limit."""
+        if self.stage != PENDING or not _valid_time(self.written_at):
+            return
+        if self._pending_mono is None:
+            self._pending_mono = monotonic()
+        elapsed = max(self.clock() - self.written_at, monotonic() - self._pending_mono)
+        if elapsed >= self.pending_timeout_s:
             self._to_unknown(REASON_TIMEOUT)
 
     def receive_receipt(self, receipt: LoadReceipt) -> bool:
@@ -360,6 +388,11 @@ class SyncModel:
             stage = WRITING   # a write is running: never green, posts postponed
         elif n and stage in (PENDING, UNKNOWN, LOADED):
             stage = SAVED   # unwritten changes: never green, posts postponed
+        if stage == SAVED and self.prices_only:
+            return SyncView(SAVED, "pending", "New prices \u00b7 not written yet",
+                            f"New prices from the statistics run {_clock(self.saved_at)}."
+                            " Data.lua is not written yet.", "Wait: Data.lua is written next",
+                            "New prices; Data.lua is written next.", True)
         if stage == SAVED:
             return SyncView(SAVED, "pending", "Saved in the app \u00b7 not written yet",
                             f"Saved in the app {_clock(self.saved_at)} ({chs}). Data.lua is not"
@@ -404,7 +437,8 @@ class SyncModel:
                 "changes": self.changes, "saved_at": self.saved_at,
                 "written_at": self.written_at, "error": self.error,
                 "unknown_reason": self.unknown_reason,
-                "receipt": self.receipt.to_dict() if self.receipt else None}
+                "receipt": self.receipt.to_dict() if self.receipt else None,
+                "prices_only": self.prices_only}
 
     @classmethod
     def from_dict(cls, d: dict | None, pending_timeout_s: float = PENDING_TIMEOUT_S,
@@ -429,6 +463,7 @@ class SyncModel:
             m.saved_at = _restore_time(d.get("saved_at"))
             m.written_at = _restore_time(d.get("written_at"))
             m.error = str(d.get("error") or "")
+            m.prices_only = bool(d.get("prices_only")) and m.changes > 0
             reason = d.get("unknown_reason")
             m.unknown_reason = reason if reason in UNKNOWN_REASONS else None
             r = d.get("receipt")
