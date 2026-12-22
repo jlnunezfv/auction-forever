@@ -146,7 +146,12 @@ def test_top_bar_sync_chip_keeps_its_whole_text_at_the_nine_sizes(window):
     assert window.search.minimumWidth() == shell.SEARCH_MIN
     # wider texts (other fonts, as on the Linux CI runner): the search box narrows
     # last, the switch stays (the classic interface one click away)
-    chip.setMinimumWidth(chip.sizeHint().width() + 60)
+    want = at_size(window, SIZES["1280x720@150"])
+    layout = window.top_bar.layout()
+    over = (layout.minimumSize().width() - window.search.minimumWidth() + shell.SEARCH_MIN
+            - want[0])                    # what is missing with the whole search box
+    chip.setMinimumWidth(chip.sizeHint().width() + max(0, 40 - over))
+    want = at_size(window, (want[0] + fit.FRAME[0] + 1, SIZES["1280x720@150"][1]))
     want = at_size(window, SIZES["1280x720@150"])
     assert window.top_bar.layout().minimumSize().width() <= want[0]
     assert shell.SEARCH_MIN_NARROW <= window.search.minimumWidth() < shell.SEARCH_MIN
