@@ -747,7 +747,20 @@ def test_empty_state_says_what_why_and_what_to_do(app):
 
 
 # -- not used by the classic interface ---------------------------------------------------
+# N-04 (UX-015) is the first PR that uses the library in the classic pages: only
+# DraftGuard (refreshes keep what is typed) and, on Settings, the Notice that says
+# a value changed outside. Any other use comes with its own PR.
+CLASSIC_USES = {"page_settings.py": "from .ui.draft import FIELD_TYPES, DraftGuard\n"
+                                    "from .ui.notice import Notice",
+                "page_item.py": "from .ui.draft import DraftGuard"}
+
+
 def test_no_classic_page_uses_the_library_yet():
     gui = UI_DIR.parent
     for path in gui.glob("*.py"):
-        assert not re.search(r"from \.ui\b|gui\.ui\b|from \. import ui", path.read_text("utf-8")), path
+        text = path.read_text("utf-8")
+        allowed = CLASSIC_USES.get(path.name)
+        if allowed is not None:
+            assert allowed in text, path
+            text = text.replace(allowed, "")
+        assert not re.search(r"from \.ui\b|gui\.ui\b|from \. import ui", text), path

@@ -260,7 +260,7 @@ class ReconfigureWindow(QDialog):
         if window is not None and "settings" in getattr(window, "dirty", ()):
             # never save a form that was not filled from config.json
             window.dirty.discard("settings")
-            settings.refresh()
+            settings.reload_form()   # unsaved values of other settings are not saved here
         if settings.save():
             self._say("Saved. The analysis uses the new values from the next statistics run;"
                       " give the checks a few days of new results.", "Good")

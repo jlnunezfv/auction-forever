@@ -22,6 +22,7 @@ from ..dashboard_data import BOOK_HORIZONS, sells_within
 from .page import Page
 from .theme import colors
 from .item_analysis import AnalysisTab
+from .ui.draft import DraftGuard
 from .widgets import Card, Chart, Col, DataTable, MoneyEdit, card_row, label, pro_view
 
 CHART_RANGES = (("Last 24 hours", 1), ("Last 7 days", 7), ("Last 30 days", 30),
@@ -298,7 +299,10 @@ class ItemPage(Page):
         sim = QHBoxLayout()
         sim.addWidget(label("Try a price"))
         self.try_price = MoneyEdit()
-        self.try_price.changed.connect(lambda _v: self._fill_try(from_box=True))
+        self.try_price.changed.connect(lambda _v: self._fill_try(from_box=True, typed=True))
+        self._try_typed: tuple | None = None   # (item, modifier, house, units, price)
+        self._try_guard = DraftGuard(self.try_price)   # what is typed, not committed
+        self._try_guard.immediate(self.try_price)
         sim.addWidget(self.try_price)
         self.try_slider = QSlider(Qt.Horizontal)
         self.try_slider.setRange(0, 1000)
@@ -342,6 +346,10 @@ class ItemPage(Page):
     # -- loading ------------------------------------------------------------
     def show_item(self, item_id: int, suffix: str | None = None, tab: str | None = None) -> None:
         self.item_id = item_id
+        # an item opened (again) starts from the recommended prices; a refresh
+        # of the item shown keeps the prices tried (UX-015)
+        self._try_typed = None
+        self.analysis.mine = None
         self.info = self.data.item_info(item_id)
         self.modifier.blockSignals(True)
         self.modifier.clear()
@@ -548,7 +556,7 @@ class ItemPage(Page):
         params = (self.item_id, self.suffix or "", market)
 
         def got(a, params=params):
-            self.analysis.set_result(a)
+            self.analysis.set_result(a, key=params)
             if params[2] == self.shared.ctx.market:
                 self._ana, self._ana_key = a, params
                 if self.tab_key() == "assistant" or for_sell:
@@ -673,7 +681,11 @@ class ItemPage(Page):
         hi = int(max(x for x in (k.get("p90"), a.pct.get("p50")) if x) * 1.25)
         self._try_range = (max(1, lo), max(lo + 1, hi))
         start = res[8].price or res[24].price or a.pct.get("p50") or lo
-        self.try_price.set_value(start)
+        typed = self._try_typed
+        if typed is not None and typed[:4] == self._try_key():
+            start = typed[4]   # a refresh of the same item: the price tried stays
+        with self._try_guard.refreshing():
+            self.try_price.set_value(start)
         self._fill_try(from_box=True)
         curve = []
         steps = 14
@@ -687,14 +699,21 @@ class ItemPage(Page):
                           "rate": int(gph.rate * qty) if gph else None})
         self.sell_curve.set_rows(curve)
 
-    def _fill_try(self, from_box: bool = False, from_slider: bool = False) -> None:
+    def _try_key(self) -> tuple:
+        return (self.item_id, self.suffix or "", self.shared.ctx.market, self.qty.value())
+
+    def _fill_try(self, from_box: bool = False, from_slider: bool = False,
+                  typed: bool = False) -> None:
         import math as _m
         a = self._sell_analysis()
         lo, hi = self._try_range
         if from_slider:
             price = int(lo * (hi / lo) ** (self.try_slider.value() / 1000))
             self.try_price.set_value(price)
+            self._try_typed = (*self._try_key(), price)
         else:
+            if typed:
+                self._try_typed = (*self._try_key(), self.try_price.value())
             price = self.try_price.value()
             if price > 0 and hi > lo:
                 pos = _m.log(max(lo, min(hi, price)) / lo) / _m.log(hi / lo)

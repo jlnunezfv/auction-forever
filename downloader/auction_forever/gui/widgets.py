@@ -8,8 +8,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable
 
-from PySide6.QtCore import (QAbstractTableModel, QModelIndex, QPointF, QRectF,
-                            Qt, QTimer, Signal)
+from PySide6.QtCore import (QAbstractTableModel, QItemSelection, QItemSelectionModel,
+                            QModelIndex, QPointF, QRectF, Qt, QTimer, Signal)
 from PySide6.QtGui import QAction, QColor, QFont, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QFileDialog, QFrame, QHBoxLayout,
                                QLabel, QMenu, QMessageBox, QSpinBox, QTableView,
@@ -273,6 +273,22 @@ class TableModel(QAbstractTableModel):
         self.layoutChanged.emit()
 
 
+# The keys that identify a row of a table, whatever the table (UX-015): a
+# refresh keeps the selection on the row with the same values of those of
+# them the row has. Values that change with new data (prices, counts) are
+# never part of it.
+ROW_ID_KEYS = ("id", "auction_id", "scan_id", "buy_id", "recipe_id", "region", "market",
+               "house_id", "item_id", "suffix", "character", "taken_at", "day", "horizon")
+
+
+def row_identity(row: dict | None):
+    """What makes a row the same row after a refresh (None: no identity)."""
+    if not row:
+        return None
+    key = tuple((k, row[k]) for k in ROW_ID_KEYS if k in row)
+    return key or None
+
+
 def reset_all_column_orders(prefs) -> None:
     """Forget the saved column order of every table and show the open ones in
     their default order (Settings > Window)."""
@@ -529,13 +545,94 @@ class DataTable(QWidget):
 
     # -- rows ---------------------------------------------------------------
     def set_rows(self, rows: list[dict], keep: str | None = None) -> None:
-        """Show `rows`. keep: a key whose value identifies a row, to keep the
-        selection on the same row."""
-        old = self.current()
+        """Show `rows`. A refresh keeps what the player was doing (UX-015): the
+        current and selected rows, the ticks of "check" columns, the scroll
+        position and the sort. A row is the same row when its identity is the
+        same (row_identity; keep: a key whose value alone identifies a row).
+        A row that is gone, or whose identity is not unique, is not guessed:
+        the selection is left without it."""
+        state = self._capture(keep)
         self.model.set_rows(rows)
-        if keep and old is not None:
-            self.select(lambda r: r.get(keep) == old.get(keep))
+        if state is not None:
+            self._restore(state, keep)
         self._show_empty()
+
+    # -- what a refresh keeps (UX-015) ----------------------------------------
+    def _identity(self, row: dict, keep: str | None):
+        key = ("keep", row.get(keep)) if keep else row_identity(row)
+        try:
+            hash(key)
+        except TypeError:
+            return None
+        return key
+
+    def _capture(self, keep: str | None) -> dict | None:
+        rows = self.model.rows
+        if not rows:
+            return None
+        ident = lambda r: self._identity(r, keep)   # noqa: E731
+        current = self.current()
+        top = self.view.rowAt(0)
+        selected = sorted({i.row() for i in self.view.selectionModel().selectedRows()})
+        checks = {c.key: {ident(r) for r in rows if r.get(c.key)}
+                  for c in self.cols if c.kind == "check"}
+        return {"current": ident(current) if current is not None else None,
+                "column": max(0, self.view.currentIndex().column()),
+                "selected": [ident(rows[i]) for i in selected if i < len(rows)],
+                "checks": {k: v - {None} for k, v in checks.items() if v - {None}},
+                "top": ident(rows[top]) if 0 <= top < len(rows) else None,
+                "at_start": self.view.verticalScrollBar().value() == 0,
+                "horizontal": self.view.horizontalScrollBar().value()}
+
+    def _restore(self, state: dict, keep: str | None) -> None:
+        rows = self.model.rows
+        positions: dict = {}
+        for i, r in enumerate(rows):
+            key = self._identity(r, keep)
+            if key is not None:
+                positions.setdefault(key, []).append(i)
+
+        def find(key) -> int | None:
+            found = positions.get(key) if key is not None else None
+            if not found:
+                return None
+            if len(found) > 1 and not keep:
+                return None   # not unique: never another row
+            return found[0]   # keep=: the first match, as before
+
+        ticked = False
+        for col_key, keys in state["checks"].items():
+            for key in keys:
+                i = find(key)
+                if i is not None and not rows[i].get(col_key):
+                    rows[i][col_key] = True
+                    ticked = True
+        if ticked:
+            self.model.dataChanged.emit(self.model.index(0, 0),
+                                        self.model.index(len(rows) - 1, len(self.cols) - 1))
+            self.model.checked_changed.emit()
+        selection = self.view.selectionModel()
+        current = find(state["current"])
+        if current is not None:
+            selection.setCurrentIndex(self.model.index(current, state["column"]),
+                                      QItemSelectionModel.NoUpdate)
+        chosen = [i for i in (find(k) for k in state["selected"]) if i is not None]
+        if chosen:
+            picked = QItemSelection()
+            for i in chosen:
+                picked.select(self.model.index(i, 0), self.model.index(i, len(self.cols) - 1))
+            selection.select(picked, QItemSelectionModel.ClearAndSelect)
+        elif current is not None:
+            selection.select(self.model.index(current, 0),
+                             QItemSelectionModel.ClearAndSelect | QItemSelectionModel.Rows)
+        # The scroll position: the row that was at the top stays at the top;
+        # when it is gone (a filter), the current row is shown; else the start.
+        top = None if state["at_start"] else find(state["top"])
+        if top is not None:
+            self.view.scrollTo(self.model.index(top, 0), QAbstractItemView.PositionAtTop)
+        elif current is not None:
+            self.view.scrollTo(self.model.index(current, 0))
+        self.view.horizontalScrollBar().setValue(state["horizontal"])
 
     def set_empty(self, text: str) -> None:
         """Text shown in the table while it has no rows."""

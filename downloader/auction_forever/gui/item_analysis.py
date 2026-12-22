@@ -54,6 +54,10 @@ class AnalysisTab(QWidget):
         self.shared = page.shared
         self.prefs = page.prefs
         self.result = None
+        # UX-015: the price and units typed under "My price", kept while the
+        # same item, modifier and auction house are read again (a download)
+        self.shown_key = None
+        self.mine: tuple | None = None   # (key, price, units)
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         bar = QHBoxLayout()
@@ -104,11 +108,11 @@ class AnalysisTab(QWidget):
         mine = QHBoxLayout()
         mine.addWidget(label("My price"))
         self.my_price = MoneyEdit()
-        self.my_price.changed.connect(lambda _v: self._fill_live())
+        self.my_price.changed.connect(lambda _v: (self._remember(), self._fill_live()))
         mine.addWidget(self.my_price)
         mine.addWidget(label("units"))
         self.my_qty = QSpinBox(minimum=1, maximum=1_000_000, value=1)
-        self.my_qty.valueChanged.connect(self._fill_live)
+        self.my_qty.valueChanged.connect(lambda _v: (self._remember(), self._fill_live()))
         mine.addWidget(self.my_qty)
         self.live = label(wrap=True)
         mine.addWidget(self.live, 1)
@@ -265,8 +269,18 @@ class AnalysisTab(QWidget):
     def current_market(self) -> str | None:
         return self.market.currentData()
 
-    def set_result(self, a) -> None:
+    def _remember(self) -> None:
+        if self.shown_key is not None:
+            self.mine = (self.shown_key, self.my_price.value(), self.my_qty.value())
+
+    def set_result(self, a, key=None) -> None:
+        """key: what was read (item, modifier, auction house). Read again with
+        the same key (a refresh), the price and units typed are kept."""
         self.result = a
+        mine = self.mine if key is not None and self.mine and self.mine[0] == key else None
+        self.shown_key = key
+        if mine is None:
+            self.mine = None
         if a is None:
             self.verdict.setText("No data for this item yet")
             return
@@ -290,10 +304,10 @@ class AnalysisTab(QWidget):
                                  " hour for the stack, posting again until it sells"})
         self.horizons.set_rows(rows)
         self.my_qty.blockSignals(True)
-        self.my_qty.setValue(a.stack or 1)
+        self.my_qty.setValue(mine[2] if mine else a.stack or 1)
         self.my_qty.blockSignals(False)
         start = next((r["price"] for r in a.horizons if r["hours"] == 8 and r["price"]), None)
-        self.my_price.set_value(start or k.get("p50") or 0)
+        self.my_price.set_value(mine[1] if mine else start or k.get("p50") or 0)
         self._fill_live()
 
         c = self.price_cards

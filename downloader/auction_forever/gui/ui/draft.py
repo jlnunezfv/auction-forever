@@ -13,12 +13,28 @@ A field is a draft once the player changes it outside ``refreshing()``. Call
 ``clean()`` after saving (or to drop the drafts). Fields are matched by
 objectName, so a refresh may rebuild them; fields without a name are matched
 by identity.
+
+Added in N-04 (the classic pages use it, UX-015):
+
+- ``fields=``: a callable giving the fields to guard, when only some of the
+  container's fields are a form (the others are left to the refresh);
+- ``immediate(*widgets)``: fields saved at once by their own signal (a window
+  preference): never drafts, so a refresh shows the stored value;
+- what is being typed in a spin box and not committed yet (keyboard tracking
+  off: the budget boxes) is kept over a refresh in every spin box of the
+  container, immediate ones included. Only the text is put back: nothing is
+  committed, so nothing is written by the refresh;
+- a draft equal to what the refresh shows is no longer a draft;
+- ``conflicts``: drafts whose stored value changed under them (changed
+  outside); ``keep_mine()`` / ``take_theirs()`` answer it;
+- ``refreshing(after=...)``: runs after the drafts are back (views derived
+  from the fields), before the typing, focus and cursor are put back.
 """
 
 from __future__ import annotations
 
 from contextlib import contextmanager
-from typing import Any
+from typing import Any, Callable, Iterable
 
 from PySide6.QtWidgets import (QAbstractButton, QAbstractSpinBox, QApplication, QComboBox,
                                QDoubleSpinBox, QLineEdit, QPlainTextEdit, QSpinBox, QTextEdit,
@@ -84,16 +100,26 @@ def _signal(w: QWidget):
     return None
 
 
+_MISSING = object()
+
+
 class DraftGuard:
-    def __init__(self, container: QWidget):
+    def __init__(self, container: QWidget,
+                 fields: Callable[[], Iterable[QWidget]] | None = None):
         self.container = container
+        self._only = fields
         self.drafts: dict[str, Any] = {}
+        self.conflicts: dict[str, Any] = {}   # key -> the value stored now
+        self._base: dict[str, Any] = {}       # key -> the value the last refresh showed
+        self._typing: dict[str, str] = {}     # spin box key -> text typed, not committed
         self._watched: set[int] = set()
+        self._typing_watched: set[int] = set()
+        self._immediate: set[int] = set()
         self._quiet = 0
         self.watch()
 
     # -- which fields ------------------------------------------------------------
-    def fields(self) -> list[QWidget]:
+    def _scan(self) -> list[QWidget]:
         out = []
         for w in self.container.findChildren(QWidget):
             if not isinstance(w, FIELD_TYPES):
@@ -106,6 +132,20 @@ class DraftGuard:
             out.append(w)
         return out
 
+    def fields(self) -> list[QWidget]:
+        if self._only is None:
+            return [w for w in self._scan() if id(w) not in self._immediate]
+        return [w for w in self._only()
+                if isinstance(w, FIELD_TYPES) and id(w) not in self._immediate]
+
+    def immediate(self, *widgets: QWidget) -> None:
+        """These fields are saved at once by their own signal: never drafts."""
+        for w in widgets:
+            boxes = [w] if isinstance(w, FIELD_TYPES) else w.findChildren(QAbstractSpinBox)
+            for box in boxes:
+                self._immediate.add(id(box))
+                self.drafts.pop(_key(box), None)
+
     def watch(self) -> None:
         """Watch the fields now in the container (also called after a refresh)."""
         for w in self.fields():
@@ -117,11 +157,29 @@ class DraftGuard:
             self._watched.add(id(w))
             sig.connect(lambda *_a, w=w: self._changed(w))
             w.destroyed.connect(lambda *_a, i=id(w): self._watched.discard(i))
+        for box in self.container.findChildren(QAbstractSpinBox):
+            edit = box.lineEdit()
+            if id(box) in self._typing_watched or edit is None:
+                continue
+            self._typing_watched.add(id(box))
+            edit.textEdited.connect(lambda text, b=box: self._typed(b, text))
+            box.editingFinished.connect(lambda b=box: self._committed(b))
+            if isinstance(box, (QSpinBox, QDoubleSpinBox)):
+                box.valueChanged.connect(lambda *_a, b=box: self._committed(b))
+            box.destroyed.connect(lambda *_a, i=id(box): self._typing_watched.discard(i))
 
     def _changed(self, w: QWidget) -> None:
-        if self._quiet:
+        if self._quiet or id(w) in self._immediate:
             return
         self.drafts[_key(w)] = _get(w)
+
+    def _typed(self, box: QAbstractSpinBox, text: str) -> None:
+        if not self._quiet:
+            self._typing[_key(box)] = text
+
+    def _committed(self, box: QAbstractSpinBox) -> None:
+        if not self._quiet:
+            self._typing.pop(_key(box), None)
 
     # -- API ------------------------------------------------------------------------
     def is_draft(self, w: QWidget) -> bool:
@@ -130,8 +188,31 @@ class DraftGuard:
     def clean(self, w: QWidget | None = None) -> None:
         if w is None:
             self.drafts.clear()
+            self.conflicts.clear()
+            self._typing.clear()
         else:
             self.drafts.pop(_key(w), None)
+            self.conflicts.pop(_key(w), None)
+            self._typing.pop(_key(w), None)
+
+    def keep_mine(self) -> None:
+        """Changed outside: keep the player's values (asked again only if the
+        stored value changes again)."""
+        self.conflicts.clear()
+
+    def take_theirs(self) -> None:
+        """Changed outside: show the stored values instead of the player's."""
+        by_key = {_key(w): w for w in self.fields()}
+        with self.quiet():
+            for key, value in list(self.conflicts.items()):
+                self.drafts.pop(key, None)
+                w = by_key.get(key)
+                if w is not None and _get(w) != value:
+                    _set(w, value)
+        self.conflicts.clear()
+
+    def field(self, key: str) -> QWidget | None:
+        return {_key(w): w for w in self.fields()}.get(key)
 
     @contextmanager
     def quiet(self):
@@ -143,9 +224,9 @@ class DraftGuard:
             self._quiet -= 1
 
     @contextmanager
-    def refreshing(self):
-        """A refresh: afterwards the drafts, the focus, the cursor and the selection
-        of the fields are what they were before it."""
+    def refreshing(self, after: Callable[[], None] | None = None):
+        """A refresh: afterwards the drafts, what is being typed, the focus, the
+        cursor and the selection of the fields are what they were before it."""
         focus = QApplication.focusWidget()
         focus_key = None
         cursor = None
@@ -163,14 +244,35 @@ class DraftGuard:
             yield
             self.watch()
             by_key = {_key(w): w for w in self.fields()}
+            shown = {key: _get(w) for key, w in by_key.items()}
+            for key, value in list(self.drafts.items()):
+                if key not in shown:
+                    continue
+                if shown[key] == value:      # the stored value is the player's now
+                    del self.drafts[key]
+                    self.conflicts.pop(key, None)
+                    continue
+                before = self._base.get(key, _MISSING)
+                if before is not _MISSING and before != shown[key]:
+                    self.conflicts[key] = shown[key]   # changed outside, under the draft
+            self._base.update(shown)
             for key, value in self.drafts.items():
                 w = by_key.get(key)
                 if w is not None and _get(w) != value:
                     _set(w, value)
+            if after is not None:
+                after()
+            boxes = {_key(b): b for b in self.container.findChildren(QAbstractSpinBox)}
+            for key, text in list(self._typing.items()):
+                box = boxes.get(key)
+                if box is None:
+                    del self._typing[key]
+                elif box.lineEdit() is not None and box.lineEdit().text() != text:
+                    box.lineEdit().setText(text)
         finally:
             self._quiet -= 1
         if focus_key is not None:
-            w = {_key(f): f for f in self.fields()}.get(focus_key)
+            w = {_key(f): f for f in self._scan()}.get(focus_key)
             if w is not None:
                 w.setFocus()
                 edit = w if isinstance(w, QLineEdit) else (
