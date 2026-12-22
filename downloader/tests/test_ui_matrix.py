@@ -74,8 +74,13 @@ def test_one_size_two_pages(tmp_path):
             assert report["frame_source"] == "assumed"
             assert report["fits"] == (report["overflow_px"] == [0, 0])
             assert report["checked"] > 10 and report["switch_ms"] >= 0
-            for key in ("outside", "clipped", "truncated", "hscroll"):
+            for key in ("outside", "clipped", "covered", "truncated", "hscroll"):
                 assert isinstance(report[key], list)
+            # the classic window's minimum is larger than 837x393: Qt keeps the
+            # minimum (size differs), nothing else changed it (not clamped)
+            assert report["size_differs"] is True and report["runner_clamped"] is False
+            assert report["actual_window"][0] >= report["expected_window"][0]
+            assert report["actual_window"][1] >= report["expected_window"][1]
     full = json.loads((out / "report.json").read_text(encoding="utf-8"))
     assert len(full["captures"]) == 4 and len(full["runs"]) == 2
     assert all(r["startup_ms"] > 0 for r in full["runs"])
@@ -86,6 +91,118 @@ def test_one_size_two_pages(tmp_path):
     summary = (out / "SUMMARY.md").read_text(encoding="utf-8")
     assert "FICTITIOUS DATA" in summary and "| 1280x720@150 | 853×432 |" in summary
     assert "prototype v2.3.1" in summary
+    assert "## Key results" in summary and "- 1280x720@150: does NOT fit" in summary
+    assert "(light)" in summary or "(dark)" in summary          # theme in first visits
+    for d in opened:
+        for entry in d["per_size"].values():
+            assert {"position", "on_available", "off_px", "covered"} <= set(entry)
     with zipfile.ZipFile(out / "ui_matrix.zip") as z:
         names = z.namelist()
     assert "SUMMARY.md" in names and "captures/1280x720@150/dark/buy_flips.png" in names
+
+
+# -- analyse() on deliberately broken widgets (review P2-5) ----------------------
+@pytest.fixture
+def qt():
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtWidgets import QApplication
+    app = QApplication.instance() or QApplication([])
+    yield app
+    for w in app.topLevelWidgets():
+        w.close()
+        w.deleteLater()
+    app.processEvents()
+
+
+def _names(items):
+    return sorted(i["text"] for i in items)
+
+
+def test_analyse_reports_every_kind_of_fault(qt):
+    """Each check finds the widget broken on purpose for it, and nothing else."""
+    from PySide6.QtCore import QRect
+    from PySide6.QtWidgets import QFrame, QLabel, QPushButton, QScrollArea, QWidget
+
+    root = QWidget()
+    root.resize(800, 600)
+    QPushButton("Fine", root).setGeometry(10, 10, 120, 30)
+    QPushButton("Off window", root).setGeometry(900, 10, 120, 30)      # outside / window
+    QPushButton("Below available", root).setGeometry(10, 560, 120, 30)  # outside / window
+    QPushButton("Half", root).setGeometry(740, 50, 120, 30)             # clipped / window
+    box = QFrame(root)
+    box.setGeometry(10, 100, 100, 40)
+    QPushButton("Inner", box).setGeometry(60, 5, 80, 30)                # clipped / parent
+    QPushButton("Behind parent", box).setGeometry(200, 5, 80, 30)       # outside / parent
+    cut = QLabel("A very long label that cannot fit in its place", root)
+    cut.setGeometry(10, 160, 60, 20)                                     # truncated
+    covered = QPushButton("Covered", root)
+    covered.setGeometry(10, 200, 120, 30)
+    lid = QLabel("Lid", root)                                            # drawn over it
+    lid.setGeometry(0, 195, 200, 40)
+    lid.setAutoFillBackground(True)
+    lid.raise_()
+    wide = QScrollArea(root)                                             # h-scroll + scroll needed
+    wide.setGeometry(300, 200, 200, 150)
+    content = QWidget()
+    content.resize(600, 500)
+    QPushButton("Below the fold", content).setGeometry(10, 400, 120, 30)
+    wide.setWidget(content)
+    root.show()
+    qt.processEvents()
+
+    out = ui_matrix.analyse(root, QRect(0, 0, 800, 520))
+    outside = {(i["text"], i["cut_by"]) for i in out["outside"]}
+    assert outside == {("Off window", "window"), ("Below available", "window"),
+                       ("Behind parent", "parent")}
+    assert {(i["text"], i["cut_by"]) for i in out["clipped"]} == {("Half", "window"),
+                                                                  ("Inner", "parent")}
+    assert "A very long label that cannot fit in its place"[:60] in _names(out["truncated"])
+    assert "Fine" not in _names(out["truncated"])
+    assert _names(out["covered"]) == ["Covered"]
+    assert out["covered"][0]["covered_by"]["text"] == "Lid"
+    assert out["scroll_needed"] == 1
+    assert [h["kind"] for h in out["hscroll"]] == ["area"]
+    assert out["vscroll_px"] > 0
+    # nothing reported for the fine button
+    every = out["outside"] + out["clipped"] + out["covered"]
+    assert "Fine" not in _names(every)
+
+
+def test_dialog_size_and_position_are_checked(qt):
+    """A dialog too large for a size does not fit; a small dialog moved off
+    the available space does not fit either and its controls are outside
+    (review P2-4); a small one placed by Qt fits."""
+    from PySide6.QtWidgets import QDialog, QPushButton, QWidget
+
+    window = QWidget()
+    window.resize(1000, 700)
+    window.show()
+    size = ui_matrix.SIZE_BY_ID["1280x720@150"]          # available 853x432
+    frame = ui_matrix.FRAME
+    big = QDialog(window)
+    big.resize(900, 700)
+    QPushButton("Big OK", big).setGeometry(800, 650, 80, 30)
+    small = QDialog(window)
+    small.resize(300, 200)
+    QPushButton("Small OK", small).setGeometry(200, 160, 80, 30)
+    moved = QDialog(window)
+    moved.resize(300, 200)
+    QPushButton("Moved OK", moved).setGeometry(200, 160, 80, 30)
+    for d in (big, small, moved):
+        d.show()
+    moved.move(window.pos().x() + 5000, window.pos().y() + 5000)
+    qt.processEvents()
+    hint = small.minimumSizeHint()
+    e_big = ui_matrix._dialog_entry(big, window, size, frame, big.minimumSizeHint())
+    e_small = ui_matrix._dialog_entry(small, window, size, frame, hint)
+    e_moved = ui_matrix._dialog_entry(moved, window, size, frame, hint)
+    assert not e_big["fits"] and e_big["overflow_px"] != [0, 0]
+    assert "Big OK" in _names(e_big["outside"])
+    assert e_small["fits"] and e_small["on_available"] and not e_small["moved"]
+    assert e_small["outside"] == [] and e_small["clipped"] == []
+    assert e_moved["moved"] and not e_moved["on_available"] and not e_moved["fits"]
+    assert e_moved["overflow_px"] == [0, 0]              # its size alone would fit
+    assert e_moved["off_px"][2] > 0 and e_moved["off_px"][3] > 0
+    assert "Moved OK" in _names(e_moved["outside"])
+    for d in (big, small, moved):
+        d.close()

@@ -1,6 +1,6 @@
 # N-00 baseline: classic window, Linux offscreen (local run)
 
-This is the summary of a local run of `downloader/tools/ui_matrix.py` on main `beec461` (classic UI,
+This is the summary of a local run of `downloader/tools/ui_matrix.py` (as fixed after review 1) on main `beec461` (classic UI,
 unchanged), in a Linux container with `QT_QPA_PLATFORM=offscreen`, PySide6 6.10.1 and Python 3.13. The data
 is fictitious. Command: `QT_QPA_PLATFORM=offscreen python tools/ui_matrix.py --out <tmp>`.
 The PNGs are not in the repository (≈ 75 MB). A few of them are in the project's files
@@ -23,45 +23,61 @@ The sizes that count are those of the Windows job (D-10).
   First-time setup (640×480) does not fit 2 sizes, a check's explanation (680×600) and the order book (980×560) do not fit 4,
   and auction details (620×720) does not fit 7.
 - Horizontal scroll bars only appear on tables (none on page-level areas).
+- No covered control (a control with another widget drawn over its centre) on any page or dialog.
+  Placed as Qt places them (centred on the window, kept on the available space), the dialogs give the
+  same results as by size alone. Offscreen nothing but Qt's minimum size changes the window
+  (`runner_clamped` 0); on Windows the screen can clamp it (see CAPTURES.md).
 - Start-up until every page has loaded took 3.5–5.7 s offscreen over four local runs (the spread is noise from the shared CPUs). Switching to a page already
   visited takes 31–45 ms median and 74–153 ms at most, depending on the size. The slowest first visit is Settings, ≈ 200 ms.
 
 ## Full summary of the run
 
-_FICTITIOUS DATA (tools/ui_fake_data.py): every number and name is invented. Generated 2026-12-22 06:30 UTC by `downloader/tools/ui_matrix.py` (platform `offscreen`, scaling `logical`)._
+_FICTITIOUS DATA (tools/ui_fake_data.py): every number and name is invented. Generated 2026-12-22 07:36 UTC by `downloader/tools/ui_matrix.py` (platform `offscreen`, scaling `logical`)._
 
 Sizes: 9 · pages: 23 · themes: light,dark · captures: 414 · dialogs opened: 14 (skipped: 6).
 
 Available = logical screen minus a 48 px taskbar (plan §3.2). The window's inside is that minus the Windows frame (assumed 16×39 px off a real screen). Off a real screen the window cannot shrink below its minimum size: then it does not fit, and every widget beyond the available space counts as outside / clipped.
 
+### Key results
+
+- 1280x720@100: does NOT fit (window part visible 89 %×71 %); pages with widgets outside 46/46, clipped 46, covered controls 0, cut texts 0; dialogs that fit 12/14; window size differs from the requested one in 46 captures (by the system, not Qt's minimum: 0).
+- 1280x720@125: does NOT fit (window part visible 71 %×55 %); pages with widgets outside 46/46, clipped 46, covered controls 0, cut texts 0; dialogs that fit 8/14; window size differs from the requested one in 46 captures (by the system, not Qt's minimum: 0).
+- 1280x720@150: does NOT fit (window part visible 59 %×44 %); pages with widgets outside 46/46, clipped 46, covered controls 0, cut texts 0; dialogs that fit 6/14; window size differs from the requested one in 46 captures (by the system, not Qt's minimum: 0).
+- 1366x768@100: does NOT fit (window part visible 96 %×76 %); pages with widgets outside 46/46, clipped 46, covered controls 0, cut texts 0; dialogs that fit 12/14; window size differs from the requested one in 46 captures (by the system, not Qt's minimum: 0).
+- 1366x768@125: does NOT fit (window part visible 76 %×59 %); pages with widgets outside 46/46, clipped 46, covered controls 0, cut texts 0; dialogs that fit 8/14; window size differs from the requested one in 46 captures (by the system, not Qt's minimum: 0).
+- 1366x768@150: does NOT fit (window part visible 63 %×48 %); pages with widgets outside 46/46, clipped 46, covered controls 0, cut texts 0; dialogs that fit 6/14; window size differs from the requested one in 46 captures (by the system, not Qt's minimum: 0).
+- 1920x1080@100: fits (window part visible 100 %×100 %); pages with widgets outside 0/46, clipped 0, covered controls 0, cut texts 0; dialogs that fit 14/14; window size differs from the requested one in 0 captures (by the system, not Qt's minimum: 0).
+- 1920x1080@125: does NOT fit (window part visible 100 %×87 %); pages with widgets outside 46/46, clipped 44, covered controls 0, cut texts 0; dialogs that fit 14/14; window size differs from the requested one in 46 captures (by the system, not Qt's minimum: 0).
+- 1920x1080@150: does NOT fit (window part visible 89 %×71 %); pages with widgets outside 46/46, clipped 46, covered controls 0, cut texts 0; dialogs that fit 12/14; window size differs from the requested one in 46 captures (by the system, not Qt's minimum: 0).
+
 ### Per size
 
-| Size (screen@scaling) | Available | Window | Fits | Window part visible | Pages with widgets outside / clipped (count) | Cut texts (pages) | Pages with h-scroll (tables / areas) | Today below the fold px | Min font px | Dialogs that fit | Switch ms median / max (cached) |
-|---|---|---|---|---|---|---|---|---|---|---|---|
-| 1280x720@100 | 1280×672 | 1413×891 | **no** | 89 %×71 % | 46 / 46 of 46 (726 / 294) | 0 (0) | 24 (34 / 0) | 0 | 11 | 12/14 | 42 / 74 |
-| 1280x720@125 | 1024×528 | 1413×891 | **no** | 71 %×55 % | 46 / 46 of 46 (884 / 258) | 0 (0) | 24 (32 / 0) | 0 | 11 | 8/14 | 34 / 101 |
-| 1280x720@150 | 853×432 | 1413×891 | **no** | 59 %×44 % | 46 / 46 of 46 (966 / 268) | 0 (0) | 24 (32 / 0) | 0 | 11 | 6/14 | 32 / 117 |
-| 1366x768@100 | 1366×720 | 1413×891 | **no** | 96 %×76 % | 46 / 46 of 46 (588 / 348) | 0 (0) | 24 (32 / 0) | 0 | 11 | 12/14 | 31 / 126 |
-| 1366x768@125 | 1093×566 | 1413×891 | **no** | 76 %×59 % | 46 / 46 of 46 (854 / 276) | 0 (0) | 24 (32 / 0) | 0 | 11 | 8/14 | 32 / 152 |
-| 1366x768@150 | 911×464 | 1413×891 | **no** | 63 %×48 % | 46 / 46 of 46 (934 / 280) | 0 (0) | 24 (32 / 0) | 0 | 11 | 6/14 | 34 / 97 |
-| 1920x1080@100 | 1920×1032 | 1904×993 | yes | 100 %×100 % | 0 / 0 of 46 (0 / 0) | 0 (0) | 10 (14 / 0) | 0 | 11 | 14/14 | 45 / 107 |
-| 1920x1080@125 | 1536×816 | 1520×891 | **no** | 100 %×87 % | 46 / 44 of 46 (378 / 50) | 0 (0) | 20 (28 / 0) | 0 | 11 | 14/14 | 39 / 153 |
-| 1920x1080@150 | 1280×672 | 1413×891 | **no** | 89 %×71 % | 46 / 46 of 46 (704 / 292) | 0 (0) | 24 (32 / 0) | 0 | 11 | 12/14 | 40 / 132 |
+| Size (screen@scaling) | Available | Window | Fits | Window part visible | Pages with widgets outside / clipped (count) | Covered controls (pages) | Cut texts (pages) | Pages with h-scroll (tables / areas) | Today below the fold px | Min font px | Dialogs that fit | Switch ms median / max (cached) | Size differs / clamped by the system |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1280x720@100 | 1280×672 | 1413×891 | **no** | 89 %×71 % | 46 / 46 of 46 (726 / 294) | 0 (0) | 0 (0) | 24 (34 / 0) | 0 | 11 | 12/14 | 51 / 100 | 46 / 0 |
+| 1280x720@125 | 1024×528 | 1413×891 | **no** | 71 %×55 % | 46 / 46 of 46 (884 / 258) | 0 (0) | 0 (0) | 24 (32 / 0) | 0 | 11 | 8/14 | 40 / 108 | 46 / 0 |
+| 1280x720@150 | 853×432 | 1413×891 | **no** | 59 %×44 % | 46 / 46 of 46 (966 / 268) | 0 (0) | 0 (0) | 24 (32 / 0) | 0 | 11 | 6/14 | 38 / 128 | 46 / 0 |
+| 1366x768@100 | 1366×720 | 1413×891 | **no** | 96 %×76 % | 46 / 46 of 46 (588 / 348) | 0 (0) | 0 (0) | 24 (32 / 0) | 0 | 11 | 12/14 | 41 / 160 | 46 / 0 |
+| 1366x768@125 | 1093×566 | 1413×891 | **no** | 76 %×59 % | 46 / 46 of 46 (854 / 276) | 0 (0) | 0 (0) | 24 (32 / 0) | 0 | 11 | 8/14 | 39 / 118 | 46 / 0 |
+| 1366x768@150 | 911×464 | 1413×891 | **no** | 63 %×48 % | 46 / 46 of 46 (934 / 280) | 0 (0) | 0 (0) | 24 (32 / 0) | 0 | 11 | 6/14 | 42 / 124 | 46 / 0 |
+| 1920x1080@100 | 1920×1032 | 1904×993 | yes | 100 %×100 % | 0 / 0 of 46 (0 / 0) | 0 (0) | 0 (0) | 10 (14 / 0) | 0 | 11 | 14/14 | 54 / 167 | 0 / 0 |
+| 1920x1080@125 | 1536×816 | 1520×891 | **no** | 100 %×87 % | 46 / 44 of 46 (378 / 50) | 0 (0) | 0 (0) | 20 (28 / 0) | 0 | 11 | 14/14 | 52 / 202 | 46 / 0 |
+| 1920x1080@150 | 1280×672 | 1413×891 | **no** | 89 %×71 % | 46 / 46 of 46 (704 / 292) | 0 (0) | 0 (0) | 24 (32 / 0) | 0 | 11 | 12/14 | 43 / 145 | 46 / 0 |
 
-Window part visible: the window cannot be made smaller than its minimum size, so on a smaller available space only this part of it is on the screen.
+Window part visible: the window cannot be made smaller than its minimum size, so on a smaller available space only this part of it is on the screen. Size differs: the window's size is not the one asked for; clamped by the system: it is smaller than max(asked, the window's minimum), which Qt alone never does (e.g. Windows kept it within the screen, below its minimum). Covered: a control whose centre belongs to another widget drawn over it.
 
 ### Start-up and first visits
 
 | Process (QT_SCALE_FACTOR) | Theme | Window built ms | Start-up until every page loaded ms | Default window | Minimum window | Default fits (sizes) |
 |---|---|---|---|---|---|---|
-| 1 | light | 3651 | 3835 | 1413×891 | 1413×891 | 1/9 |
-| 1 | dark | 5404 | 5692 | 1413×891 | 1413×891 | 1/9 |
+| 1 | light | 4064 | 4319 | 1413×891 | 1413×891 | 1/9 |
+| 1 | dark | 4600 | 4783 | 1413×891 | 1413×891 | 1/9 |
 
 The minimum window comes from the largest pages (minimum size of the page alone, without the 210 px sidebar and the bars): widest `validation` 1203 px, `crafting` 1101 px, `shuffle` 1097 px; tallest `gold` 818 px, `item` 558 px, `ingame` 456 px.
 
 App errors logged: at start-up 0; pages with an error or not loaded in 30 s: none.
 
-First visit of a page (loads its data), slowest: `settings/settings` 198 ms, `settings/settings` 187 ms, `explore/browser` 122 ms, `explore/browser` 94 ms, `explore/market` 87 ms.
+First visit of a page (loads its data), slowest: `settings/settings` (light) 214 ms, `settings/settings` (dark) 194 ms, `explore/browser` (dark) 92 ms, `explore/browser` (light) 90 ms, `explore/market` (dark) 87 ms.
 
 ### Per page (every size and theme)
 
@@ -93,6 +109,8 @@ First visit of a page (loads its data), slowest: `settings/settings` 198 ms, `se
 
 ### Dialogs
 
+Fits: the dialog's size fits the available space and, placed as Qt places it (centred on the window at the top-left, then kept on the available space; a dialog moved on purpose keeps its offset), it is wholly on it.
+
 | Dialog | Size | Minimum | Fits in (sizes) | Skipped because |
 |---|---|---|---|---|
 | setup_wizard | 640×480 | 640×480 | 7/9 | |
@@ -122,4 +140,4 @@ Prototype: browser simulation, 21-12-2026, its own fictitious data; the page alw
 | 1920x1080@125 | 7/7 | 0 | 0/0 | n/a | n/a | no (100 %×87 %) | 46/46 | 0 | 20/46 | 0 |
 | 1920x1080@150 | 7/7 | 162 | 0/0 | n/a | n/a | no (89 %×71 %) | 46/46 | 0 | 24/46 | 0 |
 
-Total run time: 83 s.
+Total run time: 92 s.

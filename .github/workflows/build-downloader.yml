@@ -99,10 +99,16 @@ jobs:
   # when asked for (Run workflow > ui_captures) and never on main. The jobs
   # above are not changed by it; it builds no exe and its artifact is not
   # the exe the updater looks for (the updater only takes main's builds).
-  # Cost: see docs/audit/desktop-ux-n00/CAPTURES.md.
+  # Retention: clean-artifacts.yml (daily, 03:17 UTC) deletes every artifact
+  # that is not one of main's 3 newest per name, so ui-captures is kept only
+  # until the next daily clean (under 24 h), whatever retention-days says:
+  # download it at once. The results are also printed in the job log and on
+  # the run's page (SUMMARY.md). Cost: see docs/audit/desktop-ux-n00/CAPTURES.md.
   ui-captures:
     if: github.event_name == 'workflow_dispatch' && inputs.ui_captures && github.ref != 'refs/heads/main'
     runs-on: windows-latest
+    permissions:
+      contents: read
     timeout-minutes: 45
     defaults:
       run:
@@ -121,13 +127,15 @@ jobs:
         run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
       - name: Captures (QT_SCALE_FACTOR 1 / 1.25 / 1.5, real Windows window)
         run: python tools/ui_matrix.py --out ../ui-captures --scaling qt --no-zip
-      - name: Summary on the run's page
+      - name: Summary in the job log and on the run's page (readable without the artifact)
         if: always()
         shell: bash
-        run: cat ../ui-captures/SUMMARY.md >> "$GITHUB_STEP_SUMMARY" || true
+        run: |
+          cat ../ui-captures/SUMMARY.md || echo "no SUMMARY.md (the captures failed)"
+          cat ../ui-captures/SUMMARY.md >> "$GITHUB_STEP_SUMMARY" || true
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: ui-captures
           path: ui-captures/
-          retention-days: 7
+          retention-days: 7   # in practice < 24 h: see the comment above the job

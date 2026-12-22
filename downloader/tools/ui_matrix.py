@@ -218,6 +218,9 @@ def analyse(root, area) -> dict:
     - clipped: the same, partly visible;
     - scroll_needed: inside a scroll area and not fully in view: reachable
       by scrolling (the scroll area itself is checked as above);
+    - covered: a control whose centre, on the window, belongs to another
+      widget drawn over it (QWidget.childAt of the top-level window at the
+      control's centre is neither the control nor one of its children);
     - truncated: QLabel / button / check box whose size hint is wider than it
       (labels that wrap are not counted);
     - hscroll: scroll areas and tables showing a horizontal scroll bar;
@@ -234,8 +237,9 @@ def analyse(root, area) -> dict:
                 QAbstractScrollArea, QAbstractSlider)
     compound = (QAbstractSpinBox, QComboBox, QTabBar, QScrollBar)  # their insides are theirs
     texts = (QLabel, QPushButton, QCheckBox, QRadioButton)
-    out: dict = {"outside": [], "clipped": [], "scroll_needed": 0, "truncated": [],
-                 "hscroll": [], "vscroll_px": 0, "min_font_px": None, "checked": 0}
+    out: dict = {"outside": [], "clipped": [], "scroll_needed": 0, "covered": [],
+                 "truncated": [], "hscroll": [], "vscroll_px": 0, "min_font_px": None,
+                 "checked": 0}
     for w in root.findChildren(QAbstractScrollArea):
         if not w.isVisible():
             continue
@@ -282,6 +286,11 @@ def analyse(root, area) -> dict:
             item = dict(_describe(w), rect=_xywh(rect),
                         cut_by="window" if not area.contains(rect) else "parent")
             out["outside" if clip.intersected(rect).isEmpty() else "clipped"].append(item)
+        if isinstance(w, controls) and clip.contains(rect.center()):
+            over = _covered_by(w)
+            if over is not None:
+                out["covered"].append(dict(_describe(w), rect=_xywh(rect),
+                                           covered_by=_describe(over)))
         if isinstance(w, texts):
             px = QFontInfo(w.font()).pixelSize()
             if out["min_font_px"] is None or px < out["min_font_px"]:
@@ -292,6 +301,19 @@ def analyse(root, area) -> dict:
             if hint > w.width() + 1:
                 out["truncated"].append(dict(_describe(w), hint=hint, width=w.width()))
     return out
+
+
+def _covered_by(w):
+    """The widget drawn over the centre of `w` (None: `w` itself, one of its
+    children, or a parent that lets the clicks through, is there)."""
+    from PySide6.QtCore import QPoint
+
+    top = w.window()
+    centre = w.mapTo(top, QPoint(w.width() // 2, w.height() // 2))
+    hit = top.childAt(centre)
+    if hit is None or hit is w or w.isAncestorOf(hit) or hit.isAncestorOf(w):
+        return None
+    return hit
 
 
 def _frame(window, real_screen: bool) -> tuple[tuple[int, int], str]:
@@ -313,10 +335,65 @@ def _area(widget, size: Size, frame):
     return QRect(0, 0, min(widget.width(), aw - frame[0]), min(widget.height(), ah - frame[1]))
 
 
+def _window_origin(frame) -> tuple[int, int]:
+    """Where the tool places the window's inside on the available space (its
+    frame at the top-left corner)."""
+    return frame[0] // 2, frame[1] - frame[0] // 2
+
+
+def _dialog_place(dialog, window, size: Size, frame):
+    """The dialog's place on the available space of `size` (logical px, the
+    available space's top-left = 0,0), modelled as Qt places it: centred on
+    the window (placed at the top-left, at its actual size), then moved
+    inside the available space when it fits (QDialog.adjustPosition). A
+    dialog that was moved on purpose (WA_Moved) keeps its offset from the
+    window instead. Returns the QRect of its inside, its area on the
+    available space in its own coordinates, and the report entry."""
+    from PySide6.QtCore import QRect, Qt
+
+    aw, ah = size.available
+    wx, wy = _window_origin(frame)
+    dw, dh = dialog.width() + frame[0], dialog.height() + frame[1]   # with its frame
+    if dialog.testAttribute(Qt.WidgetAttribute.WA_Moved):
+        offset = dialog.pos() - window.pos()
+        fx, fy = wx - frame[0] // 2 + offset.x(), wy - (frame[1] - frame[0] // 2) + offset.y()
+        moved = True
+    else:
+        ww, wh = window.width() + frame[0], window.height() + frame[1]
+        fx = wx - frame[0] // 2 + (ww - dw) // 2
+        fy = wy - (frame[1] - frame[0] // 2) + (wh - dh) // 2
+        # adjustPosition: kept on the available space where it can be
+        fx = max(0, min(fx, aw - dw)) if dw <= aw else 0
+        fy = max(0, min(fy, ah - dh)) if dh <= ah else 0
+        moved = False
+    outer = QRect(fx, fy, dw, dh)
+    inside = QRect(fx + frame[0] // 2, fy + frame[1] - frame[0] // 2, dialog.width(),
+                   dialog.height())
+    screen = QRect(0, 0, aw, ah)
+    visible = screen.intersected(inside).translated(-inside.x(), -inside.y())
+    off = [max(0, -outer.left()), max(0, -outer.top()), max(0, outer.right() - screen.right()),
+           max(0, outer.bottom() - screen.bottom())]
+    entry = {"position": [fx, fy], "moved": moved, "on_available": screen.contains(outer),
+             "off_px": off}
+    return visible, entry
+
+
 def _fit(w: int, h: int, size: Size, frame) -> dict:
     aw, ah = size.available
     over = [max(0, w + frame[0] - aw), max(0, h + frame[1] - ah)]
     return {"fits": over == [0, 0], "overflow_px": over}
+
+
+def _dialog_entry(dialog, window, size: Size, frame, hint) -> dict:
+    """A dialog at one size: does its size fit, is it placed on the available
+    space (_dialog_place), and its controls outside / clipped / covered."""
+    area, place = _dialog_place(dialog, window, size, frame)
+    entry = dict(_fit(dialog.width(), dialog.height(), size, frame),
+                 minimum_fits=_fit(hint.width(), hint.height(), size, frame)["fits"], **place)
+    entry["fits"] = entry["fits"] and place["on_available"]
+    entry.update({k: v for k, v in analyse(dialog, area).items()
+                  if k in ("outside", "clipped", "covered")})
+    return entry
 
 
 def _save(path: Path, data: dict) -> None:
@@ -477,6 +554,11 @@ def run_worker(args) -> None:
                     stem.parent.mkdir(parents=True, exist_ok=True)
                     pixmap.save(str(stem) + ".png")
                     actual = window.size()
+                    minimum = window.minimumSizeHint()
+                    # Qt cannot make the window smaller than its minimum; any
+                    # other difference was made by the system (e.g. Windows
+                    # clamps a window to the screen, possibly below its minimum)
+                    expected = (max(want[0], minimum.width()), max(want[1], minimum.height()))
                     report = {
                         "note": NOTE, "size": size.id, "screen_physical": [size.width, size.height],
                         "scale": size.scale, "logical": list(size.logical),
@@ -484,13 +566,24 @@ def run_worker(args) -> None:
                         "label": SUBS[sid][2], "requested_window": list(want),
                         "actual_window": [actual.width(), actual.height()],
                         "frame": list(frame), "frame_source": frame_source,
-                        "runner_clamped": actual.width() < want[0] or actual.height() < want[1],
+                        "size_differs": [actual.width(), actual.height()] != list(want),
+                        "expected_window": list(expected),
+                        # smaller than Qt allows: clamped by the system (larger
+                        # only means Qt kept a larger minimum of an earlier page)
+                        "runner_clamped": actual.width() < expected[0]
+                        or actual.height() < expected[1],
+                        "below_minimum": actual.width() < minimum.width()
+                        or actual.height() < minimum.height(),
                         **_fit(actual.width(), actual.height(), size, frame),
                         "png": stem.name + ".png", "png_px": [pixmap.width(), pixmap.height()],
                         "switch_ms": round((switched - t1) * 1000), "first_visit": cold,
                         "loaded": ok, "grab_ms": grab_ms, "app_errors": list(errors),
                         **analyse(window, _area(window, size, frame)),
                     }
+                    if real_screen:   # the window as placed on the runner's real screen
+                        report["frame_geometry"] = _xywh(window.frameGeometry())
+                        report["screen_geometry"] = _xywh(screen.geometry())
+                        report["screen_available"] = _xywh(screen.availableGeometry())
                     _save(Path(str(stem) + ".json"), report)
                     result["captures"].append(report)
             if not args.no_dialogs:
@@ -514,12 +607,7 @@ def run_worker(args) -> None:
                     entry.update({
                         "title": dialog.windowTitle(), "size": [d.width(), d.height()],
                         "minimum": [hint.width(), hint.height()], "png": stem.name + ".png",
-                        "per_size": {s.id: dict(_fit(d.width(), d.height(), s, frame),
-                                                minimum_fits=_fit(hint.width(), hint.height(),
-                                                                  s, frame)["fits"],
-                                                **{k: v for k, v in analyse(
-                                                    dialog, _area(dialog, s, frame)).items()
-                                                   if k in ("outside", "clipped")})
+                        "per_size": {s.id: _dialog_entry(dialog, window, s, frame, hint)
                                      for s in sizes}})
                     if real_screen:
                         fg = dialog.frameGeometry()
@@ -571,6 +659,10 @@ def summarise(results: list[dict], sizes: list[Size], prototype: dict[str, dict]
             "with_clipped": sum(bool(c["clipped"]) for c in rows),
             "outside": sum(len(c["outside"]) for c in rows),
             "clipped": sum(len(c["clipped"]) for c in rows),
+            "covered": sum(len(c.get("covered", [])) for c in rows),
+            "with_covered": sum(bool(c.get("covered")) for c in rows),
+            "size_differs": sum(bool(c.get("size_differs")) for c in rows),
+            "runner_clamped": sum(bool(c.get("runner_clamped")) for c in rows),
             "truncated": sum(len(c["truncated"]) for c in rows),
             "with_truncated": sum(bool(c["truncated"]) for c in rows),
             "with_hscroll": sum(bool(c["hscroll"]) for c in rows),
@@ -593,23 +685,42 @@ def summarise(results: list[dict], sizes: list[Size], prototype: dict[str, dict]
         " that minus the Windows frame (assumed 16×39 px off a real screen). Off a real screen"
         " the window cannot shrink below its minimum size: then it does not fit, and every"
         " widget beyond the available space counts as outside / clipped.", "",
+        "## Key results", "",
+    ]
+    for sid, r in per_size.items():
+        lines.append(
+            f"- {sid}: {'fits' if r['fits'] else 'does NOT fit'} (window part visible"
+            f" {r['visible']}); pages with widgets outside {r['with_outside']}/{r['captures']},"
+            f" clipped {r['with_clipped']}, covered controls {r['covered']}, cut texts"
+            f" {r['truncated']}; dialogs that fit {r['dialogs_fit']}; window size differs from"
+            f" the requested one in {r['size_differs']} captures (by the system, not Qt's"
+            f" minimum: {r['runner_clamped']}).")
+    lines += [
+        "",
         "## Per size", "",
         "| Size (screen@scaling) | Available | Window | Fits | Window part visible | Pages with widgets outside /"
-        " clipped (count) | Cut texts (pages) | Pages with h-scroll (tables / areas) | Today"
-        " below the fold px | Min font px | Dialogs that fit | Switch ms median / max (cached) |",
-        "|---|---|---|---|---|---|---|---|---|---|---|---|",
+        " clipped (count) | Covered controls (pages) | Cut texts (pages) | Pages with h-scroll"
+        " (tables / areas) | Today below the fold px | Min font px | Dialogs that fit | Switch ms"
+        " median / max (cached) | Size differs / clamped by the system |",
+        "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",
     ]
     for sid, r in per_size.items():
         lines.append(
             f"| {sid} | {r['available']} | {r['window']} | {'yes' if r['fits'] else '**no**'} |"
             f" {r['visible']} |"
             f" {r['with_outside']} / {r['with_clipped']} of {r['captures']}"
-            f" ({r['outside']} / {r['clipped']}) | {r['truncated']} ({r['with_truncated']}) |"
+            f" ({r['outside']} / {r['clipped']}) | {r['covered']} ({r['with_covered']}) |"
+            f" {r['truncated']} ({r['with_truncated']}) |"
             f" {r['with_hscroll']} ({r['hscroll_tables']} / {r['hscroll_areas']}) |"
             f" {r['today_vscroll'] if r['today_vscroll'] is not None else '-'} |"
-            f" {r['min_font_px']} | {r['dialogs_fit']} | {r['switch_ms']} |")
+            f" {r['min_font_px']} | {r['dialogs_fit']} | {r['switch_ms']} |"
+            f" {r['size_differs']} / {r['runner_clamped']} |")
     lines += ["", "Window part visible: the window cannot be made smaller than its minimum size,"
-              " so on a smaller available space only this part of it is on the screen."]
+              " so on a smaller available space only this part of it is on the screen. Size"
+              " differs: the window's size is not the one asked for; clamped by the system: it"
+              " is smaller than max(asked, the window's minimum), which Qt alone never does"
+              " (e.g. Windows kept it within the screen, below its minimum). Covered: a control whose centre belongs to another"
+              " widget drawn over it."]
     lines += ["", "## Start-up and first visits", "",
               "| Process (QT_SCALE_FACTOR) | Theme | Window built ms | Start-up until every page"
               " loaded ms | Default window | Minimum window | Default fits (sizes) |",
@@ -636,7 +747,7 @@ def summarise(results: list[dict], sizes: list[Size], prototype: dict[str, dict]
     if first:
         slow = sorted(first, key=lambda c: -c["switch_ms"])[:5]
         lines += ["", "First visit of a page (loads its data), slowest: " + ", ".join(
-            f"`{c['page']}` {c['switch_ms']} ms" for c in slow) + "."]
+            f"`{c['page']}` ({c['theme']}) {c['switch_ms']} ms" for c in slow) + "."]
     # the pages with the most problems, over every size and theme
     worst: dict[str, list[int]] = {}
     for c in captures:
@@ -651,8 +762,12 @@ def summarise(results: list[dict], sizes: list[Size], prototype: dict[str, dict]
     for page, w in sorted(worst.items(), key=lambda kv: -sum(kv[1][:3])):
         lines.append(f"| `{page}` | {w[0]} | {w[1]} | {w[2]} | {w[3]} |")
     if dialogs:
-        lines += ["", "## Dialogs", "", "| Dialog | Size | Minimum | Fits in (sizes) | Skipped"
-                  " because |", "|---|---|---|---|---|"]
+        lines += ["", "## Dialogs", "", "Fits: the dialog's size fits the available space and,"
+                  " placed as Qt places it (centred on the window at the top-left, then kept on"
+                  " the available space; a dialog moved on purpose keeps its offset), it is"
+                  " wholly on it.", "",
+                  "| Dialog | Size | Minimum | Fits in (sizes) | Skipped because |",
+                  "|---|---|---|---|---|"]
         done: set[str] = set()
         for d in dialogs:
             if d["name"] in done:
