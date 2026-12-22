@@ -28,8 +28,12 @@ SMALLEST_AVAILABLE = QSize(853, 432)   # plan §3.2: the smallest approved space
 
 ZWSP = "\u200b"
 LONG_TOKEN = 24      # tokens longer than this get break opportunities
-_BREAK_AFTER = set("\\/_.-:,;=&?")
-_TOKEN = re.compile(r"\S+")
+# also after no-break spaces (U+00A0, U+2007, U+202F): Qt does not break there, so
+# text joined by them ("1\u00a0234\u00a0567" repeated) is one long token for wrapping
+_BREAK_AFTER = set("\\/_.-:,;=&?\u00a0\u2007\u202f")
+# a token is a run without an ordinary space or line break: Python's \S would end
+# it at a no-break space, where Qt cannot break the line
+_TOKEN = re.compile(r"[^ \t\n\r\f\v\u2028\u2029]+")
 
 
 def breakable(text: str, every: int = 16) -> str:

@@ -92,11 +92,13 @@ class MoneyField(Themed, QWidget):
     def __init__(self, before: int | None = None, parent: QWidget | None = None,
                  unit_text: str = "", name: str = ""):
         super().__init__(parent)
-        self.setObjectName("MoneyField")
+        # ``name`` gives the field and its input names of their own ("MoneyField_cap",
+        # "MoneyInput_cap"). DraftGuard keys fields by their path: two unnamed
+        # MoneyFields in a fixed form never mix, and in rows that come and go a stable
+        # name (an item id) lets the draft follow its row (see gui/ui/draft.py)
+        self.setObjectName(f"MoneyField_{name}" if name else "MoneyField")
         self._before = before
         self.unit_text = unit_text
-        # ``name`` gives the input a name of its own ("MoneyInput_cap"); DraftGuard keys
-        # fields by their path, so two unnamed MoneyFields in one form never mix anyway
         self.edit = QLineEdit(objectName=f"MoneyInput_{name}" if name else "MoneyInput")
         self.edit.setPlaceholderText("Gold, e.g. 2.5")
         self.error = QLabel("", objectName="MoneyError")

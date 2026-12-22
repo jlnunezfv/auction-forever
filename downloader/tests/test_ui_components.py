@@ -446,6 +446,73 @@ def test_an_interrupted_write_is_restored_as_saved():
     assert again.stage == S.SAVED
 
 
+def test_overlapping_writes_never_give_green_for_an_older_file():
+    """N-03 review 2 P2-1: two writes in flight; the first one ending must not let a
+    receipt for its revision turn green while change 2 is unwritten / write 2 runs."""
+    m, c = model()
+    m.mark_saved()
+    assert m.start_write() == 1          # write 1 holds change 1
+    m.mark_saved()                       # change 2
+    assert m.start_write() == 2          # write 2 holds changes 1 + 2
+    assert m.written(1)
+    assert m.stage == S.WRITING and m.writing and m.changes == 1
+    v = m.view()
+    assert v.stage == S.WRITING and v.posts_postponed and v.tone != "ok"
+    assert not m.receive_receipt(LoadReceipt(1, c.t + 1))
+    assert not m.confirmed and m.view().tone != "ok"
+    assert m.written(2)
+    assert m.stage == S.PENDING and m.changes == 0 and not m.writing
+    assert not m.receive_receipt(LoadReceipt(1, c.t + 2))   # the older file
+    assert m.receive_receipt(LoadReceipt(2, c.t + 3))
+    assert m.confirmed
+
+
+def test_overlapping_writes_ending_out_of_order_and_failing():
+    m, c = model()
+    m.mark_saved()
+    m.start_write(1)
+    m.mark_saved()
+    m.start_write(2)
+    m.mark_saved()                       # change 3: in no file
+    assert m.written(2)                  # the newer write ends first
+    assert m.stage == S.WRITING and m.changes == 1
+    assert not m.written(1)              # the older one ends late: ignored
+    assert m.revision == 2 and m.changes == 1 and m.stage == S.SAVED
+    assert not m.receive_receipt(LoadReceipt(2, c.t + 1))
+    m.start_write(3)
+    m.start_write(4)
+    m.write_failed("Disk full.", 3)
+    assert m.stage == S.ERROR and m.writing   # write 4 is still running
+    assert not m.receive_receipt(LoadReceipt(2, c.t + 2))
+    assert m.written(4)
+    assert m.stage == S.PENDING and m.changes == 0
+    assert m.receive_receipt(LoadReceipt(4, c.t + 3)) and m.confirmed
+
+
+def test_a_receipt_never_confirms_while_any_write_is_in_flight():
+    m, c = model()
+    m.written(1)
+    m.start_write()                      # no new change, but the file is being replaced
+    assert not m.receive_receipt(LoadReceipt(1, c.t + 1))
+    assert m.view().stage == S.WRITING and not m.confirmed
+
+
+def test_a_restored_revision_near_the_limit_resets_instead_of_sticking():
+    """N-03 review 2 P3-3: a restored revision 2**31-1 left the model in Writing for
+    good; a revision above MAX_RESTORED_REVISION is damage (fresh model)."""
+    for rev in (S.MAX_REVISION, S.MAX_RESTORED_REVISION + 1):
+        m = S.SyncModel.from_dict({"version": 1, "stage": "pending", "revision": rev,
+                                   "written_at": 1000}, clock=lambda: 3000.0)
+        assert m.revision == 0 and m.stage == S.SAVED
+        m.mark_saved()
+        rev2 = m.start_write()
+        assert m.written(rev2) and m.stage == S.PENDING
+    ok = S.SyncModel.from_dict({"version": 1, "stage": "pending",
+                                "revision": S.MAX_RESTORED_REVISION, "written_at": 1000},
+                               clock=lambda: 3000.0)
+    assert ok.revision == S.MAX_RESTORED_REVISION and ok.stage == S.PENDING
+
+
 def test_no_checked_in_game_option():
     names = " ".join(dir(S.SyncModel)) + " ".join(dir(S.SyncChip))
     assert "checked" not in names.lower()
@@ -851,6 +918,79 @@ def test_draft_guard_two_money_fields_in_one_form_never_swap(host):
     assert (a.value(), b.value()) == (50000, 70000)
 
 
+def _money_rows(form, values):
+    """Rebuild ``form`` with one unnamed MoneyField per value (rows of a list)."""
+    for child in form.findChildren(QWidget, options=Qt.FindDirectChildrenOnly):
+        child.setParent(None)
+        child.deleteLater()
+    fields = [MoneyField(before=v) for v in values]
+    for f in fields:
+        form.layout().addWidget(f)
+    return fields
+
+
+def test_draft_guard_drops_a_draft_when_a_row_above_is_removed(host):
+    """N-03 review 2 P2-2: rows matched by position; removing the row above the edited
+    one must not move the draft to the next row."""
+    form = QWidget(objectName="RowList")
+    QVBoxLayout(form)
+    host.layout().addWidget(form)
+    guard = DraftGuard(form)
+    with guard.refreshing():
+        rows = _money_rows(form, [10000, 20000, 30000])
+    rows[1].edit.setText("5")            # 5g typed in row B
+    with guard.refreshing():
+        rows = _money_rows(form, [20000, 30000])   # row A is gone
+    assert [f.value() for f in rows] == [20000, 30000]   # C did not get B's 5g
+    assert guard.drafts == {}
+
+
+def test_draft_guard_drops_a_draft_when_a_row_is_added_on_top(host):
+    form = QWidget(objectName="RowList")
+    QVBoxLayout(form)
+    host.layout().addWidget(form)
+    guard = DraftGuard(form)
+    with guard.refreshing():
+        rows = _money_rows(form, [10000, 20000])
+    rows[0].edit.setText("7")
+    with guard.refreshing():
+        rows = _money_rows(form, [99000, 10000, 20000])   # a new row on top
+    assert [f.value() for f in rows] == [99000, 10000, 20000]
+    assert guard.drafts == {}
+    # with the same rows the draft is kept, as before
+    rows[0].edit.setText("7")
+    with guard.refreshing():
+        rows = _money_rows(form, [99000, 10000, 20000])
+    assert [f.value() for f in rows] == [70000, 10000, 20000]
+
+
+def test_draft_guard_rows_named_by_a_stable_id_follow_their_row(host):
+    form = QWidget(objectName="RowList")
+    QVBoxLayout(form)
+    host.layout().addWidget(form)
+
+    def build(items):
+        for child in form.findChildren(QWidget, options=Qt.FindDirectChildrenOnly):
+            child.setParent(None)
+            child.deleteLater()
+        out = {}
+        for item_id, value in items:
+            out[item_id] = MoneyField(before=value, name=str(item_id))
+            form.layout().addWidget(out[item_id])
+        return out
+
+    guard = DraftGuard(form)
+    with guard.refreshing():
+        rows = build([(1, 10000), (2, 20000), (3, 30000)])
+    rows[2].edit.setText("5")
+    with guard.refreshing():
+        rows = build([(9, 90000), (2, 20000), (3, 30000)])   # 1 removed, 9 added on top
+    assert rows[2].value() == 50000 and rows[3].value() == 30000 and rows[9].value() == 90000
+    with guard.refreshing():
+        rows = build([(3, 30000), (2, 20000)])
+    assert rows[2].value() == 50000 and rows[3].value() == 30000
+
+
 def test_draft_guard_fields_added_outside_a_refresh_are_watched(host):
     """N-03 review P3-9: a field added after the guard and edited before the next
     refresh keeps its draft from that refresh on (watch() at the start of it)."""
@@ -948,6 +1088,23 @@ def test_confirm_dialog_wraps_long_unbroken_paths_and_names(app, available):
     assert QApplication.clipboard().text() == path + "\n" + name
     for b in (d.cancel_button, d.confirm_button):
         assert b.isVisible() and b.visibleRegion().boundingRect().size() == b.size()
+    d.close()
+
+
+@pytest.mark.parametrize("text", ["1\u00a0234\u00a0567" * 25, "word\u00a0" * 60,
+                                  "\u202f".join(["999"] * 80)],
+                         ids=["nbsp-number", "nbsp-words", "nnbsp"])
+def test_confirm_dialog_wraps_text_joined_by_no_break_spaces(app, text):
+    """N-03 review 2 P3-4: Qt does not break at a no-break space; such text wraps too."""
+    d = ConfirmDialog("Replace?", "Replace the file", text, details=text)
+    d.fit_to(QRect(0, 0, 853, 432))
+    d.show()
+    pump()
+    viewport = d.scroll.viewport().width()
+    assert d.body.width() <= viewport
+    for label in (d.consequence, d.details):
+        assert label.minimumSizeHint().width() <= viewport, label.objectName()
+    assert d.details.plain_text == text
     d.close()
 
 

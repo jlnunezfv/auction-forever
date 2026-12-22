@@ -16,9 +16,21 @@ Fields are matched by a key unique in the window: the path of objectNames from
 the window down to the field, with the position among siblings of the same
 name at each level (``Form/MoneyField[1]/MoneyInput``). So a refresh may
 rebuild a named field and it keeps its draft, and two fields that share an
-objectName (two MoneyFields in one form) never swap their drafts. A field
+objectName in a fixed form (two MoneyFields) never swap their drafts. A field
 without an objectName is matched by identity (a token stored on the widget,
 never reused by another widget).
+
+Same-named siblings are matched by POSITION. When a refresh adds or removes a
+sibling of the same name anywhere on a field's path (a row inserted above or
+removed above the edited one), a position may now be another row: such a
+draft is DROPPED (the refresh's value is shown), never moved to another row.
+Repeated rows (a price per row in a list) must therefore name every repeated
+level by a stable id (the field, e.g. ``MoneyField(name=str(item_id))``, and
+its row widget if rows are containers): then the draft follows its row
+whatever the refresh adds or removes. A refresh that keeps the number
+of same-named rows but replaces one cannot be told apart from no change, so
+unnamed repeated rows are only safe in a fixed form. Old widgets must leave
+the tree during the refresh (``setParent(None)`` before ``deleteLater()``).
 """
 
 from __future__ import annotations
@@ -54,6 +66,23 @@ def _segment(w: QWidget) -> str:
         if (sib.objectName() or type(sib).__name__) == label:
             index += 1
     return f"{label}[{index}]"
+
+
+def _layout(w: QWidget) -> tuple[int, ...]:
+    """How many same-named siblings each level of ``w``'s path has. A draft is put
+    back only where this is unchanged (see the module docstring)."""
+    out = []
+    node: QWidget | None = w
+    while node is not None:
+        parent = node.parentWidget()
+        if parent is None:
+            break
+        label = node.objectName() or type(node).__name__
+        siblings = parent.findChildren(QWidget, options=Qt.FindDirectChildrenOnly)
+        out.append(len([s for s in siblings
+                        if (s.objectName() or type(s).__name__) == label]))
+        node = parent
+    return tuple(out)
 
 
 def _key(w: QWidget) -> str:
@@ -128,6 +157,7 @@ class DraftGuard:
     def __init__(self, container: QWidget):
         self.container = container
         self.drafts: dict[str, Any] = {}
+        self._layouts: dict[str, tuple[int, ...]] = {}   # key -> _layout() when typed
         self._watched: set[int] = set()
         self._quiet = 0
         self.watch()
@@ -161,7 +191,9 @@ class DraftGuard:
     def _changed(self, w: QWidget) -> None:
         if self._quiet:
             return
-        self.drafts[_key(w)] = _get(w)
+        key = _key(w)
+        self.drafts[key] = _get(w)
+        self._layouts[key] = _layout(w)
 
     # -- API ------------------------------------------------------------------------
     def is_draft(self, w: QWidget) -> bool:
@@ -170,8 +202,10 @@ class DraftGuard:
     def clean(self, w: QWidget | None = None) -> None:
         if w is None:
             self.drafts.clear()
+            self._layouts.clear()
         else:
             self.drafts.pop(_key(w), None)
+            self._layouts.pop(_key(w), None)
 
     @contextmanager
     def quiet(self):
@@ -204,9 +238,17 @@ class DraftGuard:
             yield
             self.watch()
             by_key = {_key(w): w for w in self.fields()}
-            for key, value in self.drafts.items():
+            for key, value in list(self.drafts.items()):
                 w = by_key.get(key)
-                if w is not None and _get(w) != value:
+                if w is None:
+                    continue
+                if _layout(w) != self._layouts.get(key):
+                    # same-named siblings came or went: this position may be another
+                    # row now, so the draft is dropped, never moved (N-03 review 2 P2-2)
+                    del self.drafts[key]
+                    self._layouts.pop(key, None)
+                    continue
+                if _get(w) != value:
                     _set(w, value)
         finally:
             self._quiet -= 1
