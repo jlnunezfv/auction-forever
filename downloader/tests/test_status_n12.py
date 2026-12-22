@@ -592,6 +592,27 @@ def test_a_locked_database_gives_up_fast_and_keeps_the_stage(env, tmp_path):
         lock.close()
 
 
+def test_a_locked_read_waits_one_budget_not_one_per_statement(tmp_path):
+    """The busy limit bounds the WHOLE read: opening history.db with its split
+    files runs several statements, and a limit per statement made a locked read
+    last 3x the limit (over the 5 s poll interval on Windows, so the window read
+    without pause)."""
+    lock = _locked_db(tmp_path / "locked.db")
+    for part in ("stats", "addon"):               # split files next to it
+        sqlite3.connect(tmp_path / f"{part}.db").close()
+    try:
+        for timeout in (0.3, 1.0):
+            start = time.monotonic()
+            reading = syncstatus.read(syncstatus.SyncSnapshot(), tmp_path / "locked.db", "eu",
+                                      full=True, timeout=timeout)
+            took = time.monotonic() - start
+            assert reading.ok is False
+            assert took < timeout + 0.6, (timeout, took)
+    finally:
+        lock.execute("ROLLBACK")
+        lock.close()
+
+
 def test_the_window_stays_responsive_while_the_database_is_locked(window, monkeypatch,
                                                                   tmp_path):
     """The poll reads in a thread: with the database locked the window goes on
