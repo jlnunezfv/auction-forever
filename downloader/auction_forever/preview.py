@@ -8,8 +8,12 @@ folder, not to a folder chosen in a dialog.
 Layers (any one of them is enough to stop a write; they are all active):
 
 1. Start: the root must be a real folder (not a link or junction, not a
-   drive root or the home folder, no World of Warcraft inside or above it),
-   and every folder setting of config.json and prefs.json must resolve
+   drive root or the home folder, no World of Warcraft inside or above it,
+   no other installation of the app inside it, not the folder or data
+   folder of the installation that is started), it must hold the marker
+   file AF-PREVIEW-COPY.txt that the product owner creates by hand in the
+   copy (so the real app folder is never taken for a copy by mistake), and
+   every folder setting of config.json and prefs.json must resolve
    inside it, or the app refuses to start and names the setting
    (``settings_problems``).
 2. The features that write to the game or move/delete folders are switched
@@ -19,8 +23,9 @@ Layers (any one of them is enough to stop a write; they are all active):
    would not report (SQLite ATTACH / VACUUM INTO go through an authorizer).
 4. An audit hook (``sys.addaudithook``) in every process of the app refuses
    any file write, delete, rename, folder creation, SQLite open or child
-   process outside the root. It cannot be removed; it is installed only in
-   preview.
+   process outside the root, and any SQLite open outside it (read-only
+   included). It cannot be removed and no app code can turn preview off;
+   it is installed only in preview.
 
 The root is passed to child processes and restarts in the environment
 variable ``AUCTION_FOREVER_PREVIEW`` (and in ``--preview`` on a restart);
@@ -46,6 +51,16 @@ ENV = "AUCTION_FOREVER_PREVIEW"
 BAND_TEXT = "PREVIEW · nothing is written to the game"
 DISABLED = "Disabled in preview"
 TMP_NAME = "preview-tmp"
+# The file the product owner creates by hand in the root of the copy: preview
+# starts only on a folder that holds it (never create it in the real folder).
+MARKER = "AF-PREVIEW-COPY.txt"
+MARKER_HOWTO = (
+    f"Preview starts only on a COPY of the app folder that holds a file named {MARKER}."
+    " To make it: copy the app folder (copy, never move), open the COPY in Explorer,"
+    " right-click > New > Text document, and name it " + MARKER + " (it can stay empty)."
+    " Never create this file in your real app folder.")
+# Files that show an installation of the app (in a folder below the root).
+_INSTALL_MARKERS = ("config.json", "AuctionForever.exe", os.path.join("data", "history.db"))
 
 # config.json settings that are folders or files (config.py), all checked at
 # the start. The four game ones are also emptied in the loaded settings.
@@ -189,11 +204,23 @@ def _hard_linked(path) -> bool:
     return stat.S_ISREG(st.st_mode) and st.st_nlink > 1
 
 
+def _is_devnull(path) -> bool:
+    """os.devnull (/dev/null, NUL on Windows): writing there writes nothing."""
+    try:
+        name = _fspath(path)
+    except (ValueError, TypeError):
+        return False
+    if os.name == "nt":
+        return os.path.normcase(name).rstrip(":") in ("nul", "\\\\.\\nul", "\\\\?\\nul")
+    return name == os.devnull
+
+
 def check_write(path, what: str = "", content: bool = False) -> None:
     """Raises PreviewWriteBlocked when preview is on and `path` is outside
     the preview folder (content=True: the file's content is written, so a
-    hard-linked file is refused too). Does nothing when preview is off."""
-    if _root is None:
+    hard-linked file is refused too). Does nothing when preview is off.
+    os.devnull is allowed (nothing is written there)."""
+    if _root is None or _is_devnull(path):
         return
     if is_inside(path):
         if content and _hard_linked(path):
@@ -218,8 +245,10 @@ def _open_writes(mode, flags) -> bool:
 
 
 def _sqlite_target(database) -> str | None:
-    """The file a SQLite open or ATTACH may write, None when it cannot
-    write a file (memory, read-only URI)."""
+    """The file a SQLite open or ATTACH names, None when it names no file
+    (memory). A read-only open counts too: SQLite may create the -wal/-shm
+    files of a WAL database next to it (review N-05 P2-3), so in preview
+    every database outside the root is refused, read-only included."""
     try:
         name = os.fsdecode(os.fspath(database)) if not isinstance(database, str) else database
     except TypeError:
@@ -229,7 +258,7 @@ def _sqlite_target(database) -> str | None:
     if name.startswith("file:"):
         rest, _sep, query = name[5:].partition("?")
         params = dict(p.partition("=")[::2] for p in query.split("&") if p)
-        if params.get("mode") in ("ro", "memory") or params.get("immutable") == "1":
+        if params.get("mode") == "memory" or rest == ":memory:":
             return None
         if rest.startswith("///"):
             rest = rest[2:]
@@ -244,10 +273,21 @@ def _sqlite_target(database) -> str | None:
     return name
 
 
+_checked_sql = threading.local()   # on: the statement's file names were checked
+
+
 def _authorizer(action, arg1, _arg2, _db, _trigger):
+    """ATTACH (and VACUUM INTO, which attaches its target) of a file outside
+    the root is denied. SQLite gives no name for a bound parameter (ATTACH ?):
+    that is allowed only when _check_sql has checked the statement's
+    parameters (a guarded connection or cursor), else denied (review N-05
+    P3-7: a raw sqlite3.Cursor(conn) skips the statement check)."""
     import sqlite3
     if action == sqlite3.SQLITE_ATTACH and _root is not None:
-        target = _sqlite_target(arg1 or "")
+        if arg1 is None:
+            return sqlite3.SQLITE_OK if getattr(_checked_sql, "on", False) \
+                else sqlite3.SQLITE_DENY
+        target = _sqlite_target(arg1)
         if target is not None and not is_inside(target):
             return sqlite3.SQLITE_DENY
     return sqlite3.SQLITE_OK
@@ -335,6 +375,12 @@ def _hook(event: str, args: tuple) -> None:
             if target is not None:
                 check_write(target, "the database", content=True)
             return
+        if event in ("_winapi.CopyFile2", "_winapi.CreateJunction"):
+            # Windows: shutil.copy/copy2/copyfile call CopyFile2 directly (no
+            # "open" event, review N-05 P2-2); a junction is made at its
+            # second argument.
+            check_write(args[1], f"({event})", content=True)
+            return
         if event in ("os.putenv", "os.unsetenv"):
             key = args[0].decode() if isinstance(args[0], bytes) else args[0]
             if str(key).upper() == ENV:
@@ -387,6 +433,27 @@ def _check_sql(sql, parameters=None) -> None:
                 check_write(target, "the database")
 
 
+class _Checked:
+    """`with _Checked(sql, parameters):` checks the statement's file names
+    (_check_sql) and tells the authorizer so while the statement runs."""
+
+    def __init__(self, sql, parameters=None):
+        _check_sql(sql, parameters)
+
+    def __enter__(self):
+        self.before = getattr(_checked_sql, "on", False)
+        _checked_sql.on = True
+
+    def __exit__(self, *exc):
+        _checked_sql.on = self.before
+
+
+def _checked_many(sql, rows):
+    for parameters in rows:
+        _check_sql(sql, parameters)
+    return _Checked(None)
+
+
 _guarded_classes: dict = {}
 
 
@@ -394,18 +461,17 @@ def _guarded_cursor(base):
     if base not in _guarded_classes:
         class GuardedCursor(base):    # type: ignore[valid-type, misc]
             def execute(self, sql, parameters=(), /):
-                _check_sql(sql, parameters)
-                return super().execute(sql, parameters)
+                with _Checked(sql, parameters):
+                    return super().execute(sql, parameters)
 
             def executemany(self, sql, seq_of_parameters, /):
                 rows = list(seq_of_parameters)
-                for parameters in rows:
-                    _check_sql(sql, parameters)
-                return super().executemany(sql, rows)
+                with _checked_many(sql, rows):
+                    return super().executemany(sql, rows)
 
             def executescript(self, sql_script, /):
-                _check_sql(sql_script)
-                return super().executescript(sql_script)
+                with _Checked(sql_script):
+                    return super().executescript(sql_script)
         _guarded_classes[base] = GuardedCursor
     return _guarded_classes[base]
 
@@ -419,18 +485,17 @@ def _guarded_connection(base):
                 return super().cursor(_guarded_cursor(factory))
 
             def execute(self, sql, parameters=(), /):
-                _check_sql(sql, parameters)
-                return super().execute(sql, parameters)
+                with _Checked(sql, parameters):
+                    return super().execute(sql, parameters)
 
             def executemany(self, sql, seq_of_parameters, /):
                 rows = list(seq_of_parameters)
-                for parameters in rows:
-                    _check_sql(sql, parameters)
-                return super().executemany(sql, rows)
+                with _checked_many(sql, rows):
+                    return super().executemany(sql, rows)
 
             def executescript(self, sql_script, /):
-                _check_sql(sql_script)
-                return super().executescript(sql_script)
+                with _Checked(sql_script):
+                    return super().executescript(sql_script)
         _guarded_classes[base] = GuardedConnection
     return _guarded_classes[base]
 
@@ -494,6 +559,76 @@ def root_problem(folder) -> str:
     if wow:
         return (f"The preview folder {real} is inside or next to a World of Warcraft"
                 f" installation ({wow}). Put the copy in a folder of its own.")
+    other = _installation_below(real)
+    if other:
+        return (f"The preview folder {real} contains another installation of Auction Forever"
+                f" ({other}). Use a folder that holds only the copy.")
+    marker = os.path.join(real, MARKER)
+    try:
+        marker_ok = stat.S_ISREG(os.lstat(marker).st_mode)
+    except OSError:
+        marker_ok = False
+    if not marker_ok:
+        return (f"The preview folder {real} has no {MARKER} file, so it is not known to be a"
+                f" copy. {MARKER_HOWTO}")
+    return ""
+
+
+def _installation_below(real: str, depth: int = 3) -> str:
+    """An installation of the app (config.json, AuctionForever.exe or
+    data/history.db) in a folder below the root, down to `depth` levels
+    ("" = none). The root's own files are the copy; preview-tmp is skipped."""
+    level = [real]
+    for _ in range(depth):
+        below = []
+        for folder in level:
+            try:
+                entries = list(os.scandir(folder))
+            except OSError:
+                continue
+            for entry in entries:
+                if folder == real and entry.name == TMP_NAME:
+                    continue
+                if entry.is_dir(follow_symlinks=False):
+                    below.append(entry.path)
+        for folder in below:
+            for name in _INSTALL_MARKERS:
+                if os.path.isfile(os.path.join(folder, name)):
+                    return os.path.join(folder, name)
+        level = below
+    return ""
+
+
+def installation_problem(folder, started_from) -> str:
+    """Why `folder` cannot be the preview root given the installation the
+    app is started from (`started_from`: the folder of the .exe, read
+    BEFORE preview is on): the root may not be that installation's folder
+    or its data folder, contain them, or be inside them, unless the .exe
+    itself runs from the copy ("" = fine). Its config.json is only read."""
+    try:
+        real = _norm(os.path.realpath(os.path.abspath(_fspath(folder))))
+        base = os.path.realpath(os.path.abspath(_fspath(started_from)))
+    except (OSError, ValueError, TypeError):
+        return ""
+    if _norm(base) == real:
+        return ""                      # the .exe of the copy itself
+    places = [("the app folder this program is started from", base)]
+    cfg_file = os.path.join(base, "config.json")
+    try:
+        from .config import parse_config_text
+        with open(cfg_file, encoding="utf-8-sig") as fh:
+            raw = parse_config_text(fh.read())
+        data_dir = str(raw.get("data_dir") or "data") if isinstance(raw, dict) else "data"
+    except Exception:   # noqa: BLE001 - no readable config: the default data folder
+        data_dir = "data"
+    data_dir = os.path.expandvars(os.path.expanduser(data_dir))
+    places.append(("its data folder", os.path.realpath(os.path.join(base, data_dir))))
+    for label, place in places:
+        where = _norm(place)
+        if _under(real, where) or _under(where, real):
+            return (f"The preview folder {folder} is, contains or is inside {label} ({place})."
+                    " Preview needs a separate COPY of the app folder: copy the folder, then"
+                    " start the test version with --preview pointing at the copy.")
     return ""
 
 
@@ -544,11 +679,13 @@ def requested(arg: str | None) -> str | None:
     return arg or env
 
 
-def activate(folder) -> Path:
+def activate(folder, clean_tmp: bool = False) -> Path:
     """Turns preview on for this process (and the processes it starts):
     checks the folder, installs the audit hook, sets the variable, works
-    from the root and keeps temporary files in it. Refuses (PreviewError)
-    a folder that is not safe, or a second, different root."""
+    from the root and keeps temporary files in it (clean_tmp: the start of
+    the app, not a child process, empties <root>/preview-tmp first).
+    Refuses (PreviewError) a folder that is not safe, or a second,
+    different root."""
     global _root, _root_shown
     problem = root_problem(folder)
     if problem:
@@ -567,6 +704,9 @@ def activate(folder) -> Path:
         os.environ[name] = tmp
     _root, _root_shown = _norm(real), real
     _install_hook()
+    if clean_tmp and os.path.isdir(tmp) and not os.path.islink(tmp):
+        import shutil   # left over from an earlier preview run (inside the copy)
+        shutil.rmtree(tmp, ignore_errors=True)
     os.makedirs(tmp, exist_ok=True)
     import tempfile
     tempfile.tempdir = tmp
@@ -587,9 +727,11 @@ def activate_from_env() -> None:
 
 
 def _deactivate_for_tests() -> None:
-    """Tests only: the hook stays installed (it cannot be removed) but
-    does nothing again."""
+    """Tests only (refused outside pytest): the hook stays installed (it
+    cannot be removed) but does nothing again."""
     global _root, _root_shown
+    if "pytest" not in sys.modules or "PYTEST_CURRENT_TEST" not in os.environ:
+        raise PreviewWriteBlocked(f"{DISABLED}: preview cannot be turned off.")
     _root = _root_shown = None
     if _sqlite_connect:
         import sqlite3

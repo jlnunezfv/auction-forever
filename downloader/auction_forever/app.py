@@ -159,7 +159,10 @@ def start_preview(args) -> int:
             return 0
         if args.config:   # read from where it was given, not from the copy (chdir)
             args.config = Path(os.path.abspath(args.config))
-        root = preview.activate(folder)
+        problem = preview.installation_problem(folder, app_dir())   # before preview is on
+        if problem:
+            return refuse_preview(f"Auction Forever did not start in preview: {problem}")
+        root = preview.activate(folder, clean_tmp=True)
     except (preview.PreviewError, OSError) as exc:
         return refuse_preview(f"Auction Forever did not start in preview: {exc}")
     if args.once or args.no_tray:

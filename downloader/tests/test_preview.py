@@ -81,6 +81,7 @@ def inst(tmp_path):
     (copy / "data").mkdir(parents=True)
     write_config(copy)
     (copy / "prefs.json").write_text("{}", encoding="utf-8")
+    (copy / preview.MARKER).write_text("", encoding="utf-8")   # made by the PO in the copy
     outside = tmp_path / "outside"
     forever = outside / "World of Warcraft" / "_forever_"
     addons = forever / "Interface" / "AddOns"
@@ -157,6 +158,126 @@ def test_root_refusals(inst, monkeypatch):
         preview.activate(link)
     assert not preview.active()
     assert preview.root_problem(inst.copy) == ""
+
+
+def test_the_copy_needs_the_marker_file(inst):
+    """Review P2-4: the PO creates AF-PREVIEW-COPY.txt by hand in the copy;
+    without it (e.g. the real app folder passed by mistake) preview refuses
+    and says how to make it."""
+    (inst.copy / preview.MARKER).unlink()
+    problem = preview.root_problem(inst.copy)
+    assert preview.MARKER in problem and "New > Text document" in problem
+    assert "Never create this file in your real app folder" in problem
+    with pytest.raises(preview.PreviewError, match=preview.MARKER):
+        preview.activate(inst.copy)
+    assert not preview.active()
+    (inst.copy / preview.MARKER).mkdir()                  # a folder is not the marker
+    assert preview.MARKER in preview.root_problem(inst.copy)
+    (inst.copy / preview.MARKER).rmdir()
+    (inst.copy / preview.MARKER).symlink_to(inst.real_app / "config.json")   # nor a link
+    assert preview.MARKER in preview.root_problem(inst.copy)
+    (inst.copy / preview.MARKER).unlink()
+    (inst.copy / preview.MARKER).write_text("")
+    assert preview.root_problem(inst.copy) == ""
+
+
+def test_a_folder_holding_another_installation_is_refused(inst):
+    holder = inst.tmp / "holder"                          # a parent of a real install
+    (holder / "Games" / "AuctionForever" / "data").mkdir(parents=True)
+    (holder / "Games" / "AuctionForever" / "data" / "history.db").write_text("")
+    (holder / preview.MARKER).write_text("")             # made by mistake
+    assert "another installation" in preview.root_problem(holder)
+    for files in (["config.json"], ["AuctionForever.exe"], ["data", "history.db"]):
+        nested = inst.copy / "old" / "install"
+        nested.joinpath(*files).parent.mkdir(parents=True, exist_ok=True)
+        nested.joinpath(*files).write_text("")
+        assert "another installation" in preview.root_problem(inst.copy), files
+        shutil.rmtree(inst.copy / "old")
+    tmp = inst.copy / preview.TMP_NAME / "scratch" / "data"   # preview's own temp files
+    tmp.mkdir(parents=True)
+    (tmp / "history.db").write_text("")
+    (inst.copy / "data" / "work" / "x").mkdir(parents=True)
+    (inst.copy / "data" / "work" / "x" / "history.db").write_text("")
+    assert preview.root_problem(inst.copy) == ""
+
+
+def test_the_installation_started_from_is_never_the_preview_folder(inst, monkeypatch, capsys):
+    """Review P2-4: the folder of the .exe that is started and its configured
+    data folder (read before preview is on) cannot be the preview folder,
+    contain it or be inside it; the .exe of the copy itself is fine."""
+    real = inst.real_app
+    other_data = inst.outside / "moved-data"
+    other_data.mkdir()
+    (real / "config.json").write_text(json.dumps({"data_dir": str(other_data)}))
+    for root in (real / "data", inst.outside, other_data, other_data / "sub"):
+        assert "Preview needs a separate COPY" in preview.installation_problem(root, real), root
+    (real / "config.json").write_text("{ not json")      # unreadable: data/ is assumed
+    assert preview.installation_problem(real / "data", real)
+    # the .exe started from the preview folder itself: that folder's own
+    # settings are checked by settings_problems, the marker by root_problem
+    assert preview.installation_problem(inst.copy, inst.copy) == ""
+    assert preview.installation_problem(real, real) == ""
+    assert preview.installation_problem(inst.copy, real) == ""
+    # through the start: the real (moved) data folder, a marker made there by mistake
+    (real / "config.json").write_text(json.dumps({"data_dir": str(other_data)}))
+    (other_data / preview.MARKER).write_text("")
+    from auction_forever import app
+    monkeypatch.setattr(app, "app_dir", lambda: real)
+    monkeypatch.chdir(inst.tmp)
+    before = tree_state(inst.outside)
+    try:
+        code = app.main(["--preview", str(other_data)])
+    finally:
+        if preview.active():
+            preview._deactivate_for_tests()
+    err = capsys.readouterr().err
+    assert code == 4 and "separate COPY" in err
+    assert tree_state(inst.outside) == before
+
+
+def test_preview_tmp_is_emptied_at_the_start_only(inst, monkeypatch):
+    """Review P3-10: <copy>/preview-tmp is emptied when the app starts in
+    preview, not when a child process (which shares it) activates."""
+    old = inst.copy / preview.TMP_NAME / "old.txt"
+    old.parent.mkdir()
+    old.write_text("left over")
+    monkeypatch.chdir(inst.tmp)
+    try:
+        preview.activate(inst.copy)                 # as a child process does
+        assert old.exists()
+    finally:
+        preview._deactivate_for_tests()
+    try:
+        preview.activate(inst.copy, clean_tmp=True)   # as app.start_preview does
+        assert not old.exists() and old.parent.is_dir()
+    finally:
+        preview._deactivate_for_tests()
+
+
+def test_devnull_is_allowed(on):
+    """Review P3-10: writing to os.devnull writes nothing: allowed."""
+    with open(os.devnull, "w") as fh:
+        fh.write("x")
+    out = subprocess.run([sys.executable, "-c", "print('x')"], stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, env=_child_env(), timeout=120)
+    assert out.returncode == 0
+    if os.name == "nt":
+        open("NUL", "w").close()
+
+
+def test_preview_cannot_be_turned_off_outside_the_tests(on):
+    """Review P3-11: _deactivate_for_tests works only under pytest."""
+    code = ("import auction_forever\n"
+            "from auction_forever import preview\n"
+            "try:\n    preview._deactivate_for_tests()\n"
+            "except PermissionError as e:\n    print('REFUSED', e)\n"
+            "print('ACTIVE', preview.active())\n")
+    env = _child_env()
+    env.pop("PYTEST_CURRENT_TEST", None)
+    out = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True,
+                         text=True, timeout=120)
+    assert out.returncode == 0, out.stderr
+    assert "REFUSED" in out.stdout and "ACTIVE True" in out.stdout
 
 
 def test_argument_and_inherited_folder_must_agree(inst, monkeypatch):
@@ -260,6 +381,25 @@ def _cases(o: Path, sv: Path, copy: Path):
             "VACUUM INTO ?", (str(o / "vac.db"),))),
         ("sqlite3 backup()", lambda: sqlite3.connect(":memory:").backup(
             sqlite3.connect(o / "bk.db"))),
+        # review P2-3: read-only opens outside are refused too (WAL -shm/-wal)
+        ("sqlite3 connect read-only", lambda: sqlite3.connect(
+            f"file:{o / 'real-app' / 'data' / 'history.db'}?mode=ro", uri=True)),
+        ("sqlite3 connect immutable", lambda: sqlite3.connect(
+            f"file:{o / 'real-app' / 'data' / 'history.db'}?mode=ro&immutable=1", uri=True)),
+        ("sqlite3 ATTACH read-only", lambda: sqlite3.connect(
+            f"file:{copy / 'in4.db'}", uri=True).execute(
+            "ATTACH DATABASE ? AS r", (f"file:{o / 'ro.db'}?mode=ro",))),
+        # review P3-7 / P3-9: a raw cursor skips the statement check; the
+        # authorizer alone refuses (these fail without set_authorizer)
+        ("raw cursor ATTACH ?", lambda: sqlite3.Cursor(sqlite3.connect(copy / "in5.db")).execute(
+            "ATTACH DATABASE ? AS z", (str(o / "att2.db"),))),
+        ("raw cursor VACUUM INTO ?", lambda: sqlite3.Cursor(sqlite3.connect(
+            copy / "in6.db")).execute("VACUUM INTO ?", (str(o / "vac2.db"),))),
+        # review P2-2: Windows shutil.copy* (CopyFile2) and junctions
+        ("_winapi.CopyFile2", lambda: preview._hook("_winapi.CopyFile2",
+                                                    (str(inner), str(o / "cf2"), 0))),
+        ("_winapi.CreateJunction", lambda: preview._hook("_winapi.CreateJunction",
+                                                         (str(copy), str(o / "junction")))),
         ("subprocess without the variable", lambda: subprocess.run(
             [sys.executable, "-c", "pass"], env={"PATH": os.environ.get("PATH", "")})),
         ("os.system", lambda: os.system("true")),
@@ -387,6 +527,54 @@ def test_background_job_processes_are_in_preview(on):
     assert result["active"] and result["root"] == str(on.copy)
     assert preview.DISABLED in result["outside"]
     assert (on.copy / "job.txt").read_text() == "child"
+
+
+def child_environment(progress, cancelled):
+    """Runs in a JobProcess child: what it inherited (review P2-1)."""
+    import tempfile as t
+    from auction_forever import preview as p
+    return {"env": os.environ.get(p.ENV), "active": p.active(), "root": str(p.root()),
+            "tmp": t.gettempdir(), "TMP": os.environ.get("TMP")}
+
+
+def test_children_inherit_preview_on_every_platform(on):
+    """Review P2-1: on Windows too (CreateProcess / multiprocessing spawn),
+    the JobProcess child and a plain python child see the variable, are in
+    preview and keep temp files in the copy. Not skipped on any platform."""
+    from auction_forever.background import JobProcess
+    job = JobProcess("preview-env", "test_preview:child_environment")
+    try:
+        result = job.run({})
+    finally:
+        job.stop()
+    tmp = str(on.copy / preview.TMP_NAME)
+    assert result["env"] == str(on.copy) and result["active"] is True
+    assert result["root"] == str(on.copy)
+    assert os.path.normcase(result["tmp"]) == os.path.normcase(tmp)
+    assert os.path.normcase(result["TMP"]) == os.path.normcase(tmp)
+    code = ("import os, auction_forever\nfrom auction_forever import preview\n"
+            "print(os.environ.get(preview.ENV)); print(preview.active())\n")
+    out = subprocess.run([sys.executable, "-c", code], env=_child_env(), capture_output=True,
+                         text=True, timeout=120)
+    assert out.returncode == 0, out.stderr
+    assert out.stdout.split() == [str(on.copy), "True"]
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows CopyFile2 and junctions")
+def test_windows_copy2_and_junctions_outside_are_refused(on):
+    """Review P2-2: on Windows shutil.copy2/copyfile use _winapi.CopyFile2
+    (no "open" event); _winapi.CreateJunction makes a junction."""
+    import _winapi  # type: ignore[import-not-found]
+    inner = on.copy / "inner.txt"
+    inner.write_text("inside")
+    for fn in (lambda: shutil.copy2(inner, on.outside / "c2"),
+               lambda: shutil.copyfile(inner, on.outside / "cf"),
+               lambda: shutil.copy(inner, on.outside / "c1"),
+               lambda: _winapi.CreateJunction(str(on.copy), str(on.outside / "j"))):
+        with pytest.raises(PermissionError, match=preview.DISABLED):
+            fn()
+    shutil.copy2(inner, on.copy / "copied-inside.txt")
+    assert (on.copy / "copied-inside.txt").read_text() == "inside"
 
 
 def test_restart_keeps_preview(on, monkeypatch):
@@ -545,11 +733,19 @@ def test_w09_ingame_import_and_source_deletion_are_off(on):
     result = addonjob.run(lambda *a: None, lambda: False, str(on.addons), str(on.saved),
                           str(on.copy / "data"), str(db_path), "eu")
     assert result.check is None
-    # even if ingame.check is called with delete_source, the source stays
-    res = ingame.check(str(on.addons), on.copy / "data", db_path, "eu", now=SCAN_AT + 600,
-                       saved_path=str(on.saved), delete_source=True)
-    assert res.new_scans == 1 and res.deleted == [] and on.sv.exists()
+    # even if ingame.check is called with delete_source, the source stays. The
+    # source is INSIDE the copy here, where the audit hook would allow the
+    # delete: only the guard in ingame.check keeps it (review P3-9).
+    inner_saved = on.copy / "wtf" / "SavedVariables"
+    inner_saved.mkdir(parents=True)
+    (inner_saved / SV_NAME).write_bytes(on.sv.read_bytes())
+    res = ingame.check("", on.copy / "data", db_path, "eu", now=SCAN_AT + 600,
+                       saved_path=str(inner_saved), delete_source=True)
+    assert res.new_scans == 1 and res.deleted == [] and (inner_saved / SV_NAME).exists()
     assert list((on.copy / "data" / "addon-files").glob("*.lua"))
+    res = ingame.check(str(on.addons), on.copy / "data", db_path, "eu", now=SCAN_AT + 900,
+                       saved_path=str(on.saved), delete_source=True)
+    assert res.deleted == [] and on.sv.exists()
 
 
 def test_w10_scanner_note_is_off(on):
@@ -926,7 +1122,12 @@ def test_windows_junction_as_preview_folder_is_refused(inst):
 
 # -- the inventory is complete ------------------------------------------------------------
 WRITE_RE = re.compile(
-    r"""(open\([^)]*['"](?:w|a|x|r\+|wb|ab|xb|wt|at|w\+|a\+)[b t+]*['"]|\.open\(\s*['"](?:w|a|x)"""
+    # open(...) with a write mode, the path possibly holding one level of
+    # parentheses (open(Path(data_dir) / NAME, "a"), review P3-8)
+    r"""(open\((?:[^()]|\([^()]*\))*?['"](?:w|a|x|r\+|wb|ab|xb|wt|at|w\+|a\+)[b t+]*['"]"""
+    r"""|\.open\(\s*['"](?:w|a|x)"""
+    # log files, SQLite temp folder, programs opened by the system (review P3-8)
+    r"""|(?:Rotating)?FileHandler\(|temp_store_directory|openUrl\(|webbrowser\.open\("""
     r"""|write_text\(|write_bytes\(|shutil\.(?:copy2?|copyfile|copytree|move|rmtree|copystat"""
     r"""|make_archive)\(|os\.(?:replace|rename|remove|unlink|makedirs|mkdir|rmdir|link|symlink"""
     r"""|truncate|utime|chmod|startfile|system|open)\(|\.unlink\(|\.mkdir\(|\.rmdir\(|\.touch\("""

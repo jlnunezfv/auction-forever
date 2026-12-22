@@ -14,10 +14,10 @@ each one alone stops the write:
 
 | Layer | Where | What it does |
 |---|---|---|
-| L1 Start check | `preview.activate`, `preview.settings_problems`, `app.start_preview` | The root must be a real folder: not a link/junction/reparse point (nor reached through one), not a drive root, not the home folder or one containing it, no World of Warcraft folder in its path or in its first two levels. `--config`, `config.json` and `prefs.json` must be inside it, readable, and **every** folder setting of both files (`data_dir`, `backup_dir`, `archive_dir`, `wow_addons_path`, `wow_savedvariables_path`, `broker_data_path`, `addon_export_path`, `tsm_path`, `prefs.old_data_dir`, and any future key named `*dir/*path/*folder/*file`) must resolve inside it (relative paths checked from the app folder **and** the working folder, links and junctions followed). Otherwise the app refuses to start (exit code 4, message box naming each setting). `--once`/`--no-tray` are refused. |
+| L1 Start check | `preview.activate`, `preview.settings_problems`, `app.start_preview` | The root must be a real folder: not a link/junction/reparse point (nor reached through one), not a drive root, not the home folder or one containing it, no World of Warcraft folder in its path or in its first two levels, **no other installation of the app below it** (`config.json`, `AuctionForever.exe` or `data/history.db` in a subfolder, three levels deep), **not the folder or the configured data folder of the installation that is started** (nor inside or containing them; read before preview is on, `preview.installation_problem`; the `.exe` of the copy itself is fine), and it must hold the **marker file `AF-PREVIEW-COPY.txt`** that the PO creates by hand in the copy (a regular file, not a link; the refusal says how to make it). `--config`, `config.json` and `prefs.json` must be inside it, readable, and **every** folder setting of both files (`data_dir`, `backup_dir`, `archive_dir`, `wow_addons_path`, `wow_savedvariables_path`, `broker_data_path`, `addon_export_path`, `tsm_path`, `prefs.old_data_dir`, and any future key named `*dir/*path/*folder/*file`) must resolve inside it (relative paths checked from the app folder **and** the working folder, links and junctions followed). Otherwise the app refuses to start (exit code 4, message box naming each setting). `--once`/`--no-tray` are refused. |
 | L2 Features off | entry points (below) | Import, export to the game, downloads, backups, archive, deletions, addon install/version check, scanner note, Move data, Delete old copy, setup wizard, Import settings, folder editing: "Disabled in preview". The four game folders are emptied in the loaded settings (`preview.sanitize_config` in `config.load_config`). |
 | L3 Explicit checks | `preview.check_write` | Where SQLite writes a file Python does not see (`dbfiles.attach` read-write, `backup._copy` VACUUM INTO). |
-| L4 Audit hook | `preview._hook` (`sys.addaudithook`), `preview._guarded_connect` | In **every process** of the app: refuses `open` in a write mode / `os.open` with write flags, `os.remove/rmdir/mkdir/rename/replace/link/symlink/truncate/chmod/utime`, `shutil.copy*/move/rmtree/make_archive/unpack_archive`, `tempfile.mkstemp/mkdtemp`, `sqlite3.connect` (not read-only), SQLite `ATTACH`/`VACUUM INTO` (statement check on every connection + authorizer), `os.startfile` outside, `os.system`, programs started without the preview variable, and any change or removal of `AUCTION_FOREVER_PREVIEW`. Raises `PreviewWriteBlocked` (a `PermissionError`, so existing `OSError` handling shows a message). Cannot be removed. |
+| L4 Audit hook | `preview._hook` (`sys.addaudithook`), `preview._guarded_connect` | In **every process** of the app: refuses `open` in a write mode / `os.open` with write flags, `os.remove/rmdir/mkdir/rename/replace/link/symlink/truncate/chmod/utime`, `shutil.copy*/move/rmtree/make_archive/unpack_archive`, `tempfile.mkstemp/mkdtemp`, Windows `_winapi.CopyFile2` (what `shutil.copy/copy2/copyfile` use on Windows, without an `open` event) and `_winapi.CreateJunction`, **every** `sqlite3.connect` of a file outside (read-only and `immutable` included: SQLite may create the `-wal`/`-shm` files of a WAL database next to it), SQLite `ATTACH`/`VACUUM INTO` (statement check on every connection + authorizer; the authorizer also denies an `ATTACH ?` whose statement was not checked, e.g. through a raw `sqlite3.Cursor(conn)`), `os.startfile` outside, `os.system`, programs started without the preview variable, and any change or removal of `AUCTION_FOREVER_PREVIEW`. `os.devnull` (`/dev/null`, `NUL`) is allowed (nothing is written there). Raises `PreviewWriteBlocked` (a `PermissionError`, so existing `OSError` handling shows a message). The hook cannot be removed and no app code can turn preview off (`_deactivate_for_tests` refuses outside pytest). |
 | L5 Window | `gui/preview_ui.py` | Red band "PREVIEW · nothing is written to the game" with the copy's path; disabled buttons stay visible with the tooltip "Disabled in preview" and are disabled again if a page enables them; folder fields read-only; disabled `shared.actions` only say "Disabled in preview"; save/folder dialogs open in the copy and refuse a place outside it. |
 
 Processes: the root travels in `AUCTION_FOREVER_PREVIEW` (set before anything
@@ -27,7 +27,8 @@ package activates preview from the variable (`auction_forever/__init__.py`)
 before any code of the child can write, and re-checks the folder; a variable
 that cannot be used makes the child exit. Preview also works from the root
 (`chdir`) and keeps temporary files in `<root>/preview-tmp` (`TMP`, `TEMP`,
-`TMPDIR`, `SQLITE_TMPDIR`, `tempfile.tempdir`).
+`TMPDIR`, `SQLITE_TMPDIR`, `tempfile.tempdir`), emptied when the app starts
+in preview (not when a child process activates: it shares the folder).
 
 What preview **allows**: writes inside the copy — its database (schema
 migration, statistics, Wowhead names, recipes), `config.json`/`prefs.json`
@@ -44,33 +45,44 @@ guard is `if preview.active()`, the hook is not installed, `app_dir()` and
 1. Copy (never move) the whole app folder, data included, e.g. to
    `D:\AF-prueba-ux`. If the data folder was moved elsewhere, copy it into the
    copy too and set `data_dir` to `data` in the copy's `config.json`.
-2. Start `D:\AF-prueba-ux\AuctionForever.exe --preview D:\AF-prueba-ux`
+2. In the **copy** (never in the real folder), create an empty text file named
+   `AF-PREVIEW-COPY.txt` (Explorer: right-click > New > Text document; check
+   the name does not end in `.txt.txt`). Preview refuses a folder without it.
+   Put the test version's `AuctionForever.exe` directly in the copy (or in a
+   folder outside both the copy and the real installation), not in a
+   subfolder of the copy.
+3. Start `D:\AF-prueba-ux\AuctionForever.exe --preview D:\AF-prueba-ux`
    (a shortcut with that target).
-3. If a setting of the copy leads outside it, a message lists each one (for
+4. If a setting of the copy leads outside it, a message lists each one (for
    example `config.json › wow_addons_path`): empty it in the copy's
    `config.json`/`prefs.json` and start again. Nothing was written.
-4. The window shows the red band with the copy's path. Imports, exports to
+5. The window shows the red band with the copy's path. Imports, exports to
    the addon, downloads, backups, addon installs and folder changes say
    "Disabled in preview".
 
 ## Inventory
 
-27 families (W-00 … W-26). Code sites found by the scanner: **246 write
-primitives in 118 functions** (appendix). Every family is guarded and has at
+27 families (W-00 … W-26). Code sites found by the scanner: **252 write
+primitives in 123 functions** (appendix). Every family is guarded and has at
 least one test (named in each section; checked by
 `test_every_inventory_family_is_tested_here`).
 
 ### W-00 The preview folder and the start
 `app.main` → `app.start_preview` → `preview.activate` / `preview.settings_problems`.
 Refusals: missing folder, link or junction (also on Windows, `mklink /J`),
-drive root, home folder, WoW nearby, a second different root, `--preview` and
+drive root, home folder, WoW nearby, no `AF-PREVIEW-COPY.txt` marker, another
+installation below the folder, the started installation's folder or data
+folder, a second different root, `--preview` and
 the inherited variable naming different folders, settings files outside,
 unreadable `config.json`/`prefs.json`, any folder setting outside (absolute,
 relative with `..`, a `data` folder that is a link to outside), console mode.
 Tests: `test_root_refusals`, `test_argument_and_inherited_folder_must_agree`,
 `test_a_second_root_is_refused`, `test_preview_refuses_to_start_when_a_setting_leads_outside`,
 `test_preview_refuses_a_data_folder_that_is_a_link_to_outside`,
-`test_preview_refuses_to_start_on_doubt`, `test_windows_junction_as_preview_folder_is_refused`.
+`test_preview_refuses_to_start_on_doubt`, `test_windows_junction_as_preview_folder_is_refused`,
+`test_the_copy_needs_the_marker_file`, `test_a_folder_holding_another_installation_is_refused`,
+`test_the_installation_started_from_is_never_the_preview_folder`,
+`test_preview_cannot_be_turned_off_outside_the_tests`.
 
 ### W-01 config.json (and .bak/.tmp)
 `config.load_config` (completes the file), `config.save_config` /
@@ -101,7 +113,8 @@ returns the root), set up only after the start checks passed. Tests:
 `kpis` cache, read-only opens (`dashboard_data`, `dataquality`, `lifecycle`).
 Allowed inside the copy (the copy's database may change: plan §7.4). Preview:
 `data_dir` must resolve inside and cannot change while running (L1, W-01);
-`ATTACH`/`VACUUM INTO` of a file outside refused (L3, L4). Tests:
+`ATTACH`/`VACUUM INTO` of a file outside refused (L3, L4); any open of a
+database outside, read-only included, refused (L4). Tests:
 `test_w04_database_parts_outside_are_refused`,
 `test_preview_refuses_a_data_folder_that_is_a_link_to_outside`,
 `test_the_audit_hook_refuses_every_write_outside`, `test_writes_inside_the_copy_work`.
@@ -226,8 +239,11 @@ in `<data>/profiling` and the data folder: inside the copy. Tests:
 
 ### W-21 Opening files and folders
 `app.open_path` (`os.startfile` / `xdg-open` / `open`), `open_data_folder`,
-`open_ingame_folder` (create the folder first). Inside the copy; `os.startfile`
-of a path outside is refused (L4). Tests: `test_the_app_in_preview_end_to_end`,
+`open_ingame_folder` (create the folder first), `gui/page_validation.open_folder`
+(`QDesktopServices.openUrl`, not audited by Python: a folder of the copy),
+Wowhead links (`webbrowser.open` in `page_item`/`page_auctions`: a web page,
+nothing is written). Inside the copy; `os.startfile` of a path outside is
+refused (L4). Tests: `test_the_app_in_preview_end_to_end`,
 `test_the_audit_hook_refuses_every_write_outside`.
 
 ### W-22 Restart (Move data…, and the future switch of interface N-10 that re-launches with `sys.argv`)
@@ -244,11 +260,18 @@ exits; a program started with an environment without the variable is
 refused. Tests: `test_a_child_process_inherits_preview_and_is_refused`,
 `test_background_job_processes_are_in_preview`,
 `test_a_child_with_an_unusable_variable_does_not_run`,
-`test_the_app_in_preview_end_to_end` (the real statistics process).
+`test_the_app_in_preview_end_to_end` (the real statistics process),
+`test_children_inherit_preview_on_every_platform` (not skipped on Windows:
+the variable, preview and the temp folder reach a `JobProcess` and a plain
+`python` child).
 
 ### W-24 Temporary files
 `tempfile` (mkstemp in exports, notes, restore checks) and SQLite's own
-temporary files. Preview: `<root>/preview-tmp`. Tests: `test_preview_works_from_the_copy`.
+temporary files. Preview: `<root>/preview-tmp`, emptied at the start.
+`compact.give_space_back` points `TMP`/`TEMP`/`SQLITE_TMPDIR` and `PRAGMA
+temp_store_directory` at `<data>/work` (inside) and restores them. Tests:
+`test_preview_works_from_the_copy`, `test_preview_tmp_is_emptied_at_the_start_only`,
+`test_devnull_is_allowed`.
 
 ### W-25 Analysis and research tools (command line)
 `correctionimpact`, `demandfactors`, `labelintegrity`, `opsacceptance`,
@@ -274,8 +297,21 @@ preview, nothing to send), `stop_background`, window geometry into
   touch the game or the app's data.
 * A native file dialog lets the user create or rename folders himself; the
   app then refuses to use a place outside the copy.
-* An external program opened by the app (Explorer, Notepad for config.json)
-  is the user's own action.
+* An external program opened by the app (Explorer, Notepad for config.json,
+  `xdg-open`/`open` on Linux/macOS, a browser) is the user's own action; a
+  program that is not Python does not honour preview even though it inherits
+  the variable.
+* POSIX only: `os.open(name, ..., dir_fd=fd)` / `open(..., opener=...)` with a
+  relative name and a folder descriptor outside is not seen (the `open` audit
+  event carries no `dir_fd`). The app never uses `dir_fd` or `opener=` for
+  writes; Windows has no `dir_fd` for `open`. (`unlink`/`mkdir`/`rename`
+  with `dir_fd` are checked.)
+* `TMP`/`TEMP`/`TMPDIR`/`SQLITE_TMPDIR` can be changed by code in preview
+  (only `AUCTION_FOREVER_PREVIEW` is protected); the files are still checked
+  where they are written. `compact.give_space_back` changes them on purpose,
+  inside the copy.
+* The hook object cannot be removed, but Python code in the same process
+  could clear `preview._root`; no app code touches `preview._*`.
 
 ## Appendix: write primitives found in the code (machine-checked)
 
@@ -283,12 +319,15 @@ preview, nothing to send), `stop_background`, window geometry into
 `write_text/bytes`, `mkdir`, `unlink`, `rename/replace`, `shutil.*`,
 `tempfile.*`, `sqlite3.connect`, `ATTACH`, `VACUUM INTO`, `subprocess`,
 `QProcess`, save/folder dialogs…) · family. Read-only SQLite opens are listed
-too (they are checked by the hook: a read-only URI is allowed).
+too (they are checked by the hook: a database outside the copy is refused,
+read-only included). The scan also counts log file handlers,
+`temp_store_directory`, `openUrl` and `webbrowser.open`.
 
 | Module | Function | Primitives | Family |
 |---|---|---|---|
 | `addon_install.py` | `save_token` | 1 | W-14 |
 | `addon_install.py` | `install` | 7 | W-13 |
+| `app.py` | `setup_logging` | 1 | W-03 |
 | `app.py` | `open_path` | 3 | W-21 |
 | `archive.py` | `_ensure_archive_id` | 4 | W-07 |
 | `archive.py` | `_fsync_dir` | 1 | W-07 |
@@ -304,6 +343,7 @@ too (they are checked by the hook: a read-only URI is allowed).
 | `archive.py` | `_remove_empty` | 1 | W-07 |
 | `archive.py` | `_pending` | 1 | W-07 |
 | `archive.py` | `_write_json` | 3 | W-07 |
+| `archive.py` | `_log_deleted` | 1 | W-07 |
 | `backup.py` | `_write_json` | 2 | W-06 |
 | `backup.py` | `make_backup` | 4 | W-06 |
 | `backup.py` | `_remove` | 3 | W-06 |
@@ -317,7 +357,7 @@ too (they are checked by the hook: a read-only URI is allowed).
 | `compact.py` | `needs_upgrade` | 1 | W-04 |
 | `compact.py` | `vacuum_pending` | 1 | W-04 |
 | `compact.py` | `upgrade` | 1 | W-04 |
-| `compact.py` | `give_space_back` | 2 | W-04 |
+| `compact.py` | `give_space_back` | 3 | W-04 |
 | `config.py` | `load_config` | 4 | W-01 |
 | `correctionimpact.py` | `make_copy` | 2 | W-25 |
 | `correctionimpact.py` | `claim_work` | 2 | W-25 |
@@ -369,6 +409,9 @@ too (they are checked by the hook: a read-only URI is allowed).
 | `gui/page_settings.py` | `_browse_addon` | 1 | W-12 |
 | `gui/setup_wizard.py` | `_browse` | 1 | W-17 |
 | `gui/widgets.py` | `export_dialog` | 1 | W-19 |
+| `gui/page_auctions.py` | `__init__` | 1 | W-21 |
+| `gui/page_item.py` | `__init__` | 1 | W-21 |
+| `gui/page_validation.py` | `open_folder` | 1 | W-21 |
 | `history.py` | `__init__` | 2 | W-04 |
 | `history.py` | `clear_history_file` | 1 | W-08 |
 | `homehouse.py` | `delete_other_houses` | 1 | W-08 |
