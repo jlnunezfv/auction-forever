@@ -31,8 +31,11 @@ class AddonResult:
 def run(progress, cancelled, addons_path: str, saved_path: str, data_dir: str,
         db_path: str, region: str, analysis: dict | None = None,
         tsm_path: str = "", free_imported: bool = True) -> AddonResult:
-    from . import ingame, ownresults, tuning
+    from . import ingame, ownresults, preview, tuning
 
+    if preview.active():   # N-05: no in-game import in preview (the window never asks)
+        log.info("In-game import: %s", preview.DISABLED)
+        return AddonResult()
     tuning.apply(analysis)
     result = AddonResult()
 

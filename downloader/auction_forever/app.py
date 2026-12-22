@@ -127,13 +127,65 @@ def run_console(base: Path, cfg_file: Path, once: bool) -> int:
     return 0
 
 
+PREVIEW_REFUSED = 4   # exit code: preview did not start (preview.py)
+
+
+def refuse_preview(text: str) -> int:
+    """Says why preview does not start (a message box: the windowed .exe has
+    no console) and returns the exit code. Nothing is written."""
+    if sys.stderr is not None:
+        print(text, file=sys.stderr)
+    if os.environ.get("QT_QPA_PLATFORM") != "offscreen":
+        try:
+            from PySide6.QtWidgets import QApplication, QMessageBox
+            app = QApplication.instance() or QApplication(sys.argv)
+            QMessageBox.critical(None, "Auction Forever: preview", text)
+            del app
+        except Exception:   # noqa: BLE001 - no window possible: the text was printed
+            pass
+    return PREVIEW_REFUSED
+
+
+def start_preview(args) -> int:
+    """--preview FOLDER (or a parent's AUCTION_FOREVER_PREVIEW): turns the
+    safe test mode on before anything is written, and refuses to start
+    (PREVIEW_REFUSED) when the folder or a setting could lead outside it.
+    0 = go on (in preview or not)."""
+    from . import preview, settings
+
+    try:
+        folder = preview.requested(args.preview)
+        if not folder:
+            return 0
+        if args.config:   # read from where it was given, not from the copy (chdir)
+            args.config = Path(os.path.abspath(args.config))
+        root = preview.activate(folder)
+    except (preview.PreviewError, OSError) as exc:
+        return refuse_preview(f"Auction Forever did not start in preview: {exc}")
+    if args.once or args.no_tray:
+        return refuse_preview("Preview runs only with the window (no --once or --no-tray):"
+                              " the console mode downloads.")
+    cfg_file = args.config or config_path(root)
+    problems = preview.settings_problems(root, cfg_file, settings.prefs_path(root))
+    if problems:
+        return refuse_preview(preview.refusal_text(problems))
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Auction Forever downloader " + __version__)
     parser.add_argument("--once", action="store_true", help="download once and exit")
     parser.add_argument("--no-tray", action="store_true", help="run in the console, no tray icon")
     parser.add_argument("--config", type=Path, help="path to config.json")
+    parser.add_argument("--preview", metavar="FOLDER",
+                        help="safe test mode on a COPY of the app folder: nothing is written"
+                             " outside FOLDER (no import, export, download, backup or addon"
+                             " install)")
     args = parser.parse_args(argv)
 
+    refused = start_preview(args)
+    if refused:
+        return refused
     base = app_dir()
     cfg_file = args.config or config_path(base)
     setup_logging(base)

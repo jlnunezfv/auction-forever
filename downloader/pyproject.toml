@@ -41,7 +41,7 @@ files = [
     "auction_forever/pitbacktest.py",
     "auction_forever/correctionimpact.py",
     "auction_forever/profiling.py",
-    "auction_forever/portfolio.py", "auction_forever/prefs.py",
+    "auction_forever/portfolio.py", "auction_forever/prefs.py", "auction_forever/preview.py",
     "auction_forever/progress.py", "auction_forever/ratelimit.py",
     "auction_forever/sandbox.py", "auction_forever/scheduler.py",
     "auction_forever/statsjob.py", "auction_forever/storage.py",

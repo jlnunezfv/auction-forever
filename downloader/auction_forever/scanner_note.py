@@ -167,6 +167,9 @@ def write(conn: sqlite3.Connection, region: str, addons_path: str, saved_path: s
           prune: bool = True, now: float | None = None) -> str:
     """Writes the note when what it says changed. Returns a line for the Log
     ("" when nothing was written)."""
+    from . import preview
+    if preview.active():   # N-05: never written to the game in preview
+        return ""
     addons = addons_dir(addons_path, saved_path)
     if addons is None or not (addons / SCANNER).is_dir():
         return ""  # the scanner is not installed there: nobody would read it

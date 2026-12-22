@@ -406,6 +406,8 @@ def _copy(conn: sqlite3.Connection, schema: str, final: Path, done: int, total: 
     """VACUUM INTO a temporary file in a thread (progress from its size),
     renamed to `final` when complete."""
     tmp = final.with_name(final.name + ".tmp")
+    from . import preview
+    preview.check_write(tmp, "the backup")   # N-05: VACUUM INTO is written by SQLite
     tmp.unlink(missing_ok=True)
     error: list[BaseException] = []
 
@@ -472,8 +474,10 @@ def split_database(db_path: Path, folder: Path, progress=None) -> str:
 def run(progress, cancelled, db_path: str, folder: str, force: bool = False,
         analysis: dict | None = None, settings_base: str | None = None) -> BackupResult | None:
     """The backup job (background.JobProcess): a backup when due or forced."""
-    from . import tuning
+    from . import preview, tuning
 
+    if preview.active():   # N-05: no backups in preview
+        return None
     tuning.apply(analysis)
     folder_path = Path(folder)
     if not force and not due(folder_path):

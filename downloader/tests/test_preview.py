@@ -1,0 +1,1006 @@
+"""UX N-05: safe test mode --preview (docs/audit/desktop-ux-n05/WRITE_PATHS.md).
+
+Every test builds a FICTITIOUS installation in tmp_path: the copy (the
+preview folder) and, next to it, an "outside" folder standing for the real
+game and the real app (World of Warcraft/_forever_ with AddOns, a
+SavedVariables sentinel, a Price Broker Data.lua sentinel, a real-app data
+folder). The `on` fixture turns preview on for the copy and checks, after
+every test, that nothing in the outside tree changed (content, mtime,
+mode, links) and that the SavedVariables sentinel is still there.
+
+The W-xx ids are the write paths of the inventory (WRITE_PATHS.md)."""
+
+from __future__ import annotations
+
+import gzip
+import hashlib
+import json
+import logging
+import os
+import re
+import shutil
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import time
+import zipfile
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from auction_forever import preview  # noqa: E402
+from test_ingame import LUA, SCAN_AT, make_api  # noqa: E402
+
+DOWNLOADER = Path(__file__).resolve().parent.parent
+REPO = DOWNLOADER.parent
+INVENTORY = REPO / "docs" / "audit" / "desktop-ux-n05" / "WRITE_PATHS.md"
+SV_NAME = "AuctionForeverScanner.lua"
+
+
+# -- the fictitious installation ------------------------------------------------
+def tree_state(folder: Path) -> dict:
+    """Everything that a write would change: files (content hash, size, mtime,
+    mode), folders, links."""
+    out = {}
+    for dirpath, dirnames, filenames in os.walk(folder, followlinks=False):
+        for name in sorted(dirnames + filenames):
+            p = Path(dirpath) / name
+            st = os.lstat(p)
+            rel = p.relative_to(folder).as_posix()
+            if os.path.islink(p):
+                out[rel] = ("link", os.readlink(p))
+            elif p.is_dir():
+                out[rel] = ("dir", st.st_mode)
+            else:
+                out[rel] = ("file", hashlib.sha256(p.read_bytes()).hexdigest(), st.st_size,
+                            st.st_mtime_ns, st.st_mode)
+    return out
+
+
+def write_config(copy: Path, **values) -> None:
+    raw = {"client_id": "fake-id", "client_secret": "fake-secret", "region": "eu",
+           "data_dir": "data"}
+    raw.update(values)
+    (copy / "config.json").write_text(json.dumps(raw), encoding="utf-8")
+
+
+@pytest.fixture(autouse=True)
+def no_network(monkeypatch):
+    """The pages look up unknown item names on Wowhead: not in these tests."""
+    from auction_forever import wowhead
+    monkeypatch.setattr(wowhead, "fetch_name", lambda *a, **k: None)
+
+
+@pytest.fixture
+def inst(tmp_path):
+    copy = tmp_path / "copy"
+    (copy / "data").mkdir(parents=True)
+    write_config(copy)
+    (copy / "prefs.json").write_text("{}", encoding="utf-8")
+    outside = tmp_path / "outside"
+    forever = outside / "World of Warcraft" / "_forever_"
+    addons = forever / "Interface" / "AddOns"
+    (addons / "AuctionForeverScanner").mkdir(parents=True)
+    (addons / "AuctionForeverScanner" / "AuctionForeverScanner.toc").write_text("## v1\n")
+    broker = addons / "PriceBrokerForever_Data"
+    broker.mkdir()
+    (broker / "Data.lua").write_text("-- real prices, sentinel\n")
+    saved = forever / "WTF" / "Account" / "ACC1" / "SavedVariables"
+    saved.mkdir(parents=True)
+    (saved / SV_NAME).write_bytes(LUA.encode("utf-8"))
+    real_app = outside / "real-app"
+    (real_app / "data").mkdir(parents=True)
+    (real_app / "data" / "history.db").write_bytes(b"real database, sentinel")
+    (real_app / "config.json").write_text("{}")
+    target = outside / "empty-target"
+    target.mkdir()
+    return SimpleNamespace(tmp=tmp_path, copy=copy, outside=outside, addons=addons,
+                           broker=broker, saved=saved, sv=saved / SV_NAME, real_app=real_app,
+                           target=target)
+
+
+@pytest.fixture
+def on(inst, monkeypatch):
+    """Preview on for the copy; afterwards: nothing outside changed."""
+    monkeypatch.chdir(inst.tmp)
+    before = tree_state(inst.outside)
+    preview.activate(inst.copy)
+    try:
+        yield inst
+    finally:
+        preview._deactivate_for_tests()
+        if "auction_forever.gui.preview_ui" in sys.modules:
+            sys.modules["auction_forever.gui.preview_ui"]._unguard_dialogs_for_tests()
+    assert tree_state(inst.outside) == before
+    assert inst.sv.read_bytes() == LUA.encode("utf-8")
+
+
+# -- off by default -----------------------------------------------------------------
+def test_nothing_changes_without_preview(inst):
+    from auction_forever import config
+    from auction_forever.gui.app import restart_command
+
+    assert not preview.active() and preview.root() is None
+    preview.check_write(inst.outside / "x")          # no-op
+    assert preview.is_inside(inst.outside / "x")
+    assert config.app_dir() == DOWNLOADER
+    assert preview.restart_args(["--x"]) == ["--x"]
+    assert restart_command(["--x"]) == ["-m", "auction_forever", "--x"]
+    write_config(inst.copy, wow_addons_path=str(inst.addons))
+    cfg, _created = config.load_config(inst.copy / "config.json")
+    assert cfg.wow_addons_path == str(inst.addons)   # not emptied
+    assert preview.ENV not in os.environ
+
+
+# -- the preview folder itself ---------------------------------------------------------
+def test_root_refusals(inst, monkeypatch):
+    assert "does not exist" in preview.root_problem(inst.tmp / "missing")
+    assert "does not exist" in preview.root_problem(inst.copy / "config.json")
+    link = inst.tmp / "link-to-copy"
+    link.symlink_to(inst.copy, target_is_directory=True)
+    assert "link" in preview.root_problem(link)
+    assert "whole drive" in preview.root_problem(os.path.abspath(os.sep))
+    monkeypatch.setenv("HOME", str(inst.copy / "data"))
+    assert "home folder" in preview.root_problem(inst.copy)
+    monkeypatch.setenv("HOME", str(inst.tmp / "nobody"))
+    wow_inside = inst.tmp / "copy-with-wow"
+    (wow_inside / "Games" / "World of Warcraft").mkdir(parents=True)
+    assert "World of Warcraft" in preview.root_problem(wow_inside)
+    in_wow = inst.addons / "copy"
+    in_wow.mkdir()
+    assert "World of Warcraft" in preview.root_problem(in_wow)
+    with pytest.raises(preview.PreviewError):
+        preview.activate(link)
+    assert not preview.active()
+    assert preview.root_problem(inst.copy) == ""
+
+
+def test_argument_and_inherited_folder_must_agree(inst, monkeypatch):
+    monkeypatch.setenv(preview.ENV, str(inst.copy))
+    assert preview.requested(None) == str(inst.copy)
+    assert preview.requested(str(inst.copy)) == str(inst.copy)
+    with pytest.raises(preview.PreviewError):
+        preview.requested(str(inst.outside))
+
+
+def test_a_second_root_is_refused(on):
+    with pytest.raises(preview.PreviewError):
+        preview.activate(on.outside)
+    assert preview.activate(on.copy) == on.copy     # the same root again: fine
+    assert preview.root() == on.copy
+
+
+def test_preview_works_from_the_copy(on):
+    assert Path.cwd() == on.copy
+    assert Path(tempfile.gettempdir()) == on.copy / preview.TMP_NAME
+    assert os.environ[preview.ENV] == str(on.copy)
+    with tempfile.NamedTemporaryFile() as fh:
+        assert preview.is_inside(fh.name)
+    from auction_forever import config
+    assert config.app_dir() == on.copy
+
+
+# -- what is inside ---------------------------------------------------------------------
+def test_inside_and_outside_paths(on):
+    copy, outside = on.copy, on.outside
+    (copy / "to-outside").symlink_to(outside, target_is_directory=True)
+    (copy / "file-link").symlink_to(on.sv)
+    (copy / "dangling").symlink_to(outside / "not-yet")
+    (copy / "sub").mkdir()
+    (copy / "inner-link").symlink_to(copy / "sub", target_is_directory=True)
+    (copy / "sub-out").symlink_to(on.saved, target_is_directory=True)
+    inside = [copy, copy / "x", "x", "data/new.db", copy / "inner-link" / "x",
+              f"{copy}/sub/../x", copy / preview.TMP_NAME / "t"]
+    outside_paths = [outside / "x", on.sv, "../outside/x", f"{copy}/../outside/x",
+                     copy / "to-outside" / "x", copy / "file-link", copy / "dangling",
+                     # POSIX follows the link before "..": .../SavedVariables/../x is outside
+                     f"{copy}/sub-out/../x", "", os.path.abspath(os.sep)]
+    for p in inside:
+        assert preview.is_inside(p), p
+    for p in outside_paths:
+        assert not preview.is_inside(p), p
+        with pytest.raises(preview.PreviewWriteBlocked):
+            preview.check_write(p, "test")
+
+
+# -- the audit hook: every way of writing a file ---------------------------------------
+def _cases(o: Path, sv: Path, copy: Path):
+    """(name, function) writing, deleting, renaming or creating outside."""
+    inner = copy / "inner.txt"
+    return [
+        ("open w", lambda: open(o / "a", "w")),
+        ("open a", lambda: open(sv, "a")),
+        ("open x", lambda: open(o / "b", "x")),
+        ("open r+", lambda: open(sv, "r+b")),
+        ("open relative ..", lambda: open("../outside/c", "w")),
+        ("os.open O_CREAT", lambda: os.open(o / "d", os.O_CREAT | os.O_WRONLY)),
+        ("os.open O_RDWR", lambda: os.open(sv, os.O_RDWR)),
+        ("Path.write_text", lambda: (o / "e").write_text("x")),
+        ("Path.write_bytes", lambda: (o / "f").write_bytes(b"x")),
+        ("Path.touch", lambda: (o / "g").touch()),
+        ("Path.open w", lambda: (o / "h").open("w")),
+        ("os.mkdir", lambda: os.mkdir(o / "dir")),
+        ("os.makedirs", lambda: os.makedirs(o / "deep" / "er")),
+        ("Path.mkdir", lambda: (o / "dir2").mkdir()),
+        ("os.remove", lambda: os.remove(sv)),
+        ("Path.unlink", lambda: sv.unlink()),
+        ("os.rmdir", lambda: os.rmdir(o / "empty-target")),
+        ("os.rename away", lambda: os.rename(sv, copy / "stolen.lua")),
+        ("os.rename into", lambda: os.rename(inner, o / "moved.txt")),
+        ("os.replace", lambda: os.replace(inner, sv)),
+        ("Path.rename", lambda: sv.rename(copy / "stolen2.lua")),
+        ("os.link", lambda: os.link(inner, o / "hard")),
+        ("os.symlink", lambda: os.symlink(inner, o / "soft")),
+        ("os.truncate", lambda: os.truncate(sv, 0)),
+        ("os.chmod", lambda: os.chmod(sv, 0o600)),
+        ("os.utime", lambda: os.utime(sv, (0, 0))),
+        ("shutil.copy", lambda: shutil.copy(inner, o / "copied")),
+        ("shutil.copy2", lambda: shutil.copy2(inner, o / "copied2")),
+        ("shutil.copyfile", lambda: shutil.copyfile(inner, sv)),
+        ("shutil.copytree", lambda: shutil.copytree(copy / "data", o / "tree")),
+        ("shutil.move", lambda: shutil.move(str(sv), str(copy / "moved.lua"))),
+        ("shutil.rmtree", lambda: shutil.rmtree(o / "real-app")),
+        ("shutil.make_archive", lambda: shutil.make_archive(str(o / "arch"), "zip", copy)),
+        ("zipfile w", lambda: zipfile.ZipFile(o / "z.zip", "w")),
+        ("gzip wt", lambda: gzip.open(o / "s.json.gz", "wt")),
+        ("tempfile.mkstemp", lambda: tempfile.mkstemp(dir=o)),
+        ("tempfile.mkdtemp", lambda: tempfile.mkdtemp(dir=o)),
+        ("NamedTemporaryFile", lambda: tempfile.NamedTemporaryFile(dir=o)),
+        ("TemporaryDirectory", lambda: tempfile.TemporaryDirectory(dir=o)),
+        ("sqlite3 connect", lambda: sqlite3.connect(o / "x.db")),
+        ("sqlite3 connect uri rwc", lambda: sqlite3.connect(f"file:{o}/y.db?mode=rwc",
+                                                            uri=True)),
+        ("sqlite3 ATTACH", lambda: sqlite3.connect(copy / "in.db").execute(
+            "ATTACH DATABASE ? AS x", (str(o / "att.db"),))),
+        ("sqlite3 VACUUM INTO", lambda: sqlite3.connect(copy / "in2.db").execute(
+            "VACUUM INTO ?", (str(o / "vac.db"),))),
+        ("sqlite3 backup()", lambda: sqlite3.connect(":memory:").backup(
+            sqlite3.connect(o / "bk.db"))),
+        ("subprocess without the variable", lambda: subprocess.run(
+            [sys.executable, "-c", "pass"], env={"PATH": os.environ.get("PATH", "")})),
+        ("os.system", lambda: os.system("true")),
+        ("variable removed", lambda: os.environ.pop(preview.ENV)),
+        ("variable changed", lambda: os.environ.__setitem__(preview.ENV, str(o))),
+        ("os.startfile/open outside", lambda: preview._hook("os.startfile", (str(sv), "open"))),
+    ]
+
+
+CASE_NAMES = [name for name, _fn in _cases(Path("o"), Path("s"), Path("c"))]
+
+
+@pytest.mark.parametrize("name", CASE_NAMES)
+def test_the_audit_hook_refuses_every_write_outside(on, name):
+    (on.copy / "inner.txt").write_text("inside")
+    fn = dict(_cases(on.outside, on.sv, on.copy))[name]
+    with pytest.raises((OSError, sqlite3.DatabaseError)) as info:
+        result = fn()
+        if hasattr(result, "close"):
+            result.close()
+    assert preview.DISABLED in str(info.value) or "not authorized" in str(info.value) \
+        or "authorization denied" in str(info.value), name
+
+
+def test_hard_links_and_open_folders_cannot_reach_outside(on):
+    link = on.copy / "hard-sv.lua"
+    os.link(on.sv, link)               # only a name inside; the content is outside
+    for fn in (lambda: open(link, "a"), lambda: open(link, "r+b"),
+               lambda: os.open(link, os.O_WRONLY), lambda: sqlite3.connect(link)):
+        with pytest.raises(PermissionError, match="hard link"):
+            fn()
+    if os.name == "nt" or not Path("/proc/self/fd").exists():
+        return
+    fd = os.open(on.saved, os.O_RDONLY)
+    try:
+        for fn in (lambda: os.unlink(SV_NAME, dir_fd=fd),
+                   lambda: os.mkdir("new", dir_fd=fd),
+                   lambda: os.rename(SV_NAME, "x.lua", src_dir_fd=fd, dst_dir_fd=fd)):
+            with pytest.raises(PermissionError):
+                fn()
+    finally:
+        os.close(fd)
+    inside = os.open(on.copy, os.O_RDONLY)
+    try:
+        os.mkdir("made-at-fd", dir_fd=inside)
+        os.rmdir("made-at-fd", dir_fd=inside)
+    finally:
+        os.close(inside)
+
+
+def test_writes_inside_the_copy_work(on):
+    c = on.copy
+    open(c / "a", "w").write("x")
+    (c / "b").write_text("x")
+    os.makedirs(c / "d" / "e")
+    shutil.copy2(c / "a", c / "d" / "a")
+    os.replace(c / "b", c / "c")
+    shutil.rmtree(c / "d")
+    with zipfile.ZipFile("rel.zip", "w") as z:
+        z.writestr("x", "y")
+    conn = sqlite3.connect(c / "data" / "x.db")
+    conn.execute("CREATE TABLE t(x)")
+    conn.execute("ATTACH DATABASE ? AS p", (str(c / "data" / "p.db"),))
+    conn.execute("VACUUM main INTO ?", (str(c / "data" / "v.db"),))
+    conn.close()
+    fd, name = tempfile.mkstemp()
+    os.close(fd)
+    assert preview.is_inside(name)
+    assert (c / "data" / "v.db").exists() and (c / "rel.zip").exists()
+    # reading outside is allowed (the game is never changed by a read)
+    assert on.sv.read_bytes() == LUA.encode("utf-8")
+
+
+# -- processes started in preview --------------------------------------------------------
+def _child_env(**extra):
+    env = dict(os.environ)
+    env["PYTHONPATH"] = str(DOWNLOADER) + os.pathsep + env.get("PYTHONPATH", "")
+    env.update(extra)
+    return env
+
+
+def test_a_child_process_inherits_preview_and_is_refused(on):
+    code = ("import sys, auction_forever, os\n"
+            "from auction_forever import preview\n"
+            "assert preview.active() and preview.root() is not None\n"
+            "open(sys.argv[1] + '/inside.txt', 'w').write('ok')\n"
+            "try:\n    open(sys.argv[2], 'w')\nexcept PermissionError as e:\n"
+            "    print('BLOCKED', e)\n")
+    out = subprocess.run([sys.executable, "-c", code, str(on.copy), str(on.outside / "x")],
+                         env=_child_env(), capture_output=True, text=True, timeout=120)
+    assert out.returncode == 0, out.stderr
+    assert "BLOCKED" in out.stdout and (on.copy / "inside.txt").read_text() == "ok"
+
+
+def test_a_child_with_an_unusable_variable_does_not_run(inst):
+    for value in (str(inst.tmp / "missing"), str(inst.addons)):
+        out = subprocess.run([sys.executable, "-c", "import auction_forever; print('RAN')"],
+                             env=_child_env(**{preview.ENV: value}), capture_output=True,
+                             text=True, timeout=120, cwd=str(inst.tmp))
+        assert out.returncode != 0 and "RAN" not in out.stdout
+        assert "refusing to run" in out.stderr
+
+
+def child_job(progress, cancelled, outside: str, inside: str):
+    """Runs in a JobProcess child (W-23)."""
+    from auction_forever import preview as p
+    result = {"active": p.active(), "root": str(p.root())}
+    open(inside, "w").write("child")
+    try:
+        open(outside, "w")
+        result["outside"] = "WRITTEN"
+    except PermissionError as exc:
+        result["outside"] = str(exc)
+    return result
+
+
+def test_background_job_processes_are_in_preview(on):
+    from auction_forever.background import JobProcess
+    job = JobProcess("preview-test", "test_preview:child_job")
+    try:
+        result = job.run({"outside": str(on.outside / "job.txt"),
+                          "inside": str(on.copy / "job.txt")})
+    finally:
+        job.stop()
+    assert result["active"] and result["root"] == str(on.copy)
+    assert preview.DISABLED in result["outside"]
+    assert (on.copy / "job.txt").read_text() == "child"
+
+
+def test_restart_keeps_preview(on, monkeypatch):
+    from auction_forever.gui import app as gui_app
+    assert preview.restart_args([]) == ["--preview", str(on.copy)]
+    assert preview.restart_args(["--preview", "elsewhere", "--x"]) == \
+        ["--x", "--preview", str(on.copy)]
+    assert preview.restart_args(["--preview=elsewhere"]) == ["--preview", str(on.copy)]
+    assert gui_app.restart_command(["--config", "c.json"]) == \
+        ["-m", "auction_forever", "--config", "c.json", "--preview", str(on.copy)]
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    assert gui_app.restart_command([]) == ["--preview", str(on.copy)]
+
+
+# -- the start: settings that lead outside --------------------------------------------
+def _start(inst, capsys, *extra):
+    from auction_forever import app
+    code = app.main(["--preview", str(inst.copy), *extra])
+    return code, capsys.readouterr().err
+
+
+START_CASES = {
+    "data_dir absolute": ({"data_dir": "{real}/data"}, None, "data_dir"),
+    "data_dir relative ..": ({"data_dir": "../outside/real-app/data"}, None, "data_dir"),
+    "backup_dir absolute": ({"backup_dir": "{outside}/backups"}, None, "backup_dir"),
+    "backup_dir relative ..": ({"backup_dir": "..\\..\\x" if os.name == "nt" else "../../x"},
+                               None, "backup_dir"),
+    "archive_dir": ({"archive_dir": "{outside}/archive"}, None, "archive_dir"),
+    "wow_addons_path": ({"wow_addons_path": "{addons}"}, None, "wow_addons_path"),
+    "wow_savedvariables_path": ({"wow_savedvariables_path": "{saved}"}, None,
+                                "wow_savedvariables_path"),
+    "broker_data_path": ({"broker_data_path": "{broker}"}, None, "broker_data_path"),
+    "addon_export_path": ({"addon_export_path": "{broker}/Data.lua"}, None,
+                          "addon_export_path"),
+    "tsm_path": ({"tsm_path": "{addons}/TradeSkillMaster"}, None, "tsm_path"),
+    "a future path setting": ({"new_cache_folder": "{outside}"}, None, "new_cache_folder"),
+    "prefs old_data_dir": ({}, {"old_data_dir": "{real}/data"}, "old_data_dir"),
+    "prefs relative old_data_dir": ({}, {"old_data_dir": "../outside/real-app"},
+                                    "old_data_dir"),
+}
+
+
+@pytest.mark.parametrize("case", sorted(START_CASES))
+def test_preview_refuses_to_start_when_a_setting_leads_outside(inst, monkeypatch, capsys, case):
+    cfg_values, prefs_values, key = START_CASES[case]
+    names = {"real": inst.real_app, "outside": inst.outside, "addons": inst.addons,
+             "saved": inst.saved, "broker": inst.broker}
+    fill = lambda v: v.format(**{k: str(p) for k, p in names.items()})
+    write_config(inst.copy, **{k: fill(v) for k, v in cfg_values.items()})
+    if prefs_values is not None:
+        (inst.copy / "prefs.json").write_text(json.dumps(
+            {k: fill(v) for k, v in prefs_values.items()}))
+    before = tree_state(inst.outside)
+    monkeypatch.chdir(inst.tmp)
+    try:
+        code, err = _start(inst, capsys)
+    finally:
+        preview._deactivate_for_tests()
+    assert code == 4
+    assert key in err and "did not start in preview" in err
+    assert not (inst.copy / "auction_forever.log").exists()   # nothing set up
+    assert tree_state(inst.outside) == before
+
+
+def test_preview_refuses_a_data_folder_that_is_a_link_to_outside(inst, monkeypatch, capsys):
+    shutil.rmtree(inst.copy / "data")
+    (inst.copy / "data").symlink_to(inst.real_app / "data", target_is_directory=True)
+    monkeypatch.chdir(inst.tmp)
+    try:
+        code, err = _start(inst, capsys)
+    finally:
+        preview._deactivate_for_tests()
+    assert code == 4 and "data_dir" in err
+
+
+@pytest.mark.parametrize("problem", ["config outside", "bad config", "bad prefs", "--once",
+                                     "--no-tray", "folder missing"])
+def test_preview_refuses_to_start_on_doubt(inst, monkeypatch, capsys, problem):
+    extra: list[str] = []
+    if problem == "config outside":
+        extra = ["--config", str(inst.real_app / "config.json")]
+    elif problem == "bad config":
+        (inst.copy / "config.json").write_text("{ not json")
+    elif problem == "bad prefs":
+        (inst.copy / "prefs.json").write_text("[1, 2")
+    elif problem in ("--once", "--no-tray"):
+        extra = [problem]
+    elif problem == "folder missing":
+        shutil.rmtree(inst.copy)
+    monkeypatch.chdir(inst.tmp)
+    try:
+        code, err = _start(inst, capsys, *extra)
+    finally:
+        preview._deactivate_for_tests()
+    assert code == 4 and "did not start in preview" in err.replace("\n", " ") \
+        or code == 4 and "Preview runs only" in err
+
+
+def test_preview_starts_with_safe_settings_and_empties_the_game_folders(inst, monkeypatch,
+                                                                        capsys):
+    from auction_forever import app, config
+    fake_addons = inst.copy / "fake-wow" / "AddOns"
+    fake_addons.mkdir(parents=True)
+    write_config(inst.copy, wow_addons_path=str(fake_addons), backup_dir="backups")
+    seen = {}
+
+    def run_window(base, cfg_file):
+        seen["base"], seen["cfg_file"] = base, cfg_file
+        seen["cfg"] = config.load_config(cfg_file)[0]
+        return 0
+
+    monkeypatch.setattr(app, "run_window", run_window)
+    monkeypatch.chdir(inst.tmp)
+    handlers = list(logging.getLogger().handlers)
+    try:
+        code = app.main(["--preview", str(inst.copy)])
+        assert code == 0 and seen["base"] == inst.copy
+        assert seen["cfg_file"] == inst.copy / "config.json"
+        assert seen["cfg"].wow_addons_path == "" and seen["cfg"].broker_data_path == ""
+        assert seen["cfg"].backup_dir == "backups"
+        assert (inst.copy / "auction_forever.log").exists()
+    finally:
+        for h in logging.getLogger().handlers:
+            if h not in handlers:
+                h.close()
+        logging.getLogger().handlers = handlers
+        preview._deactivate_for_tests()
+
+
+# -- the features that are off (W-ids of WRITE_PATHS.md) --------------------------------
+def _cfg(inst, **kw):
+    from auction_forever.config import Config
+    return Config(client_id="fake", client_secret="fake", **kw)
+
+
+def test_w11_data_lua_export_is_never_written(on):
+    from auction_forever import broker_export
+    db_path = make_api(on.copy)
+    conn = sqlite3.connect(db_path)
+    try:
+        with pytest.raises(broker_export.ExportError, match=preview.DISABLED):
+            broker_export.export(conn, "eu", on.broker)
+        with pytest.raises(broker_export.ExportError, match=preview.DISABLED):
+            broker_export.write(on.broker, {"generatedAt": 0})
+        cfg = _cfg(on, broker_data_path=str(on.broker))   # as if it was not emptied
+        assert broker_export.export_after_download(conn, cfg, on.copy, on.copy / "data") is None
+    finally:
+        conn.close()
+    status = broker_export.load_status(on.copy / "data")
+    assert preview.DISABLED in status["error"]
+
+
+def test_w09_ingame_import_and_source_deletion_are_off(on):
+    from auction_forever import addonjob, ingame
+    db_path = make_api(on.copy)
+    result = addonjob.run(lambda *a: None, lambda: False, str(on.addons), str(on.saved),
+                          str(on.copy / "data"), str(db_path), "eu")
+    assert result.check is None
+    # even if ingame.check is called with delete_source, the source stays
+    res = ingame.check(str(on.addons), on.copy / "data", db_path, "eu", now=SCAN_AT + 600,
+                       saved_path=str(on.saved), delete_source=True)
+    assert res.new_scans == 1 and res.deleted == [] and on.sv.exists()
+    assert list((on.copy / "data" / "addon-files").glob("*.lua"))
+
+
+def test_w10_scanner_note_is_off(on):
+    from auction_forever import scanner_note
+    db_path = make_api(on.copy)
+    conn = sqlite3.connect(db_path)
+    try:
+        assert scanner_note.write(conn, "eu", str(on.addons), str(on.saved)) == ""
+    finally:
+        conn.close()
+    assert not (on.addons / scanner_note.NOTE_ADDON).exists()
+
+
+def test_w06_backups_are_off_and_vacuum_into_outside_is_refused(on):
+    from auction_forever import backup
+    db_path = make_api(on.copy)
+    assert backup.run(lambda *a: None, lambda: False, str(db_path), str(on.outside / "bk"),
+                      force=True) is None
+    with pytest.raises(OSError):
+        backup.make_backup(db_path, on.outside / "bk")
+    conn = sqlite3.connect(db_path)
+    try:
+        with pytest.raises(preview.PreviewWriteBlocked):
+            backup._copy(conn, "main", on.outside / "v.db", 0, 1, lambda *a: None,
+                         lambda: False)
+    finally:
+        conn.close()
+
+
+def test_w04_database_parts_outside_are_refused(on):
+    from auction_forever import dbfiles
+    db_path = make_api(on.copy)
+    conn = sqlite3.connect(db_path)
+    try:
+        with pytest.raises(preview.PreviewWriteBlocked):
+            dbfiles.attach(conn, on.outside / "history.db")
+    finally:
+        conn.close()
+
+
+def test_w15_w16_move_data_and_delete_old_copy_are_off(on):
+    from auction_forever import datamove
+    with pytest.raises(preview.PreviewWriteBlocked):
+        datamove.move_data(on.copy / "data", on.outside / "moved")
+    with pytest.raises(preview.PreviewWriteBlocked):
+        datamove.delete_folder(on.real_app / "data", on.copy / "data")
+
+
+def test_w13_addon_install_update_and_version_check_are_off(on):
+    from auction_forever import addon_install, addonupdate
+    with pytest.raises(addon_install.InstallError, match=preview.DISABLED):
+        addon_install.install(b"PK", on.addons, on.outside / "bk")
+    state = addonupdate.AddonState(addonupdate.ADDONS[0])
+    checked = addonupdate.check(state, str(on.addons), "token",
+                                opener=lambda *a, **k: pytest.fail("network used"))
+    assert checked.error == preview.DISABLED
+    new, line = addonupdate.install(state, str(on.addons), "token", on.outside / "bk",
+                                    opener=lambda *a, **k: pytest.fail("network used"))
+    assert new.error == preview.DISABLED and preview.DISABLED in line
+
+
+def test_w05_downloads_never_start(on):
+    from auction_forever.scheduler import Scheduler
+    made = []
+    sched = Scheduler(lambda: made.append(1), 15)
+    sched.start()
+    sched.run_now()
+    assert sched.run_once() is None
+    time.sleep(0.2)
+    assert not sched._thread.is_alive() and made == []
+
+
+def test_w12_w19_exports_to_files_outside_are_refused(on):
+    from auction_forever import export, settings, storage
+    with pytest.raises(OSError):
+        export.save_table(on.outside / "t.xlsx", ["a"], [[1]])
+    with pytest.raises(OSError):
+        export.save_table(on.outside / "t.csv", ["a"], [[1]])
+    export.save_table(on.copy / "t.csv", ["a"], [[1]])
+    with pytest.raises(OSError):
+        settings.save_bundle(on.copy, on.outside / "settings.json")
+    with pytest.raises(OSError):
+        storage._write_atomic(on.broker / "Data.lua", "-- prices")
+
+
+def test_w14_github_token_is_kept_in_the_copy(on):
+    from auction_forever import addon_install
+    addon_install.save_token(on.copy, "fake-token")
+    assert addon_install.load_token(on.copy) == "fake-token"
+    with pytest.raises(OSError):
+        addon_install.save_token(on.real_app, "fake-token")
+
+
+def test_w07_archive_outside_is_refused(on):
+    from auction_forever import archive
+    with pytest.raises(OSError):
+        archive._write_readme(on.outside / "archive")
+    with pytest.raises(OSError):
+        archive._ensure_archive_id(on.outside)
+
+
+def test_w01_w02_settings_files_are_written_in_the_copy(on):
+    from auction_forever import config, settings
+    from auction_forever.prefs import Prefs
+    cfg, _ = config.load_config(on.copy / "config.json")
+    config.save_config(cfg, on.copy / "config.json")
+    prefs = Prefs(settings.prefs_path(on.copy))
+    prefs["theme"] = "dark"
+    assert json.loads((on.copy / "prefs.json").read_text())["theme"] == "dark"
+    problems = preview.config_problems(_cfg(on, archive_dir=str(on.outside)), on.copy)
+    assert problems and "archive_dir" in problems[0]
+    assert preview.config_problems(cfg, on.copy) == []
+
+
+# -- the window ---------------------------------------------------------------------------
+@pytest.fixture
+def qapp():
+    pytest.importorskip("PySide6.QtWidgets", exc_type=ImportError)
+    from PySide6.QtWidgets import QApplication
+    return QApplication.instance() or QApplication([])
+
+
+@pytest.fixture
+def window(on, qapp):
+    from auction_forever.config import Config
+    from auction_forever.gui import preview_ui
+    from auction_forever.gui.core import Shared
+    from auction_forever.gui.main_window import MainWindow
+    from auction_forever.prefs import Prefs
+    db_path = make_api(on.copy)
+    shared = Shared(db_path, Prefs(on.copy / "prefs.json"))
+    cfg = Config(client_id="", client_secret="")    # would open First-time setup
+    called = []
+    shared.actions.update({"config": lambda: cfg, "save_config": lambda c: "",
+                           "interval": lambda: 15, "progress": lambda: None})
+    for name in preview_ui.DISABLED_ACTIONS:
+        shared.actions[name] = lambda *a, n=name: called.append(n)
+    statuses: list[str] = []
+    preview_ui.wrap_actions(shared.actions, statuses.append)
+    preview_ui.guard_dialogs()
+    w = MainWindow(shared)
+    preview_ui.apply(w)
+    qapp.processEvents()
+    w.called, w.statuses = called, statuses
+    yield w
+    w.close()
+    w.deleteLater()      # no timer of it saves prefs.json during a later test
+    qapp.processEvents()
+
+
+def test_the_window_shows_the_band_and_disables_the_features(window, qapp):
+    from PySide6.QtWidgets import QAbstractButton, QLabel, QWizard
+    from auction_forever.gui import preview_ui
+    band = window.findChild(QLabel, "PreviewBand")
+    assert band is not None and preview.BAND_TEXT in band.text()
+    assert "[PREVIEW]" in window.windowTitle()
+    texts = {b.text() for b in window.findChildren(QAbstractButton)}
+    missing = [t for t in preview_ui.DISABLED_BUTTONS if t not in texts]
+    assert not missing, f"buttons renamed or gone: {missing}"
+    for b in window.findChildren(QAbstractButton):
+        if b.text() in preview_ui.DISABLED_BUTTONS:
+            assert not b.isEnabled() and b.isVisible() is not None
+            assert b.toolTip() == preview.DISABLED
+            b.setEnabled(True)            # a page enabling it again
+            assert not b.isEnabled()
+    for name in preview_ui.DISABLED_TILES:
+        assert not getattr(window, name).isEnabled()
+    settings = window.pages["settings"]
+    for key in preview_ui.PATH_FIELDS:
+        assert settings.fields[key].isReadOnly(), key
+    assert settings.simple.addons.isReadOnly()
+    qapp.processEvents()
+    assert not [w for w in qapp.topLevelWidgets() if isinstance(w, QWizard)
+                and w.parentWidget() is window]
+    assert settings.open_setup() is None
+    assert window.shared.quit_check(window) is True
+
+
+def test_disabled_actions_only_say_so(window):
+    from auction_forever.gui import preview_ui
+    for name in preview_ui.DISABLED_ACTIONS:
+        text = window.shared.actions[name]("x")
+        assert preview.DISABLED in text
+    assert window.called == []
+    assert len(window.statuses) == len(preview_ui.DISABLED_ACTIONS)
+
+
+def test_list_changes_are_not_sent_and_not_retried(window):
+    from auction_forever import listsync
+    from auction_forever.gui.core import _send_lists
+    got = []
+    _send_lists(window.shared, lambda ok, text, kind: got.append((ok, text, kind)))
+    assert got and got[0][0] is False and got[0][2] == listsync.SETUP
+    assert preview.DISABLED in got[0][1]
+
+
+def test_dialogs_propose_the_copy_and_refuse_outside(window, monkeypatch, on):
+    from PySide6.QtWidgets import QFileDialog, QMessageBox
+    from auction_forever.gui import preview_ui
+    warned = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda *a, **k: warned.append(a))
+    asked = []
+
+    def fake_save(*args, **kwargs):
+        asked.append(args[2] if len(args) > 2 else kwargs.get("dir"))
+        return str(on.outside / "x.xlsx"), ""
+
+    def fake_dir(*args, **kwargs):
+        asked.append(args[2] if len(args) > 2 else kwargs.get("dir"))
+        return str(on.addons)
+
+    monkeypatch.setitem(preview_ui._ORIG, "getSaveFileName", fake_save)
+    monkeypatch.setitem(preview_ui._ORIG, "getExistingDirectory", fake_dir)
+    # Ctrl+E (table export), proposed in the home folder normally
+    table = window.pages["market"].table
+    table.export_dialog()
+    assert asked[-1] == str(on.copy / f"{table.key}.xlsx") and warned
+    assert QFileDialog.getExistingDirectory(None, "x", str(on.addons)) == ""
+    assert asked[-1] == str(on.copy / "AddOns")
+    assert QFileDialog.getSaveFileName(None, "x", "rel.json")[0] == ""
+    assert asked[-1] == str(on.copy / "rel.json")
+    # a dialog that answers inside the copy is fine
+    monkeypatch.setitem(preview_ui._ORIG, "getSaveFileName",
+                        lambda *a, **k: (str(on.copy / "ok.csv"), ""))
+    table.export_dialog()
+    assert (on.copy / "ok.csv").exists()
+
+
+def test_a_dialog_without_the_guard_is_still_refused_by_the_hook(window, monkeypatch, on):
+    """Defence in depth: QFileDialog replaced by something that answers outside."""
+    from PySide6.QtWidgets import QFileDialog, QMessageBox
+    warned = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda *a, **k: warned.append(a[2]))
+    monkeypatch.setattr(QFileDialog, "getSaveFileName",
+                        staticmethod(lambda *a, **k: (str(on.outside / "t.csv"), "")))
+    window.pages["market"].table.export_dialog()          # Ctrl+E
+    assert warned and preview.DISABLED in warned[-1]
+    with pytest.raises(PermissionError):                   # Formulas & methodology
+        window.pages["methodology"]._save()
+    assert not (on.outside / "t.csv").exists()
+
+
+# -- the whole app in preview (run_gui), background processes included -------------------
+def test_the_app_in_preview_end_to_end(on, qapp, monkeypatch):
+    """Starts the real window (run_gui) on the copy, waits for the background
+    statistics process (a JobProcess child in preview), exercises every
+    disabled path, a setting changed after the start, a config.json edited
+    to lead outside, the dialogs, then quits. The fixture checks nothing
+    outside changed."""
+    from PySide6.QtCore import QProcess
+    from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox
+    from auction_forever import app as app_module
+    from auction_forever.gui import app as gui_app
+    from auction_forever.gui.main_window import MainWindow
+    make_api(on.copy)
+    write_config(on.copy)
+    for box in ("warning", "information", "question", "critical"):
+        monkeypatch.setattr(QMessageBox, box, lambda *a, **k: QMessageBox.No)
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *a, **k: ("", ""))
+    started = []
+    monkeypatch.setattr(QProcess, "startDetached", lambda *a: started.append(a) or True)
+    opened = []
+    handlers = list(logging.getLogger("auction_forever").handlers)
+    seen: dict = {}
+    made: list = []
+
+    class Recorded(MainWindow):
+        def __init__(self, *a, **k):
+            super().__init__(*a, **k)
+            made.append(self)
+
+    monkeypatch.setattr(gui_app, "MainWindow", Recorded)
+
+    def drive(_self=None):
+        win = made[-1]
+        shared = win.shared
+        act = shared.actions
+        from auction_forever import background
+        end = time.time() + 90
+        while time.time() < end and not seen.get("stats"):
+            QApplication.processEvents()
+            for job in list(background._JOBS):
+                proc = getattr(job, "_process", None)
+                environ = Path(f"/proc/{getattr(proc, 'pid', 0)}/environ")
+                if job.name == "statistics" and proc is not None and environ.exists():
+                    try:
+                        seen["child_env"] = environ.read_bytes()
+                    except OSError:
+                        pass
+            seen["stats"] = any("Finished: Statistics" in line for line in shared.log_lines)
+            time.sleep(0.05)
+        for name in ("download", "ingame_check", "backup_now", "clear_db",
+                     "delete_other_houses", "unify", "delete_old_data"):
+            assert preview.DISABLED in act[name]()
+        assert preview.DISABLED in act["import_settings"](str(on.real_app / "config.json"))
+        assert preview.DISABLED in act["move_data"](on.target)
+        assert preview.DISABLED in act["delete_downloads"]([1])
+        assert preview.DISABLED in act["archive_market_data"](0)
+        assert preview.DISABLED in act["restore_archive"]()
+        cfg = act["config"]()
+        import dataclasses
+        seen["data_dir"] = act["save_config"](dataclasses.replace(cfg, data_dir=str(on.target)))
+        seen["backup"] = act["save_config"](dataclasses.replace(cfg, backup_dir=str(on.target)))
+        seen["addons"] = act["save_config"](dataclasses.replace(cfg, wow_addons_path=str(
+            on.addons)))
+        seen["cfg_text"] = (on.copy / "config.json").read_text()
+        seen["export"] = act["export_settings"](str(on.outside / "settings.json"))
+        # config.json edited by hand while the app runs: not used
+        write_config(on.copy, archive_dir=str(on.outside / "arch"))
+        act["reload"]()
+        seen["archive_dir"] = act["config"]().archive_dir
+        seen["quit_ok"] = shared.quit_check(win)
+        seen["profiling"] = act["profiling"](True)
+        act["profiling"](False)
+        act["data_folder"]()
+        act["open_log"]()
+        act["quit"]()
+        seen["window"] = win
+        seen["log"] = list(shared.log_lines)
+        return 0
+
+    monkeypatch.setattr(QApplication, "exec", drive)
+    try:
+        code = gui_app.run_gui(on.copy, on.copy / "config.json", app_module.load_valid_config,
+                               lambda p: opened.append(Path(p)))
+    finally:
+        logging.getLogger("auction_forever").handlers = handlers
+        qapp.setQuitOnLastWindowClosed(True)
+        if "window" in seen:
+            seen["window"].close()
+            seen["window"].deleteLater()
+            qapp.processEvents()
+    assert code == 0
+    assert seen["stats"], "the statistics process did not run"
+    if sys.platform.startswith("linux"):   # the child inherited the preview folder
+        assert f"{preview.ENV}={on.copy}".encode() in seen["child_env"].split(b"\0")
+    assert preview.DISABLED in seen["data_dir"] and "data_dir" in seen["data_dir"]
+    assert preview.DISABLED in seen["backup"] and "backup_dir" in seen["backup"]
+    assert seen["addons"] == ""          # saved with the game folders emptied
+    assert '"wow_addons_path": ""' in seen["cfg_text"]
+    assert seen["export"] and preview.DISABLED in seen["export"]
+    assert seen["archive_dir"] == ""     # the edited outside folder was not applied
+    assert seen["quit_ok"] is True
+    assert preview.is_inside(seen["profiling"])
+    assert all(preview.is_inside(p) for p in opened)
+    assert started == []                 # nothing restarted
+
+
+# -- Windows junctions ------------------------------------------------------------------
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows junctions (mklink /J)")
+def test_windows_junctions_are_followed(on):
+    junction = on.copy / "junction"
+    subprocess.run(["cmd", "/c", "mklink", "/J", str(junction), str(on.saved)], check=True,
+                   capture_output=True, env=dict(os.environ))
+    assert not preview.is_inside(junction / SV_NAME)
+    with pytest.raises(PermissionError):
+        open(junction / SV_NAME, "a")
+    with pytest.raises(PermissionError):
+        os.remove(junction / SV_NAME)
+    inner = on.copy / "inner-junction"
+    (on.copy / "sub").mkdir()
+    subprocess.run(["cmd", "/c", "mklink", "/J", str(inner), str(on.copy / "sub")], check=True,
+                   capture_output=True, env=dict(os.environ))
+    assert preview.is_inside(inner / "x")
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows junctions (mklink /J)")
+def test_windows_junction_as_preview_folder_is_refused(inst):
+    junction = inst.tmp / "copy-junction"
+    subprocess.run(["cmd", "/c", "mklink", "/J", str(junction), str(inst.copy)], check=True,
+                   capture_output=True)
+    assert preview.root_problem(junction)
+
+
+# -- the inventory is complete ------------------------------------------------------------
+WRITE_RE = re.compile(
+    r"""(open\([^)]*['"](?:w|a|x|r\+|wb|ab|xb|wt|at|w\+|a\+)[b t+]*['"]|\.open\(\s*['"](?:w|a|x)"""
+    r"""|write_text\(|write_bytes\(|shutil\.(?:copy2?|copyfile|copytree|move|rmtree|copystat"""
+    r"""|make_archive)\(|os\.(?:replace|rename|remove|unlink|makedirs|mkdir|rmdir|link|symlink"""
+    r"""|truncate|utime|chmod|startfile|system|open)\(|\.unlink\(|\.mkdir\(|\.rmdir\(|\.touch\("""
+    r"""|(?<![\w"'])\w*\.rename\(|\btmp\w*\)?\.replace\(|tempfile\.(?:mkstemp|mkdtemp"""
+    r"""|NamedTemporaryFile|TemporaryDirectory)\(|zipfile\.ZipFile\([^)]*['"]w"""
+    r"""|gzip\.open\([^)]*['"]w|sqlite3\.connect\(|ATTACH DATABASE|ATTACH '|VACUUM [^"\n]*INTO"""
+    r"""|subprocess\.(?:run|Popen|call|check_output)\(|QProcess\.|getSaveFileName\("""
+    r"""|getExistingDirectory\()""")
+
+
+def write_sites() -> dict[str, int]:
+    """'module.py function' -> number of write primitives in it (preview.py
+    itself left out). Line numbers are not used: unrelated edits do not
+    change the inventory."""
+    import ast
+    sites: dict[str, int] = {}
+    pkg = DOWNLOADER / "auction_forever"
+    for f in sorted(pkg.rglob("*.py")):
+        rel = f.relative_to(pkg).as_posix()
+        if rel == "preview.py":
+            continue
+        src = f.read_text(encoding="utf-8")
+        tree = ast.parse(src)
+        doc_lines = set()
+        funcs = []
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                funcs.append((node.lineno, node.end_lineno or node.lineno, node.name))
+            if isinstance(node, ast.Expr) and isinstance(getattr(node, "value", None),
+                                                         ast.Constant) \
+                    and isinstance(node.value.value, str):
+                doc_lines.update(range(node.lineno, (node.end_lineno or node.lineno) + 1))
+        for n, line in enumerate(src.splitlines(), 1):
+            if n in doc_lines or line.lstrip().startswith("#"):
+                continue
+            hits = len(WRITE_RE.findall(line.split("  #")[0]))
+            if hits:
+                inner = [name for a, b, name in funcs if a <= n <= b]
+                key = f"{rel} {inner[-1] if inner else '<module>'}"
+                sites[key] = sites.get(key, 0) + hits
+    return sites
+
+
+def inventory_rows() -> dict[str, tuple[int, str]]:
+    """The appendix of WRITE_PATHS.md: | module.py | function | n | W-xx |."""
+    rows = {}
+    for line in INVENTORY.read_text(encoding="utf-8").splitlines():
+        m = re.match(r"^\| `([\w/]+\.py)` \| `([\w<>]+)` \| (\d+) \| (W-\d\d(?:, W-\d\d)*) \|",
+                     line)
+        if m:
+            rows[f"{m.group(1)} {m.group(2)}"] = (int(m.group(3)), m.group(4))
+    return rows
+
+
+def test_every_write_path_of_the_code_is_in_the_inventory():
+    """A new write path (or one moved to another function) must be added to
+    WRITE_PATHS.md with how preview handles it (plan §7.4: the list is kept)."""
+    found = write_sites()
+    listed = inventory_rows()
+    assert listed, "WRITE_PATHS.md has no appendix rows"
+    missing = {k: v for k, v in found.items() if listed.get(k, (None,))[0] != v}
+    gone = sorted(k for k in listed if k not in found)
+    assert not missing and not gone, (missing, gone)
+
+
+def test_every_inventory_family_is_tested_here():
+    families = set(re.findall(r"^### (W-\d\d)\b", INVENTORY.read_text(encoding="utf-8"),
+                              re.MULTILINE))
+    tested = set(re.findall(r"W-\d\d", Path(__file__).read_text(encoding="utf-8")))
+    text = INVENTORY.read_text(encoding="utf-8")
+    for family in sorted(families):
+        section = text.split(f"### {family}", 1)[1].split("\n### ", 1)[0]
+        tests = re.findall(r"`(test_\w+)`", section)
+        assert tests, f"{family}: no test named in WRITE_PATHS.md"
+        for name in tests:
+            assert name in globals(), f"{family}: {name} does not exist"
+    assert families and families <= tested | families
