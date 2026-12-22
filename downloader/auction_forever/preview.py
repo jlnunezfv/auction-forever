@@ -176,13 +176,48 @@ def _links_ok(absolute: str, top: str) -> bool:
         current = parent
 
 
+def _dotdot_after_link(path: str) -> bool:
+    """True when a ".." in `path` comes after a part that is a link, junction
+    or other reparse point. POSIX follows the link before "..", Windows drops
+    "link\\.." first, so such a path names different places on the two
+    systems: it is refused on both (fail safe; Windows run of review N-05).
+    A ".." that crosses no link names the same place everywhere."""
+    if not os.path.isabs(path):
+        path = os.path.join(os.getcwd(), path)
+    drive, rest = os.path.splitdrive(path)
+    separators = "\\/" if os.name == "nt" else "/"
+    parts = [part for part in re.split(f"[{re.escape(separators)}]", rest) if part]
+    if ".." not in parts:
+        return False
+    current = drive + os.sep
+    crossed = False
+    for part in parts:
+        if part == ".":
+            continue
+        if part == "..":
+            if crossed:
+                return True
+            current = os.path.dirname(current)   # no link so far: lexical == real
+            continue
+        current = os.path.join(current, part)
+        if not crossed:
+            try:
+                crossed = _is_reparse(os.lstat(current))
+            except OSError:
+                pass
+    return False
+
+
 def is_inside(path, top: str | None = None) -> bool:
     """True when `path` really is the preview folder or inside it (always
-    True when preview is off). Anything that cannot be resolved is outside."""
+    True when preview is off). Anything that cannot be resolved is outside,
+    and so is a path with ".." after a link (``_dotdot_after_link``)."""
     top = top if top is not None else _root
     if top is None:
         return True
     try:
+        if _dotdot_after_link(_fspath(path)):
+            return False
         absolute = _absolute(_fspath(path))
         real = _norm(os.path.realpath(absolute))
     except (OSError, ValueError, TypeError):
@@ -564,8 +599,7 @@ def root_problem(folder) -> str:
         # "?" and decode "%": a root holding them would open another file
         return (f"The preview folder {real} has {' '.join(odd)} in its path. Use a folder"
                 " whose path has no #, ? or % (e.g. D:\\AF-prueba-ux).")
-    home = _norm(os.path.expanduser("~"))
-    if _under(home, _norm(real)):
+    if any(_under(home, _norm(real)) for home in _home_folders()):
         return (f"The preview folder cannot be your home folder or a folder that contains it"
                 f" ({real}). Use a folder made for the copy, e.g. D:\\AF-prueba-ux.")
     wow = _wow_near(real)
@@ -585,6 +619,30 @@ def root_problem(folder) -> str:
         return (f"The preview folder {real} has no {MARKER} file, so it is not known to be a"
                 f" copy. {MARKER_HOWTO}")
     return ""
+
+
+def _home_folders() -> list[str]:
+    """Every folder that may be the user's home folder: os.path.expanduser
+    reads HOME on POSIX but USERPROFILE (then HOMEDRIVE + HOMEPATH) on
+    Windows, and Path.home() may differ from both; all of them are checked
+    on every system (fail safe)."""
+    candidates = [os.environ.get("HOME", ""), os.environ.get("USERPROFILE", "")]
+    if os.environ.get("HOMEDRIVE") and os.environ.get("HOMEPATH"):
+        candidates.append(os.environ["HOMEDRIVE"] + os.environ["HOMEPATH"])
+    for get in (lambda: os.path.expanduser("~"), lambda: str(Path.home())):
+        try:
+            candidates.append(get())
+        except (OSError, RuntimeError, KeyError):
+            pass
+    homes = []
+    for home in candidates:
+        if home and home != "~" and os.path.isabs(home):
+            homes.append(_norm(home))
+            try:
+                homes.append(_norm(os.path.realpath(home)))
+            except (OSError, ValueError):
+                pass
+    return sorted(set(homes))
 
 
 def _installation_below(real: str, depth: int = 3) -> str:
