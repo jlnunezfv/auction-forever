@@ -30,7 +30,7 @@ from PySide6.QtWidgets import (QAbstractButton, QApplication, QDialog,  # noqa: 
                                QPushButton, QScrollArea, QStackedWidget, QTabBar,
                                QVBoxLayout, QWidget)
 
-from auction_forever.gui import fit, nav  # noqa: E402
+from auction_forever.gui import fit, host, nav  # noqa: E402
 from auction_forever.gui.main_window import MainWindow  # noqa: E402
 from test_shell import build, dispose, settled  # noqa: E402
 
@@ -120,6 +120,29 @@ def test_window_fits_the_nine_sizes_without_sideways_scroll(window):
         window.go("results/gold")
         settled(window)
         assert window.size().toTuple() == want, size
+
+
+def test_top_bar_sync_chip_keeps_its_whole_text_at_the_nine_sizes(window):
+    """Integration of N-12 and N-13: the top bar fits at every size of §3.2 and
+    the sync chip (plan 25 §3.4: the same text as Data › Status) is never cut;
+    the in-game signal, the switch's long text and the data age give way first."""
+    from auction_forever.gui.ui.sync import SAVED
+
+    window.sync_tracker.model.stage = SAVED       # the longest text of the chip
+    window.sync_tracker.model.prices_only = False
+    window._sync_changed()
+    chip = window.signal_sync
+    assert chip.text().endswith("Saved in the app \u00b7 not written yet")
+    for size, available in sorted(SIZES.items(), key=lambda kv: kv[1]):
+        want = at_size(window, available)
+        layout = window.top_bar.layout()
+        assert layout.minimumSize().width() <= want[0], size
+        assert chip.isVisible() and chip.width() >= chip.sizeHint().width(), size
+        for w in (window.signal_data, window.signal_ingame, window.shell_switch):
+            assert not w.isVisible() or w.width() >= w.sizeHint().width(), (size, w.text())
+    # the widest space: every signal and the long text of the switch are back
+    assert window.signal_data.isVisible() and window.signal_ingame.isVisible()
+    assert window.shell_switch.text() == host.SWITCH_TEXT[host.CLASSIC]
 
 
 def test_every_page_is_in_a_vertical_scroll_area(window):

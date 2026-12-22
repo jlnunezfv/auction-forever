@@ -1155,6 +1155,7 @@ class ShellWindow(MainWindow):
                                    else "In-game: no scan")
         if hasattr(self, "signal_sync"):
             self.signal_sync.refresh()   # the time limit of /reload pending
+        self._fit_top_bar()              # the texts' widths changed
 
     # -- N-12: the sync stage ---------------------------------------------------------
     def _sync_changed(self) -> None:
@@ -1164,6 +1165,7 @@ class ShellWindow(MainWindow):
             self.signal_sync.set_model(model)
         else:
             self.signal_sync.refresh()
+        self._fit_top_bar()              # the chip's text changed width
         page = self.pages.get("status")
         if page is not None:
             page.show_sync()
@@ -1310,11 +1312,30 @@ class ShellWindow(MainWindow):
         if hasattr(self, "body"):
             self._update_side_mode()
             self._fit_tabs()
-            # The signals and the switch's text give way in a narrow window.
-            narrow = self.width() < OVERLAY_BELOW
-            self.signal_ingame.setVisible(not narrow)
-            self.shell_switch.setText("Classic layout" if narrow
-                                      else host.SWITCH_TEXT[host.CLASSIC])
+            self._fit_top_bar()
+
+    def _fit_top_bar(self) -> None:
+        """The signals and the switch's text give way in a narrow window (N-13),
+        and further while the top bar does not fit, so the sync chip (N-12) keeps
+        its whole text (plan 25 §3.4: the same text as Data › Status): the in-game
+        signal goes, then the switch's text is shortened, then the data age goes
+        (both are in Data › Status, one click on the chip)."""
+        if not hasattr(self, "signal_sync") or not self.isVisible():
+            return     # still being built, or not shown (its resizeEvent comes at show)
+        narrow = self.width() < OVERLAY_BELOW
+        self.signal_ingame.setVisible(not narrow)
+        self.shell_switch.setText("Classic layout" if narrow
+                                  else host.SWITCH_TEXT[host.CLASSIC])
+        self.signal_data.setVisible(True)
+        layout = self.top_bar.layout()
+        steps = (lambda: self.signal_ingame.setVisible(False),
+                 lambda: self.shell_switch.setText("Classic layout"),
+                 lambda: self.signal_data.setVisible(False))
+        for step in steps:
+            layout.invalidate()
+            if layout.minimumSize().width() <= self.width():
+                break
+            step()
 
     def eventFilter(self, obj, event) -> bool:  # noqa: N802 - Qt name
         if obj is getattr(self, "body", None) and event.type() == QEvent.Resize:
