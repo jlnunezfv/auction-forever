@@ -237,7 +237,7 @@
    "status_file": {
     "at": 1797700000,
     "constants": 271,
-    "error": "WoW only loads the prices from a folder named PriceBrokerForever_Data inside ...\\_forever_\\Interface\\AddOns.",
+    "error": "WoW only loads the prices from a folder named PriceBrokerForever_Data inside .../_forever_/Interface/AddOns.",
     "folder": "<ROOT>/_forever_/Interface/AddOns/PriceBrokerForever_Data",
     "generated_at": 1797700000,
     "items": 3,

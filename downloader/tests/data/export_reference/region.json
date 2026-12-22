@@ -1,0 +1,283 @@
+{
+ "case": "region",
+ "steps": [
+  {
+   "addon_folder_files": [
+    "Data.lua",
+    "PriceBrokerForever_Data.toc"
+   ],
+   "broker_status": [
+    "Writing the prices..."
+   ],
+   "data_dir_files": [
+    "_forever_",
+    "addon.db",
+    "history.db",
+    "price-broker-export.json",
+    "stats.db"
+   ],
+   "data_lua_sha256": "3eb13d7a04a5d735065e72bed1267c99b1a1218055c0f01dff7b476db19b83ca",
+   "listsync": {
+    "lists_rev": 0,
+    "settings_rev": 0,
+    "stats_rev": 0,
+    "written_at": 1797700000,
+    "written_gen": 1,
+    "written_lists_rev": 0,
+    "written_settings_rev": 0,
+    "written_stats_rev": 0
+   },
+   "lua": [
+    "region = \"us\",",
+    "homeMarket = \"pve_horde\",",
+    "budget = 5000,"
+   ],
+   "prefs_file": null,
+   "publications": [
+    [
+     1797700000,
+     1797700000,
+     "written",
+     null
+    ]
+   ],
+   "retries_waiting": 0,
+   "show_broker_calls": 1,
+   "status_bar": [],
+   "status_file": {
+    "at": 1797700000,
+    "constants": 264,
+    "error": "",
+    "folder": "<ROOT>/_forever_/Interface/AddOns/PriceBrokerForever_Data",
+    "generated_at": 1797700000,
+    "items": 2,
+    "markets": 1
+   },
+   "step": "Send, region us",
+   "tasks": [
+    [
+     "Sending prices to Price Broker Forever",
+     "writing the prices"
+    ]
+   ],
+   "toc_sha256": "8c77cd12038f3ddf7434f0528db28a065fd2bd82cbf6849382fb5bef2ae715dd"
+  },
+  {
+   "addon_folder_files": [
+    "Data.lua",
+    "PriceBrokerForever_Data.toc"
+   ],
+   "broker_status": [
+    "Writing the prices..."
+   ],
+   "data_dir_files": [
+    "_forever_",
+    "addon.db",
+    "history.db",
+    "price-broker-export.json",
+    "stats.db"
+   ],
+   "data_lua_sha256": "d4872604fb545e12979e3edff0df29cfe4662277136f2d28999db0d70c434b43",
+   "listsync": {
+    "lists_rev": 0,
+    "settings_rev": 0,
+    "stats_rev": 0,
+    "written_at": 1797700000,
+    "written_gen": 2,
+    "written_lists_rev": 0,
+    "written_settings_rev": 0,
+    "written_stats_rev": 0
+   },
+   "lua": [
+    "region = \"eu\",",
+    "homeMarket = \"pve_horde\",",
+    "budget = 5000,"
+   ],
+   "prefs_file": null,
+   "publications": [
+    [
+     1797700000,
+     1797700000,
+     "written",
+     null
+    ],
+    [
+     1797700000,
+     1797700000,
+     "written",
+     null
+    ]
+   ],
+   "retries_waiting": 0,
+   "show_broker_calls": 1,
+   "status_bar": [],
+   "status_file": {
+    "at": 1797700000,
+    "constants": 270,
+    "error": "",
+    "folder": "<ROOT>/_forever_/Interface/AddOns/PriceBrokerForever_Data",
+    "generated_at": 1797700000,
+    "items": 3,
+    "markets": 2
+   },
+   "step": "Send, no config action",
+   "tasks": [
+    [
+     "Sending prices to Price Broker Forever",
+     "writing the prices"
+    ]
+   ],
+   "toc_sha256": "8c77cd12038f3ddf7434f0528db28a065fd2bd82cbf6849382fb5bef2ae715dd"
+  },
+  {
+   "addon_folder_files": [
+    "Data.lua",
+    "PriceBrokerForever_Data.toc"
+   ],
+   "broker_status": [],
+   "data_dir_files": [
+    "_forever_",
+    "addon.db",
+    "history.db",
+    "price-broker-export.json",
+    "stats.db"
+   ],
+   "data_lua_sha256": "d4872604fb545e12979e3edff0df29cfe4662277136f2d28999db0d70c434b43",
+   "listsync": {
+    "lists_rev": 0,
+    "settings_rev": 0,
+    "stats_rev": 0,
+    "written_at": 1797700000,
+    "written_gen": 3,
+    "written_lists_rev": 0,
+    "written_settings_rev": 0,
+    "written_stats_rev": 0
+   },
+   "lua": [
+    "region = \"eu\",",
+    "homeMarket = \"pve_horde\",",
+    "budget = 5000,"
+   ],
+   "prefs_file": null,
+   "publications": [
+    [
+     1797700000,
+     1797700000,
+     "written",
+     null
+    ],
+    [
+     1797700000,
+     1797700000,
+     "written",
+     null
+    ],
+    [
+     1797700000,
+     1797700000,
+     "written",
+     null
+    ]
+   ],
+   "result": [
+    true,
+    "Prices sent at 2026-12-19 17:06: 3 item(s) in 2 market(s), to <ROOT>/_forever_/Interface/AddOns/PriceBrokerForever_Data. In the game type /reload to load them.",
+    "written"
+   ],
+   "retries_waiting": 0,
+   "show_broker_calls": 1,
+   "status_bar": [],
+   "status_file": {
+    "at": 1797700000,
+    "constants": 270,
+    "error": "",
+    "folder": "<ROOT>/_forever_/Interface/AddOns/PriceBrokerForever_Data",
+    "generated_at": 1797700000,
+    "items": 3,
+    "markets": 2
+   },
+   "step": "export_now, no config action",
+   "tasks": [],
+   "toc_sha256": "8c77cd12038f3ddf7434f0528db28a065fd2bd82cbf6849382fb5bef2ae715dd"
+  },
+  {
+   "addon_folder_files": [
+    "Data.lua",
+    "PriceBrokerForever_Data.toc"
+   ],
+   "broker_status": [
+    "Writing the prices..."
+   ],
+   "data_dir_files": [
+    "_forever_",
+    "addon.db",
+    "history.db",
+    "price-broker-export.json",
+    "stats.db"
+   ],
+   "data_lua_sha256": "d4872604fb545e12979e3edff0df29cfe4662277136f2d28999db0d70c434b43",
+   "listsync": {
+    "lists_rev": 0,
+    "settings_rev": 0,
+    "stats_rev": 0,
+    "written_at": 1797700000,
+    "written_gen": 4,
+    "written_lists_rev": 0,
+    "written_settings_rev": 0,
+    "written_stats_rev": 0
+   },
+   "lua": [
+    "region = \"eu\",",
+    "homeMarket = \"pve_horde\",",
+    "budget = 5000,"
+   ],
+   "prefs_file": null,
+   "publications": [
+    [
+     1797700000,
+     1797700000,
+     "written",
+     null
+    ],
+    [
+     1797700000,
+     1797700000,
+     "written",
+     null
+    ],
+    [
+     1797700000,
+     1797700000,
+     "written",
+     null
+    ],
+    [
+     1797700000,
+     1797700000,
+     "written",
+     null
+    ]
+   ],
+   "retries_waiting": 0,
+   "show_broker_calls": 1,
+   "status_bar": [],
+   "status_file": {
+    "at": 1797700000,
+    "constants": 270,
+    "error": "",
+    "folder": "<ROOT>/_forever_/Interface/AddOns/PriceBrokerForever_Data",
+    "generated_at": 1797700000,
+    "items": 3,
+    "markets": 2
+   },
+   "step": "Send, region eu",
+   "tasks": [
+    [
+     "Sending prices to Price Broker Forever",
+     "writing the prices"
+    ]
+   ],
+   "toc_sha256": "8c77cd12038f3ddf7434f0528db28a065fd2bd82cbf6849382fb5bef2ae715dd"
+  }
+ ]
+}

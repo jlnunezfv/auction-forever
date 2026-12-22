@@ -21,8 +21,12 @@ publications recorded, the (ok, text, kind) tuples given to on_done, the
 texts shown (broker_status, status bar, page labels), the files in the
 addon folder and the data folder and the preferences.
 
-Fictitious data only, a fixed clock (time.time / localtime / strftime) and
-TZ=UTC: every run gives the same bytes.
+Fictitious data only and a fixed clock (time.time, and time.localtime /
+strftime give UTC times, so no TZ / tzset: the reference runs on Windows
+too): every run gives the same bytes on every machine. Paths are recorded
+as <ROOT>/... with "/" separators; of the preferences file only the keys the
+export reads are recorded (the window also writes its layout there, which
+depends on the machine's fonts).
 
 To record the reference again (ONLY from code whose behaviour is the
 reference, never to make a refactor pass):
@@ -59,6 +63,9 @@ env = harness.env   # the fixture of the report 45 harness (fictitious history.d
 NOW = 1_797_700_000          # the fixed clock (2026-12-19 17:06:40 UTC)
 REF = Path(__file__).resolve().parent / "data" / "export_reference"
 UPDATE = os.environ.get("AF_UPDATE_EXPORT_REFERENCE") == "1"
+# The keys of prefs.json the export reads (home market, budget) and the
+# budget's horizon; the rest (window layout, column widths) is the machine's.
+EXPORT_PREFS = ("home_market", "flip_budget", "flip_budget_hours")
 BUSY_TITLE = "Preparing the database"
 
 
@@ -66,23 +73,21 @@ BUSY_TITLE = "Preparing the database"
 @pytest.fixture(autouse=True)
 def clock(monkeypatch):
     """time.time() is NOW (it moves only when a test says so); localtime and
-    strftime without a time read it too; TZ=UTC."""
+    strftime without a time read it too. The local time is UTC through the
+    functions the app calls (time.localtime / strftime), not through TZ and
+    time.tzset (Unix only): the same texts on every machine and on Windows."""
     now = NS(t=float(NOW))
-    real_localtime, real_strftime = time.localtime, time.strftime
-    monkeypatch.setenv("TZ", "UTC")
-    time.tzset()
+    real_gmtime, real_strftime = time.gmtime, time.strftime
     monkeypatch.setattr(time, "time", lambda: now.t)
     monkeypatch.setattr(time, "localtime",
-                        lambda secs=None: real_localtime(now.t if secs is None else secs))
+                        lambda secs=None: real_gmtime(now.t if secs is None else secs))
     monkeypatch.setattr(time, "strftime",
-                        lambda fmt, t=None: real_strftime(fmt, real_localtime(now.t)
+                        lambda fmt, t=None: real_strftime(fmt, real_gmtime(now.t)
                                                           if t is None else t))
     tuning.apply({})              # the default settings, whatever ran before
     assert autoflip_lock.LOCKED is True
     yield now
     tuning.apply({})
-    monkeypatch.undo()
-    time.tzset()
 
 
 def seed(conn) -> None:
@@ -99,12 +104,15 @@ class App:
     and the real ListSync. run_task runs the job at once on this thread
     (mode "now"), keeps it for later (mode "later": run_jobs) or runs it in
     a thread (mode "thread"); like Shared.run_task, an exception of the job
-    calls failed(f"{title} failed: {exc}")."""
+    calls failed(f"{title} failed: {exc}"). `region` is the region of the
+    settings (the "config" action, read when called; None: no such action)."""
 
     def __init__(self, env, prefs: dict | None = None, mode: str = "now",
-                 folder: Path | None | str = "default", settings_rev: int | None = None):
+                 folder: Path | None | str = "default", settings_rev: int | None = None,
+                 region: str | None = REGION):
         self.env = env
         self.mode = mode
+        self.region = region
         self.folder = env.folder if folder == "default" else folder
         self.busy: set[str] = set()
         self.broker_status: list[str] = []
@@ -120,7 +128,9 @@ class App:
                   prefs={"home_market": HOME, "flip_budget": 0, **(prefs or {})},
                   data=NS(db_path=env.path), _show_broker=self._show)
         page.shared = NS(busy=lambda title: title in self.busy,
-                         actions={"config": lambda: NS(region=REGION)}, run_task=self._run_task)
+                         actions=({"config": lambda: NS(region=self.region)}
+                                  if region is not None else {}),
+                         run_task=self._run_task)
         for name in ("send_broker_prices", "export_now", "_export_job"):
             setattr(page, name, MethodType(getattr(SettingsPage, name), page))
         self.page = page
@@ -193,8 +203,8 @@ class Case:
 
     def norm(self, value):
         root = str(self.env.root)
-        if isinstance(value, str):
-            return value.replace(root, "<ROOT>")
+        if isinstance(value, str):   # "/" on every OS (no other text has a backslash)
+            return value.replace(root, "<ROOT>").replace("\\", "/")
         if isinstance(value, (list, tuple)):
             return [self.norm(v) for v in value]
         if isinstance(value, dict):
@@ -213,7 +223,7 @@ class Case:
             golden.write_bytes(raw)
         else:
             assert golden.exists(), f"{self.name}: Data.lua {sha} is not in the reference"
-            assert golden.read_bytes() == raw
+            assert golden.read_bytes() == raw   # .gitattributes: kept byte for byte
         return sha
 
     def state(self) -> dict:
@@ -239,8 +249,13 @@ class Case:
                 "status_file": status,
                 "listsync": listsync.read_state(env.path),
                 "publications": pubs,
-                "prefs_file": (json.loads(self.prefs_file.read_text())
-                               if self.prefs_file.exists() else None)}
+                "prefs_file": self.prefs()}
+
+    def prefs(self) -> dict | None:
+        if not self.prefs_file.exists():
+            return None
+        saved = json.loads(self.prefs_file.read_text())
+        return {k: saved[k] for k in EXPORT_PREFS if k in saved}
 
     def step(self, label: str, **events) -> dict:
         record = {"step": label, **self.state(), **events}
@@ -341,13 +356,13 @@ def test_export_after_download_outcomes(env, clock):
     case.step("written", result=r is not None)
     r = be.export_after_download(env.conn, cfg, env.root, env.root, settings_rev=3)
     case.step("older settings: stale", result=r is not None)
-    r = be.export_after_download(env.conn, NS(cfg.__dict__ | {"broker_data_path": ""}),
+    r = be.export_after_download(env.conn, NS(**(vars(cfg) | {"broker_data_path": ""})),
                                  env.root, env.root)
     case.step("no folder: nothing", result=r is not None)
-    r = be.export_after_download(env.conn, NS(cfg.__dict__ | {"broker_enabled": False}),
+    r = be.export_after_download(env.conn, NS(**(vars(cfg) | {"broker_enabled": False})),
                                  env.root, env.root, settings_rev=8)
     case.step("disabled: nothing", result=r is not None)
-    bad = NS(cfg.__dict__ | {"broker_data_path": str(env.root / "Wrong")})
+    bad = NS(**(vars(cfg) | {"broker_data_path": str(env.root / "Wrong")}))
     r = be.export_after_download(env.conn, bad, env.root, env.root, settings_rev=8)
     case.step("bad folder: failed, remembered", result=r is not None)
     case.check()
@@ -699,6 +714,10 @@ def test_incomplete_or_invalid_config(env, which, tmp_path):
     app.shared.queue_to_sell(765, "", None, market=HOME)
     app.settle()
     case.step("another list change (said once)", **taken(app))
+    app.busy.add(BUSY_TITLE)                 # the folder is checked before "preparing"
+    done.clear()
+    app.page.send_broker_prices(cb)
+    case.step("Send while preparing the database", on_done=done, **taken(app))
     case.check()
 
 
@@ -836,4 +855,107 @@ def test_real_window(env, monkeypatch):
     finally:
         window.close()
         shared.heartbeat.stop()
+    case.check()
+
+
+# == 10. what the window's export reads, and how (independent review 1 of PR #168) =============
+def lua_line(env, key: str) -> str:
+    """One top-level line of Data.lua ("" when absent)."""
+    lines = (env.folder / "Data.lua").read_text(encoding="utf-8").splitlines()
+    return next((line.strip() for line in lines if line.startswith(f"  {key} = ")), "")
+
+
+def lua_head(env) -> list[str]:
+    return [lua_line(env, key) for key in ("region", "homeMarket", "budget")]
+
+
+def seed_us(conn) -> None:
+    """Statistics of the other region (fictitious), unlike the "eu" ones."""
+    kpi(conn, 2449, region="us", price_24h_80=170, p50=160, rec_price=165, sell_when="now")
+    kpi(conn, 2589, region="us", price_24h_80=33, p50=30)
+
+
+def test_region(env):
+    """The region of the settings is the one exported; without a "config"
+    action the window exports "eu"."""
+    seed(env.conn)
+    seed_us(env.conn)
+    case = Case("region", env)
+    app = App(env, region="us", prefs={"flip_budget": 5000})
+    app.page.send_broker_prices()
+    assert lua_line(env, "region") == 'region = "us",'
+    us = case.step("Send, region us", lua=lua_head(env), **taken(app))
+    app = App(env, region=None, prefs={"flip_budget": 5000})
+    app.page.send_broker_prices()
+    assert lua_line(env, "region") == 'region = "eu",'
+    fallback = case.step("Send, no config action", lua=lua_head(env), **taken(app))
+    assert fallback["data_lua_sha256"] != us["data_lua_sha256"]
+    case.step("export_now, no config action", result=list(app.page.export_now()),
+              lua=lua_head(env), **taken(app))
+    app = App(env, region="eu", prefs={"flip_budget": 5000})
+    app.page.send_broker_prices()
+    case.step("Send, region eu", lua=lua_head(env), **taken(app))
+    case.check()
+
+
+def post(conn, item: int, quantity: int, at: int) -> None:
+    conn.execute("INSERT INTO my_posts (region, character, posted_at, item_id, suffix,"
+                 " quantity, unit_price, imported_at, market) VALUES (?,?,?,?,?,?,?,?,?)",
+                 (REGION, "Main-Realm", at, item, "", quantity, 100, at + 10, HOME))
+    conn.commit()
+
+
+def test_window_export_reads_through_a_read_only_connection(env):
+    """broker_export.export prunes the sell queue's posted entries (a write)
+    first; the window's export reads through a read-only connection, so the
+    prune fails quietly there and a posted entry stays in the queue (it is
+    left out of Data.lua). The control at the end prunes it through a
+    read-write connection: the entry is one a writer would take away."""
+    from auction_forever import sellqueue
+    from test_integrity_app import queue_rows
+    seed(env.conn)
+    sellqueue.add(env.conn, REGION, HOME, 2449, "", 10, None, now=NOW - 7200)
+    sellqueue.add(env.conn, REGION, HOME, 765, "", 5, None, now=NOW - 7100)
+    post(env.conn, 2449, 10, NOW - 3600)                 # all its units posted: done
+    assert [sellqueue.is_done(r) for r in sellqueue.entries(env.conn, REGION)] == [True, False]
+    case = Case("read_only_connection", env)
+    case.step("a posted entry in the queue", queue=queue_rows(env.conn))
+    app = App(env)
+    done, cb = recorder()
+    app.page.send_broker_prices(cb)
+    case.step("Send", on_done=done, queue=queue_rows(env.conn), **taken(app))
+    case.step("export_now", result=list(app.page.export_now()), queue=queue_rows(env.conn),
+              **taken(app))
+    case.step("job", result=list(app.page._export_job()(None)), queue=queue_rows(env.conn),
+              **taken(app))
+    assert [r[1] for r in queue_rows(env.conn)] == [2449, 765]
+    pruned = sellqueue.prune_posted(env.conn, REGION)    # control: a read-write connection
+    case.step("control: pruned through a read-write connection", pruned=pruned,
+              queue=queue_rows(env.conn))
+    assert pruned == 1
+    case.check()
+
+
+def test_inputs_are_read_when_the_job_is_built(env):
+    """The job reads the region, the home market and the budget on the
+    window's thread when it is built: changing them before it runs does not
+    change what it writes. The next Send uses the new values."""
+    seed(env.conn)
+    seed_us(env.conn)
+    case = Case("inputs_at_build", env)
+    app = App(env, prefs={"flip_budget": 5000}, mode="later")
+    done, cb = recorder()
+    app.page.send_broker_prices(cb)
+    case.step("Send, in flight", jobs=len(app.jobs), **taken(app))
+    app.page.prefs.update({"home_market": OTHER, "flip_budget": 70000})
+    app.region = "us"
+    case.step("home market, budget and region changed", jobs=len(app.jobs), **taken(app))
+    app.run_jobs()
+    assert lua_head(env) == ['region = "eu",', f'homeMarket = "{HOME}",', "budget = 5000,"]
+    case.step("the job ends", on_done=done, lua=lua_head(env), **taken(app))
+    done.clear()
+    app.page.send_broker_prices(cb)
+    app.run_jobs()
+    assert lua_head(env) == ['region = "us",', f'homeMarket = "{OTHER}",', "budget = 70000,"]
+    case.step("the next Send", on_done=done, lua=lua_head(env), **taken(app))
     case.check()

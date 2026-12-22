@@ -108,9 +108,16 @@ records: Data.lua sha256 (and the file, `tests/data/export_reference/lua/`),
 the .toc sha256, `price-broker-export.json`, `listsync.state`, the
 `sync_publish_log` rows, the `(ok, text, kind)` tuples, the texts shown
 (broker_status, status bar, page labels, quit dialog), the files of the addon
-folder and of the data folder, and `prefs.json`. Fixed clock (`time.time`,
-`time.localtime`, `time.strftime`), `TZ=UTC`, default settings (`tuning.apply({})`),
-fictitious items.
+folder and of the data folder, and the keys of `prefs.json` the export reads
+(`home_market`, `flip_budget`, `flip_budget_hours`; the window also writes its
+layout there, e.g. `column_widths` from the machine's fonts, which is not
+recorded). Fixed clock: `time.time` is fixed and `time.localtime` /
+`time.strftime` return UTC times (patched functions, not `TZ` + `time.tzset`,
+which is Unix-only), so the reference gives the same result on Linux and
+Windows, on Python 3.12 (CI) and 3.13. Paths are recorded as `<ROOT>/...` with
+`/` separators on every OS, and `tests/data/export_reference/.gitattributes`
+keeps the golden files byte for byte on checkout (no CRLF conversion).
+Default settings (`tuning.apply({})`), fictitious items.
 
 | Case (plan §12) | Test | Entry points driven |
 |---|---|---|
@@ -125,10 +132,13 @@ fictitious items.
 | Export during a config change | `test_export_during_a_settings_change` | job built, then `Shared.settings_changed`, the new export first, the old one refused (`stale_settings`) |
 | Older export finishing after a newer one | `test_older_export_finishing_after_a_newer_one` | export A reads, export B writes, A refused (`stale`), B's file kept; ListSync after the refusal |
 | Write failure and recovery | `test_write_failure_and_recovery` | `OSError` on the write (Send and ListSync), retry succeeds; an unexpected exception of the job (`broke`) |
-| Incomplete / invalid config | `test_incomplete_or_invalid_config[none / wrong_name / addon_itself]` | Send, `export_now`, `_export_job`, ListSync (said once) |
+| Incomplete / invalid config | `test_incomplete_or_invalid_config[none / wrong_name / addon_itself]` | Send, `export_now`, `_export_job`, ListSync (said once); Send while "Preparing the database" (the folder is checked first: SETUP, not BUSY) |
 | Busy database | `test_busy_database` | "Preparing the database" (BUSY, then retry), `_send_lists` without window/page (BUSY), addon.db locked by another writer (FAILED: "database is locked"), then unlocked |
 | Auto-flip lock | `test_autoflip_lock` | Send and `export_now` with the automatic list ON in the settings: no flip, `locked = true`; the control lifts `autoflip_lock.LOCKED` **in the test only** (monkeypatch, as `tests/test_autoflip_lock.py`) |
 | The real window | `test_real_window` | real `Shared` + `MainWindow` + `SettingsPage` (offscreen): the "Send prices now" button, `core._send_lists`, a list change through ListSync, `Shared.quit_check` |
+| Region (review 1, P2-1) | `test_region` | Send with the settings' region `us` (us statistics), with no `config` action (fallback `eu`), `export_now` without it, and `eu` |
+| Read-only connection (review 1, P2-2) | `test_window_export_reads_through_a_read_only_connection` | a sell-queue entry whose units were all posted survives Send, `export_now` and `_export_job` (the prune inside `export()` fails quietly on the read-only connection); the control prunes it through a read-write connection |
+| Inputs read when the job is built (review 1, P2-3) | `test_inputs_are_read_when_the_job_is_built` | job built (mode "later"), then home market, budget and region changed, then run: Data.lua has the build-time `region` / `homeMarket` / `budget`; the next Send has the new ones |
 
 Cases that cannot be driven exactly, and the nearest equivalent used:
 
@@ -141,10 +151,24 @@ Cases that cannot be driven exactly, and the nearest equivalent used:
   arguments the window gives, `gui/app.py:476`); the process boundary only adds
   pickling of the arguments.
 * **"database is locked"**: the lock of another writer is real
-  (`test_integrity_app.lock_lists`), the wait for addon.db's write lock is
-  shortened (`listsync.GUARD_SECONDS = 0.2`) so the case takes no 30 s.
+  (`test_integrity_app.lock_lists`). `listsync.GUARD_SECONDS = 0.2` shortens
+  only listsync's own wait for addon.db's write lock; the case still takes
+  about 30 s, because the read-only connection waits for its sqlite busy
+  timeout (`dbfiles.connect_ro(..., timeout=30)`) before "database is locked".
+  The timeout is part of the behaviour recorded, so it is not shortened.
 * **Write failure**: `broker_export._write_temp` raises `OSError` (a full disk
   or a locked file cannot be made deterministic on every OS).
+
+Reference v2 (after independent review 1 of PR #168) was recorded on the
+unchanged code of 89b2575 (the production code of main beec461) and then run,
+unchanged, on the extraction.
+
+Outside N-06's scope, noted for completeness: `datamove.py` moves or deletes
+the data folder, `price-broker-export.json` included (a mover, not a writer of
+Data.lua); and `export_after_download` clamps a negative budget
+(`max(0, ...)` in `flip_budget`) while the window's export passes it on as
+read (`broker_export.collect` clamps it again for Data.lua's `budget`), a
+pre-existing asymmetry that the extraction keeps.
 
 To record the reference again (only from code whose behaviour is the
 reference): `AF_UPDATE_EXPORT_REFERENCE=1 python -m pytest -q tests/test_export_reference.py`
