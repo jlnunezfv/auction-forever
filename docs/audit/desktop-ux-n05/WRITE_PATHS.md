@@ -255,10 +255,13 @@ nothing is written). Inside the copy; `os.startfile` of a path outside is
 refused (L4). Tests: `test_the_app_in_preview_end_to_end`,
 `test_the_audit_hook_refuses_every_write_outside`.
 
-### W-22 Restart (Move data…, and the future switch of interface N-10 that re-launches with `sys.argv`)
-`gui/app.py restart` → `restart_command` → `preview.restart_args`: `--preview
-<root>` is always in the new command line and the variable is inherited; the
-new process checks everything again (W-00). Tests: `test_restart_keeps_preview`.
+### W-22 Restart (Move data…, and the switch of interface N-10 that re-launches with `sys.argv`)
+`gui/app.py restart` and `switch_restart` (N-10: the layout switch, after the
+normal quit check; the background jobs stop first) → `restart_command` →
+`preview.restart_args`: `--preview <root>` is always in the new command line
+(`--classic` is dropped) and the variable is inherited; the new process checks
+everything again (W-00). Tests: `test_restart_keeps_preview`; the switch in
+preview: `tests/test_shell.py`.
 
 ### W-23 Child processes
 `background.JobProcess` (statistics `statsjob`, addon import `addonjob`,
@@ -417,6 +420,7 @@ read-only included). The scan also counts log file handlers,
 | `gui/app.py` | `open_profiling_folder` | 1 | W-20 |
 | `gui/app.py` | `open_ingame_folder` | 1 | W-21 |
 | `gui/app.py` | `restart` | 1 | W-22 |
+| `gui/app.py` | `switch_restart` | 1 | W-22 |
 | `gui/page_methodology.py` | `_save` | 2 | W-19 |
 | `gui/page_settings.py` | `_browse_broker_dir` | 1 | W-18 |
 | `gui/page_settings.py` | `_browse_tsm_dir` | 1 | W-18 |

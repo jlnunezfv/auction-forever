@@ -55,11 +55,12 @@ def load_valid_config(cfg_file: Path):
     return cfg, problems
 
 
-def run_window(base: Path, cfg_file: Path) -> int:
-    """The window plus a tray icon (PySide6). Closing the window keeps the app in the tray."""
+def run_window(base: Path, cfg_file: Path, classic: bool = False) -> int:
+    """The window plus a tray icon (PySide6). Closing the window keeps the app in the tray.
+    classic: --classic, the classic window whatever interface was chosen."""
     from .gui.app import run_gui
 
-    return run_gui(base, cfg_file, load_valid_config, open_path)
+    return run_gui(base, cfg_file, load_valid_config, open_path, classic=classic)
 
 
 def run_console(base: Path, cfg_file: Path, once: bool) -> int:
@@ -184,6 +185,9 @@ def main(argv: list[str] | None = None) -> int:
                         help="safe test mode on a COPY of the app folder: nothing is written"
                              " outside FOLDER (no import, export, download, backup or addon"
                              " install)")
+    parser.add_argument("--classic", action="store_true",
+                        help="open the classic window, whatever layout was chosen (a restart"
+                             " of the app drops this option)")
     args = parser.parse_args(argv)
 
     refused = start_preview(args)
@@ -195,6 +199,8 @@ def main(argv: list[str] | None = None) -> int:
     log.info("Auction Forever downloader %s, settings: %s", __version__, cfg_file)
     if args.once or args.no_tray:
         return run_console(base, cfg_file, args.once)
+    if args.classic:
+        return run_window(base, cfg_file, classic=True)
     return run_window(base, cfg_file)
 
 

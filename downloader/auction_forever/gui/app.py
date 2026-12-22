@@ -22,6 +22,7 @@ from ..config import save_config
 from ..worker import ProcessDownloader
 from ..prefs import Prefs
 from ..scheduler import Scheduler
+from . import host
 from .core import Shared, UiLogHandler
 from .main_window import MainWindow
 from .theme import apply_theme, is_dark
@@ -51,17 +52,48 @@ def make_icon() -> QIcon:
 
 
 def restart_command(argv: list[str]) -> list[str]:
-    """The arguments to start the app again (Move data..., later the switch
-    of interface): the same ones; in preview with --preview <folder> kept
-    (the child also inherits AUCTION_FOREVER_PREVIEW)."""
-    args = preview.restart_args(argv)
+    """The arguments to start the app again (Move data..., the switch of
+    interface): the same ones without --classic (it would override the
+    interface chosen, UX plan 25 §1.3); in preview with --preview <folder>
+    kept (the child also inherits AUCTION_FOREVER_PREVIEW)."""
+    args = preview.restart_args(host.drop_classic_flag(argv))
     if getattr(sys, "frozen", False):
         return args
     return ["-m", "auction_forever", *args]
 
 
-def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
-    """The window plus a tray icon. Closing the window keeps the app in the tray."""
+def make_window(shared: Shared, prefs, force_classic: bool = False):
+    """The window of the interface chosen (preference ui_shell, UX N-10):
+    (window, why the new one failed to start, "" when it did not). If the new
+    window raises while it is built, the classic window opens instead, the
+    reason is logged and kept in prefs.json, and the choice goes back to
+    classic (the window says so once)."""
+    if host.shell_choice(prefs, force_classic) != host.NEW:
+        return MainWindow(shared), ""
+    try:
+        from .shell import ShellWindow
+        return ShellWindow(shared), ""
+    except Exception as exc:   # emergency rollback (plan 25 §5)
+        log.exception("The new layout failed to start; opening the classic window")
+        broken = shared.window
+        shared.window = None
+        if broken is not None:
+            import shiboken6
+            try:
+                broken.hide()
+                shiboken6.delete(broken)   # its timers and connections go with it
+            except RuntimeError:
+                pass
+        reason = f"{type(exc).__name__}: {exc}"[:300]
+        prefs[host.FALLBACK_PREF] = reason
+        prefs[host.PREF] = host.CLASSIC
+        return MainWindow(shared), reason
+
+
+def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path,
+            classic: bool = False) -> int:
+    """The window plus a tray icon. Closing the window keeps the app in the tray.
+    classic: --classic, the classic window whatever the preference (UX N-10)."""
     app = QApplication.instance() or QApplication(sys.argv)
     app.setApplicationName("Auction Forever")
     app.setQuitOnLastWindowClosed(False)
@@ -103,7 +135,7 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
     shared = Shared(db_path, prefs, region=cfg.region, settings_rev=settings_rev)
     logging.getLogger("auction_forever").addHandler(UiLogHandler(shared))  # the Log page
     shared.wowhead_seconds = cfg.wowhead_seconds
-    window: MainWindow | None = None
+    window: MainWindow | None = None   # or the new ShellWindow (a MainWindow, UX N-10)
     tray = QSystemTrayIcon(icon) if tray_ok else None
 
     def status(text: str) -> None:
@@ -806,6 +838,16 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
         QProcess.startDetached(sys.executable, restart_command(sys.argv[1:]))
         quit_app()
 
+    def switch_restart():
+        """The layout switch (UX N-10): the quit check already ran
+        (host.switch_shell); the background jobs end BEFORE the new process
+        starts, so downloads and imports never run twice at once."""
+        from PySide6.QtCore import QProcess
+
+        shut_down()
+        QProcess.startDetached(sys.executable, restart_command(sys.argv[1:]))
+        app.quit()
+
     def stop_background() -> None:
         """End the download, the statistics and the addon import (their
         processes too). A job stopped half way published nothing."""
@@ -819,6 +861,10 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
         # report 45 C1: changes still being saved or not sent yet: flush or ask
         if not shared.quit_check(window):
             return
+        shut_down()
+        app.quit()
+
+    def shut_down():
         stop_background()
         if shared.crawler is not None:
             shared.crawler.stop()
@@ -826,7 +872,6 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
             prefs["window"] = bytes(window.saveGeometry().toBase64()).decode()
         if tray is not None:
             tray.hide()
-        app.quit()
 
     def show_window():
         window.showNormal()
@@ -881,12 +926,15 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
         "ingame_folder": open_ingame_folder,
         "backup_now": backup_now,
         "backup_status": lambda: backup.status_text(backup_dir()),
+        # UX N-10: Try the new layout / Back to the classic layout
+        "switch_shell": lambda target: host.switch_shell(shared, prefs, target,
+                                                         switch_restart),
     })
     if preview.active():   # N-05: the actions that are off only say so
         from . import preview_ui
         preview_ui.wrap_actions(shared.actions, status)
         preview_ui.guard_dialogs()
-    window = MainWindow(shared)
+    window, fallback = make_window(shared, prefs, classic)
     if preview.active():
         preview_ui.apply(window)
 
@@ -931,6 +979,9 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
                 act.setEnabled(False)
                 act.setText(f"{text} ({preview.DISABLED})")
         menu.addAction("Open data folder", open_data_folder)
+        if host.shell_choice(prefs, classic) == host.NEW:   # the new window only (plan 25 §5)
+            menu.addAction("Open classic interface",
+                           lambda: (show_window(), window.switch_layout(host.CLASSIC)))
         menu.addSeparator()
         menu.addAction("Quit", quit_app)
         tray.setContextMenu(menu)
@@ -1016,6 +1067,12 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
     QTimer.singleShot(3000, check_ingame)
     QTimer.singleShot(60_000, runners["backup"].request)  # one is due? (then every hour)
     window.show()
+    if fallback:   # said once: the choice went back to classic
+        shared.add_log(f"{time.strftime('%H:%M:%S')}  The new layout failed to start: {fallback}")
+        box = QMessageBox(QMessageBox.Warning, "Auction Forever",
+                          host.FALLBACK_TEXT.format(reason=fallback), QMessageBox.Ok, window)
+        box.setAttribute(Qt.WA_DeleteOnClose)
+        box.open()
     if state["problems"]:
         status("Settings problem: " + " ".join(state["problems"]))
         window.go("settings")

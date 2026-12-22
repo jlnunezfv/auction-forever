@@ -1182,9 +1182,15 @@ CLASSIC_USES = {"page_settings.py": "from .ui.draft import FIELD_TYPES, DraftGua
                 "page_item.py": "from .ui.draft import DraftGuard"}
 
 
+# The new interface's own modules (UX N-10 and later): not classic pages.
+NEW_INTERFACE = {"shell.py"}
+
+
 def test_no_classic_page_uses_the_library_yet():
     gui = UI_DIR.parent
     for path in gui.glob("*.py"):
+        if path.name in NEW_INTERFACE:
+            continue
         text = path.read_text("utf-8")
         allowed = CLASSIC_USES.get(path.name)
         if allowed is not None:

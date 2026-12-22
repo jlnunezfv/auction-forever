@@ -9,8 +9,8 @@ import time
 from PySide6.QtCore import QByteArray, QStringListModel, Qt, QTimer
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (QComboBox, QProgressBar, QCompleter, QFrame, QHBoxLayout, QLabel, QLineEdit,
-                               QListWidget, QListWidgetItem, QMainWindow, QMessageBox, QTabBar,
-                               QStackedWidget, QVBoxLayout, QWidget)
+                               QListWidget, QListWidgetItem, QMainWindow, QMessageBox, QPushButton,
+                               QTabBar, QStackedWidget, QVBoxLayout, QWidget)
 
 from .. import __version__, fmt, markets
 from . import nav
@@ -80,31 +80,12 @@ class MainWindow(QMainWindow):
         self._last_run_at: float | None = None  # end of the last download (sync button)
         self._ingame_status: dict = {}
         self._download_asked = 0.0  # Download API clicked: "starting" until it runs
-
-        central = QWidget()
-        root = QHBoxLayout(central)
-        root.setContentsMargins(0, 0, 0, 0)
-        root.setSpacing(0)
-        root.addWidget(self._sidebar())
-        right = QVBoxLayout()
-        right.setContentsMargins(0, 0, 0, 0)
-        right.setSpacing(0)
-        right.addWidget(self._context_bar())
+        self.my_attention = 0       # auctions that need attention (set by My auctions)
         self._badges: dict[str, int] = {}
         self._subnav_dest = None
         self.current_sub = None
         self.last_sub: dict[str, str] = {}
-        self.subnav_holder = QFrame(objectName="SubNavBar")
-        sub_layout = QHBoxLayout(self.subnav_holder)
-        sub_layout.setContentsMargins(16, 4, 16, 0)
-        self.subnav = self._subnav()
-        sub_layout.addWidget(self.subnav)
-        sub_layout.addStretch(1)
-        right.addWidget(self.subnav_holder)
-        self.stack = QStackedWidget()
-        right.addWidget(self.stack, 1)
-        root.addLayout(right, 1)
-        self.setCentralWidget(central)
+        self.setCentralWidget(self._build_central())
 
         for cls in (HomePage, MarketPage, OpportunitiesPage, WatchlistPage, CraftingPage, ShufflePage,
                     MyAuctionsPage, SellQueuePage,
@@ -128,8 +109,7 @@ class MainWindow(QMainWindow):
         geometry = shared.prefs["window"]
         if geometry:
             self.restoreGeometry(QByteArray.fromBase64(geometry.encode()))
-        start = resolve(shared.prefs["page"] or "") if shared.prefs["page"] != "item" else None
-        self.go(start or "today")
+        self.go(self._start_page())
         self.tick = QTimer(self, interval=30_000)
         self.tick.timeout.connect(self.refresh_status)
         self.tick.start()
@@ -148,10 +128,50 @@ class MainWindow(QMainWindow):
         shared.actions["addon_check"] = self.check_addon_versions
         self.refresh_addon_versions()
         QTimer.singleShot(int(addonupdate.START_DELAY_SECONDS * 1000), self.check_addon_versions)
-        # First start (no Battle.net API keys yet): First-time setup.
-        QTimer.singleShot(0, self.pages["settings"].first_run_check)
+        # First start (no Battle.net API keys yet): First-time setup. Then
         # PR B1: the automatic buy list is turned off once, with a notice.
-        QTimer.singleShot(0, self.auto_buy_list_notice)
+        QTimer.singleShot(0, self._startup_checks)
+
+    def _build_central(self) -> QWidget:
+        """The sidebar, the context bar, the sub pages and the page area (the
+        new interface builds its own: shell.py)."""
+        central = QWidget()
+        root = QHBoxLayout(central)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
+        root.addWidget(self._sidebar())
+        right = QVBoxLayout()
+        right.setContentsMargins(0, 0, 0, 0)
+        right.setSpacing(0)
+        right.addWidget(self._context_bar())
+        self.subnav_holder = QFrame(objectName="SubNavBar")
+        sub_layout = QHBoxLayout(self.subnav_holder)
+        sub_layout.setContentsMargins(16, 4, 16, 0)
+        self.subnav = self._subnav()
+        sub_layout.addWidget(self.subnav)
+        sub_layout.addStretch(1)
+        right.addWidget(self.subnav_holder)
+        self.stack = QStackedWidget()
+        right.addWidget(self.stack, 1)
+        root.addLayout(right, 1)
+        return central
+
+    def _start_page(self) -> str:
+        """The page shown first: the one of the last session (not the item sheet)."""
+        prefs = self.shared.prefs
+        start = resolve(prefs["page"] or "") if prefs["page"] != "item" else None
+        return start or "today"
+
+    def _startup_checks(self) -> None:
+        """First-time setup (first start) and the B1 notice, once the window
+        runs. Nothing for a window that failed to start and was replaced
+        (UX N-10: the new interface falls back to this window)."""
+        if self.shared.window is not self:
+            return
+        try:
+            self.pages["settings"].first_run_check()
+        finally:   # as when these were two timers: the notice runs even if setup failed
+            self.auto_buy_list_notice()
 
     def auto_buy_list_notice(self) -> bool:
         """PR B1 (report 45 decisions 2 and 13), once per installation: the
@@ -328,8 +348,36 @@ class MainWindow(QMainWindow):
         self.search.textEdited.connect(self._search_typed)
         self.search.returnPressed.connect(self._search_enter)
         layout.addWidget(self.search, 1)
+        # UX N-10: the way to the new interface (a restart; plan 25 §5).
+        from . import host
+        layout.addWidget(self._switch_button(host.NEW))
         self._fill_context()
         return bar
+
+    def _switch_button(self, target: str) -> QPushButton:
+        """"Try the new layout" / "Back to the classic layout" (UX N-10)."""
+        from . import host
+        button = QPushButton(host.SWITCH_TEXT[target], objectName="ShellSwitch")
+        button.setToolTip(host.SWITCH_TIP[target])
+        button.setCursor(Qt.PointingHandCursor)
+        button.clicked.connect(lambda: self.switch_layout(target))
+        self.shell_switch = button
+        return button
+
+    def switch_layout(self, target: str, ask: bool = True) -> bool:
+        """Open the other interface: asks, then the app's switch (host.switch_shell:
+        the normal quit check, the choice saved, a restart). False when nothing
+        happened."""
+        from . import host
+        switch = self.shared.actions.get("switch_shell")
+        if switch is None:
+            self.set_status("The layout can only be switched in the running app.")
+            return False
+        if ask and QMessageBox.question(
+                self, host.SWITCH_TEXT[target], host.SWITCH_TIP[target] + "\n\nRestart now?",
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.Yes) != QMessageBox.Yes:
+            return False
+        return bool(switch(target))
 
     def _status_bar(self) -> None:
         bar = self.statusBar()
