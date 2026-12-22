@@ -1,0 +1,840 @@
+"""The new interface: ShellWindow (UX plan 25 §1.2-§1.3 and §2.1, N-10).
+
+The window of prototype v2.3.1: a top bar (back / forward, search, the
+auction house shown, the data and in-game signals, the switch back to the
+classic window, the menu), a sidebar with the destinations of the new tree
+(nav.NEW) that folds into an icon rail below 1440 logical px and opens as an
+overlay below 960 px, the sub pages as tabs above the page, and the status
+bar of the classic window.
+
+Until the new pages exist (phase 2), each sub page HOSTS a page of today
+(new instances of the same classes, made by this window: a widget has one
+parent) with the inner tabs of plan 25 §2.1. Everything the window does
+besides its layout (timers, badges, sync tiles, the item sheet, the status
+bar, the quit check, the B1 notice) is MainWindow's, inherited unchanged:
+both windows implement host.WindowHost, and only one of them exists in a
+process (switching restarts the app, plan 25 §5).
+
+What only this window shows:
+
+* the band "not canonical yet · costs wait for the accounting fix (ECO-01)"
+  on Results › Overview, Results › Profit, Results › Trades (My flips) and
+  Sell › Inventory (the cost per row), and (PO decision D-04) no "Profit
+  made" (net realised profit), "Not yet made" (it is valued at cost: capital
+  at cost), "Money won / lost" or "Profitability" (My flips) card; "Cash
+  flow" stays, with what it means. The classic window is unchanged;
+* Lab (App accuracy, Validation Center, Profiling) only with "Show
+  developer tools" (Settings › Preferences or the ☰ menu);
+* provisional panels of Help (Getting started, workflow, shortcuts, release
+  notes), Data › Status and Lab › Profiling (§2.1) above the page they host.
+
+No economic logic lives here: the market chip only opens Settings at
+"Auction house shown now" (what the pages show; it does not write your own
+auction house), and nothing here exports, queues or changes a
+list, a budget or the automatic-flip lock.
+"""
+
+from __future__ import annotations
+
+import time
+
+from PySide6.QtCore import QEvent, QStringListModel, Qt
+from PySide6.QtGui import QKeySequence, QShortcut
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QCompleter, QFrame, QGridLayout, QHBoxLayout,
+                               QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu,
+                               QPushButton, QStackedWidget, QToolButton, QVBoxLayout, QWidget)
+
+from .. import __version__
+from . import host, nav
+from .main_window import MainWindow
+from .syncbuttons import SyncButton
+from .ui.notice import Notice
+from .ui.style import Themed, qss
+
+# Window widths (logical px) of plan 25 §1.2: the sidebar is a rail of icons
+# below RAIL_BELOW and an overlay opened with ☰ below OVERLAY_BELOW.
+RAIL_BELOW = 1440
+OVERLAY_BELOW = 960
+SIDEBAR_WIDTH = 200
+RAIL_WIDTH = 60
+
+# §2.1 and PO decision D-04 (22-12): the FIFO / historical screens. Their KPI
+# cards of realised profit and capital at cost are hidden (HIDDEN_CARDS); their
+# tables keep the columns, under this band.
+BAND_ROUTES = ("results/overview", "results/profit", "results/trades", "sell/inventory")
+BAND_TEXT = ("Not canonical yet · costs wait for the accounting fix (ECO-01). Figures that use"
+             " the FIFO cost of the units (Cost (FIFO), Profit, Return, Not yet made) are"
+             " provisional. \"Profit made\" and \"Not yet made\" are hidden until then;"
+             " Cash flow is gold in minus gold out, the stock is not valued.")
+BAND_TEXTS = {
+    "results/trades": (
+        "Not canonical yet · costs wait for the accounting fix (ECO-01). In My flips the"
+        " cost of each flip and the columns built on it (Profit / loss, Return, Stock value,"
+        " If stock sells) are provisional. \"Money won / lost\" and \"Profitability\" are"
+        " hidden until then."),
+    "sell/inventory": (
+        "Not canonical yet · costs wait for the accounting fix (ECO-01). The Cost of each"
+        " row and \"Not yet made\" (worth minus that cost) are provisional; \"Worth (after"
+        " cut)\" does not use the cost."),
+}
+# The labels D-04 hides (KPI cards) and the columns it bands, in Today, Sell
+# and Results (tests/test_shell.py walks every hosted page for them).
+D04_HIDDEN_LABELS = ("Profit made", "Not yet made", "Money won / lost", "Profitability",
+                     "Capital at cost", "Net realised profit")
+D04_BANDED_COLUMNS = ("Cost (FIFO)", "Profit", "Return", "Not yet made", "Profit / loss",
+                      "If stock sells", "Return if sells", "Cost")
+CASH_FLOW_TIP = ("Cash flow: gold that came in minus gold that went out in the period (sales"
+                 " after the cut minus lost deposits minus purchases). The stock is not valued:"
+                 " buying stock lowers it.")
+# D-04: the KPI cards hidden in the new window until ECO-01 is merged and checked
+# (page key -> its card dict attribute -> cards). My flips' cards live only in
+# its own tab, so Buy › Flips is not affected.
+HIDDEN_CARDS = {"portfolio": ("cards", ("realized", "unrealized")),
+                "opportunities": ("mine_cards", ("net", "profitability"))}
+LAB_HIDDEN = ("{label} is in Lab, shown with Show developer tools (Settings › Preferences, or"
+              " the ☰ menu).")
+# Routes that show the whole Settings page (one page until N-33): one title.
+WHOLE_PAGE_TITLES = {"settings": "Settings"}
+# Help › Game and app workflow: the sections of Formulas & methodology it shows (§2.1).
+WORKFLOW_SECTIONS = (("basics", "Data and markets"), ("timing", "When the numbers are updated"),
+                     ("listsync", "Your lists reach the addon"),
+                     ("dataage", "How old the prices sent to the addon are"))
+SHORTCUT_ROWS = (
+    ("Ctrl+1 … Ctrl+8", "Today, Sell, Buy, Craft, Results, Market, Data, Settings"),
+    ("F1", "Help › Formulas & methodology"),
+    ("Ctrl+/", "This list (Help › Shortcuts)"),
+    ("Ctrl+F, Ctrl+K", "Search an item"),
+    ("Alt+Left / Alt+Right", "Back / forward"),
+    ("F5", "Read the data again"),
+    ("Ctrl+D", "Download now"),
+    ("Ctrl+E", "Export the table of the page (Excel / CSV)"),
+    ("Ctrl+L", "Switch light / dark theme"),
+    ("Ctrl+Q", "Quit"),
+)
+
+STYLE = """
+#ShellTopBar {{ background: {bg_surface}; border-bottom: 1px solid {border}; }}
+#ShellTopBar QToolButton {{ border: none; padding: 4px 6px; border-radius: {r_control}px; }}
+#ShellTopBar QToolButton:hover {{ background: {bg_surface_alt}; }}
+QToolButton#MarketChip {{ border: 1px solid {border_strong}; padding: 3px 8px; font-weight: 600; }}
+QToolButton#ShellSignal {{ color: {text_muted}; }}
+#HostBar {{ background: {bg_surface}; border-bottom: 1px solid {border}; }}
+#ShellPanel {{ background: {bg_surface}; border: 1px solid {border}; border-radius: {r_md}px; }}
+#ShellPanel QLabel {{ color: {text}; }}
+"""
+RAIL_LIST = ("QListWidget::item {{ padding: 9px 0px; margin: 1px 6px;"
+             " border-radius: {r_control}px; }}")
+
+
+class _Chrome(Themed, QWidget):
+    """The central widget: restyles the shell's own parts with the theme."""
+
+    def style_sheet(self) -> str:
+        return qss(STYLE)
+
+
+def host_label(sub: nav.Sub, host_: nav.Host) -> str:
+    """The name of one page hosted by a sub page with several (its tab above the page)."""
+    if host_.as_tab:
+        return host_.as_tab
+    return host_.tabs[0] if len(host_.tabs) == 1 else sub.label
+
+
+def host_anchor(host_: nav.Host) -> str:
+    """The anchor that opens one hosted page of a route ("" for the whole page)."""
+    if host_.as_tab:
+        return nav.anchor(host_.as_tab)
+    return nav.anchor(host_.tabs[0]) if host_.tabs else ""
+
+
+class ShellWindow(MainWindow):
+    """The new interface (host.WindowHost)."""
+
+    SHELL = host.NEW
+
+    def __init__(self, shared):
+        self.dev_tools = bool(shared.prefs[host.DEV_TOOLS_PREF])
+        self.route: str | None = None          # route shown, with its anchor
+        self.forward_history: list[str] = []
+        self._route_host: dict[str, int] = {}  # route -> hosted page shown last
+        self._side_mode = "expanded"           # expanded / rail / overlay
+        self._side_choice: str | None = None   # ☰ in a wide window: expanded or rail
+        self._overlay_open = False
+        self.panels: dict[str, QWidget] = {}
+        super().__init__(shared)
+        self.setWindowTitle(f"Auction Forever {__version__} · new layout")
+        self._apply_d04()
+        self._update_side_mode()
+
+    # -- building (hooks of MainWindow) -------------------------------------------------
+    def _build_central(self) -> QWidget:
+        central = _Chrome()
+        central.restyle()
+        outer = QVBoxLayout(central)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+        outer.addWidget(self._top_bar())
+        self.body = QWidget()
+        body = QHBoxLayout(self.body)
+        body.setContentsMargins(0, 0, 0, 0)
+        body.setSpacing(0)
+        self.sidebar = self._sidebar()
+        body.addWidget(self.sidebar)
+        right = QVBoxLayout()
+        right.setContentsMargins(0, 0, 0, 0)
+        right.setSpacing(0)
+        self.subnav_holder = QFrame(objectName="SubNavBar")
+        sub_layout = QHBoxLayout(self.subnav_holder)
+        sub_layout.setContentsMargins(16, 4, 16, 0)
+        self.subnav = self._subnav()
+        sub_layout.addWidget(self.subnav)
+        sub_layout.addStretch(1)
+        right.addWidget(self.subnav_holder)
+        # A sub page hosting several pages (Results › Trades, Data › Downloads).
+        self.hostbar_holder = QFrame(objectName="HostBar")
+        host_layout = QHBoxLayout(self.hostbar_holder)
+        host_layout.setContentsMargins(16, 2, 16, 0)
+        self.hostbar = self._subnav()
+        self.hostbar.tabBarClicked.disconnect()
+        self.hostbar.tabBarClicked.connect(self._hostbar_clicked)
+        host_layout.addWidget(self.hostbar)
+        host_layout.addStretch(1)
+        self.hostbar_holder.hide()
+        right.addWidget(self.hostbar_holder)
+        # The band and the provisional panels of the route shown.
+        self.panel_area = QWidget()
+        panel_layout = QVBoxLayout(self.panel_area)
+        panel_layout.setContentsMargins(16, 8, 16, 0)
+        panel_layout.setSpacing(6)
+        self.band = Notice("warning", BAND_TEXT)
+        self.band.setObjectName("FifoBand")
+        self.band.restyle()
+        self.band.setAccessibleName("ECO-01 band")
+        panel_layout.addWidget(self.band)
+        for route, panel in self._make_panels().items():
+            self.panels[route] = panel
+            panel_layout.addWidget(panel)
+        right.addWidget(self.panel_area)
+        self.stack = QStackedWidget()
+        right.addWidget(self.stack, 1)
+        body.addLayout(right, 1)
+        outer.addWidget(self.body, 1)
+        self.body.installEventFilter(self)
+        return central
+
+    def _top_bar(self) -> QWidget:
+        bar = QFrame(objectName="ShellTopBar")
+        self.top_bar = bar
+        layout = QHBoxLayout(bar)
+        layout.setContentsMargins(8, 4, 8, 4)
+        layout.setSpacing(6)
+        self.menu_button = QToolButton(text="\u2630")
+        self.menu_button.setToolTip("Show or fold the sidebar")
+        self.menu_button.clicked.connect(self.toggle_sidebar)
+        self.back_button = QToolButton(text="\u25c0")
+        self.back_button.setToolTip("Back (Alt+Left)")
+        self.back_button.clicked.connect(self.back)
+        self.forward_button = QToolButton(text="\u25b6")
+        self.forward_button.setToolTip("Forward (Alt+Right)")
+        self.forward_button.clicked.connect(self.forward)
+        for w in (self.menu_button, self.back_button, self.forward_button):
+            layout.addWidget(w)
+        # The context of the classic window: the auction house list
+        # (_fill_context; Settings › Window shows it as "Auction house shown
+        # now", it is not in the top bar) and the item search, the same widgets.
+        self.market = QComboBox()
+        self.market.currentIndexChanged.connect(self._market_picked)
+        self.search = QLineEdit(placeholderText="Search items   (Ctrl+K)")
+        self.search.setClearButtonEnabled(True)
+        self.search.setMinimumWidth(150)
+        self.search.setMaximumWidth(420)
+        self.completer = QCompleter(self)
+        self.completer.setCompletionMode(QCompleter.UnfilteredPopupCompletion)
+        self.completer.setModel(QStringListModel(self))
+        self.completer.setMaxVisibleItems(15)
+        self.search.setCompleter(self.completer)
+        self.completer.activated.connect(self._search_picked)
+        self.search.textEdited.connect(self._search_typed)
+        self.search.returnPressed.connect(self._search_enter)
+        layout.addWidget(self.search, 1)
+        # Shows the auction house; it does not change it (Settings does).
+        self.market_chip = QToolButton(objectName="MarketChip")
+        self.market_chip.setToolTip("The auction house the pages show. Click to change it:"
+                                    " Settings, \"Auction house shown now\" (it does not"
+                                    " change your own auction house).")
+        self.market_chip.clicked.connect(self.show_market_setting)
+        layout.addWidget(self.market_chip)
+        layout.addStretch(1)
+        self.signal_data = QToolButton(objectName="ShellSignal")
+        self.signal_data.setToolTip("Age of the newest market data. Click for Data › Status.")
+        self.signal_data.clicked.connect(lambda: self.go("data/status"))
+        self.signal_ingame = QToolButton(objectName="ShellSignal")
+        self.signal_ingame.setToolTip("Newest in-game scan copied. Click for Data › Status.")
+        self.signal_ingame.clicked.connect(lambda: self.go("data/status"))
+        layout.addWidget(self.signal_data)
+        layout.addWidget(self.signal_ingame)
+        layout.addWidget(self._switch_button(host.CLASSIC))
+        self.more_button = QToolButton(text="More \u2630")
+        self.more_button.setPopupMode(QToolButton.InstantPopup)
+        menu = QMenu(self.more_button)
+        menu.addAction("Switch to classic interface", lambda: self.switch_layout(host.CLASSIC))
+        self.dev_action = menu.addAction("Show developer tools (Lab)")
+        self.dev_action.setCheckable(True)
+        self.dev_action.setChecked(self.dev_tools)
+        self.dev_action.toggled.connect(self.set_dev_tools)
+        menu.addSeparator()
+        menu.addAction("Keyboard shortcuts", self.show_shortcuts)
+        menu.addAction("Formulas & methodology", lambda: self.go("help/formulas"))
+        self.more_button.setMenu(menu)
+        layout.addWidget(self.more_button)
+        self._fill_context()
+        return bar
+
+    def _sidebar(self) -> QWidget:
+        side = QFrame(objectName="Sidebar")
+        side.setFixedWidth(SIDEBAR_WIDTH)
+        layout = QVBoxLayout(side)
+        layout.setContentsMargins(0, 0, 0, 8)
+        self.app_title = QLabel("Auction Forever", objectName="AppTitle")
+        layout.addWidget(self.app_title)
+        self.nav = QListWidget()
+        self.app_head = None
+        for dest in nav.NEW:
+            if dest.app and self.app_head is None:
+                self.app_head = QListWidgetItem("APP")
+                self.app_head.setFlags(Qt.NoItemFlags)
+                self.nav.addItem(self.app_head)
+            item = QListWidgetItem("")
+            item.setData(Qt.UserRole, dest.key)
+            item.setToolTip(f"{dest.label}  ({dest.shortcut})" if dest.shortcut else dest.label)
+            self.nav.addItem(item)
+            item.setHidden(dest.dev_only and not self.dev_tools)
+        self.nav.setFocusPolicy(Qt.NoFocus)
+        self.nav.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.nav.itemClicked.connect(lambda item: self._nav_clicked(item.data(Qt.UserRole)))
+        layout.addWidget(self.nav, 1)
+        # The addons' versions and the two sync tiles, as in the classic window.
+        from .. import addonupdate
+
+        self._addon_states = {a: addonupdate.AddonState(a) for a in addonupdate.ADDONS}
+        self.addon_buttons: dict[str, SyncButton] = {}
+        for addon in addonupdate.ADDONS:
+            button = SyncButton(addonupdate.TITLES[addon], [
+                ("Check for new versions now", lambda: self.check_addon_versions(True)),
+                ("Open Settings › Files & addons", lambda: self.go("settings/files"))])
+            button.clicked.connect(lambda a=addon: self._addon_version_clicked(a))
+            self.addon_buttons[addon] = button
+        self.sync_download = SyncButton("Download API", [
+            ("Download now", self._download_clicked),
+            ("Open Data › Downloads", lambda: self.go("data/downloads"))])
+        self.sync_download.clicked.connect(self._download_clicked)
+        self.sync_addon = SyncButton("Import in-game", [
+            ("Check the addon files now", self._addon_clicked),
+            ("Open Data › In-game scans", lambda: self.go("data/ingame")),
+            ("Open the addon files folder", lambda: self.shared.action("ingame_folder")),
+            ("Choose the folders in Settings", lambda: self.go("settings/files"))])
+        self.sync_addon.clicked.connect(self._addon_clicked)
+        self.tiles = QWidget()
+        tiles = QVBoxLayout(self.tiles)
+        tiles.setContentsMargins(8, 0, 8, 0)
+        tiles.setSpacing(6)
+        for button in self.addon_buttons.values():
+            tiles.addWidget(button)
+        tiles.addWidget(self.sync_download)
+        tiles.addWidget(self.sync_addon)
+        layout.addWidget(self.tiles)
+        self._fill_sidebar_texts()
+        return side
+
+    def _make_panels(self) -> dict[str, QWidget]:
+        """The provisional panels of §2.1, shown above the page their route hosts."""
+        def panel(text: str, *buttons: tuple[str, object]) -> QFrame:
+            frame = QFrame(objectName="ShellPanel")
+            row = QHBoxLayout(frame)
+            row.setContentsMargins(12, 8, 12, 8)
+            lab = QLabel(text)
+            lab.setWordWrap(True)
+            lab.setTextFormat(Qt.RichText)
+            lab.linkActivated.connect(self._panel_link)
+            row.addWidget(lab, 1)
+            for name, fn in buttons:
+                b = QPushButton(name)
+                b.clicked.connect(fn)
+                row.addWidget(b, 0, Qt.AlignTop)
+            frame.hide()
+            return frame
+
+        panels = {}
+        # Settings › Preferences: the interface and the developer tools.
+        prefs_panel = QFrame(objectName="ShellPanel")
+        grid = QGridLayout(prefs_panel)
+        grid.setContentsMargins(12, 8, 12, 8)
+        grid.addWidget(QLabel("<b>Interface</b>: the new layout (a preview; the classic window"
+                              " is still the default)."), 0, 0)
+        back = QPushButton(host.SWITCH_TEXT[host.CLASSIC])
+        back.setToolTip(host.SWITCH_TIP[host.CLASSIC])
+        back.clicked.connect(lambda: self.switch_layout(host.CLASSIC))
+        grid.addWidget(back, 0, 1)
+        self.dev_check = QCheckBox("Show developer tools (Lab: App accuracy, Validation Center,"
+                                   " Profiling)")
+        self.dev_check.setChecked(self.dev_tools)
+        self.dev_check.toggled.connect(self.set_dev_tools)
+        grid.addWidget(self.dev_check, 1, 0, 1, 2)
+        grid.setColumnStretch(0, 1)
+        prefs_panel.hide()
+        panels["settings/preferences"] = prefs_panel
+        panels["help/start"] = panel(
+            "<b>Getting started</b> (provisional until N-34). First-time setup asks for the"
+            " Battle.net API keys and the game folders, then downloads. Then read <a"
+            " href='go:help/workflow'>Game and app workflow</a> and the formulas below.",
+            ("Open First-time setup", self._open_setup),
+            ("Game and app workflow", lambda: self.go("help/workflow")))
+        links = " · ".join(f"<a href='anchor:{a}'>{t}</a>" for a, t in WORKFLOW_SECTIONS)
+        panels["help/workflow"] = panel(
+            "<b>Game and app workflow</b> (provisional until N-34): the sections of Formulas &"
+            f" methodology that explain it: {links}.")
+        rows = "".join(f"<tr><td><b>{k}</b>&nbsp;&nbsp;</td><td>{t}</td></tr>"
+                       for k, t in SHORTCUT_ROWS)
+        panels["help/shortcuts"] = panel(
+            "<b>Keyboard shortcuts of the new layout</b> (the classic window keeps its own;"
+            f" the full table comes with N-11)<table cellpadding='1'>{rows}</table>")
+        panels["help/releases"] = panel(
+            f"<b>Release notes</b> are not in the app yet (N-34). This is version {__version__};"
+            " the formulas below are those of this version.")
+        panels["data/status"] = panel(
+            "<b>Status</b> gets its own page in N-12 (game → app → game, with the 6 stages)."
+            " Until then: Sync & health.")
+        panels["lab/profiling"] = panel(
+            "<b>Profiling</b>: \"Activate profiling\" and the folder are on the Log page below.")
+        return panels
+
+    def _start_page(self) -> str:
+        """The route of the last session in this window, else the classic
+        window's page migrated (nav.migrate_page_pref), else Today."""
+        prefs = self.shared.prefs
+        return (nav.migrate_page_pref(prefs[host.PAGE_PREF], self.dev_tools)
+                or nav.migrate_page_pref(prefs["page"], self.dev_tools) or "today/today")
+
+    def _shortcuts(self) -> None:
+        def key(seq, fn):
+            QShortcut(QKeySequence(seq), self, activated=fn)
+
+        def find():
+            self.search.setFocus()
+            self.search.selectAll()
+
+        key("Ctrl+F", find)
+        key("Ctrl+K", find)
+        key("F5", self.refresh_all)
+        key("Ctrl+D", self._download_clicked)
+        key("Ctrl+E", self.export_current)
+        key("Alt+Left", self.back)
+        key("Alt+Right", self.forward)
+        key("Ctrl+L", lambda: self.shared.action("toggle_theme"))
+        key("F1", lambda: self.go("help/formulas"))
+        key("Ctrl+/", self.show_shortcuts)
+        key("Ctrl+Q", lambda: self.shared.action("quit"))
+        for dest in nav.NEW:
+            if dest.shortcut.startswith("Ctrl+"):
+                key(dest.shortcut, lambda d=dest.key: self.go(self.last_sub.get(d, d)))
+
+    # -- D-04 ---------------------------------------------------------------------------
+    def _apply_d04(self) -> None:
+        """PO decision D-04: no net realised profit and no capital at cost in
+        the new window's KPI places until ECO-01; Cash flow says what it is."""
+        for key, (attr, cards) in HIDDEN_CARDS.items():
+            page = self.pages.get(key)
+            for name in cards:
+                card = getattr(page, attr, {}).get(name)
+                if card is not None:
+                    card.hide()
+        portfolio = self.pages.get("portfolio")
+        cash = getattr(portfolio, "cards", {}).get("cash")
+        if cash is not None:
+            cash.setToolTip(CASH_FLOW_TIP)
+        home = self.pages.get("home")
+        profit = getattr(home, "cards", {}).get("profit")
+        if profit is not None:
+            profit.title.setText("Cash flow, 7 d")
+            profit.setToolTip(CASH_FLOW_TIP.replace("in the period", "in the last 7 days")
+                              + " Click to open Results › Profit.")
+
+    # -- navigation -----------------------------------------------------------------------
+    def resolve_route(self, key: str) -> str | None:
+        """A route of either tree, a destination or a page key -> the route
+        shown ("dest/sub", maybe with "#tab"); "" when it is not shown (Lab
+        without the developer tools); None when unknown."""
+        dest = next((d for d in nav.NEW if d.key == key), None)
+        if dest is not None:
+            route = next((f"{d.key}/{s.key}" for d in (dest,) for s in d.subs if s.visible), "")
+        else:
+            route = nav.migrate_page_pref(key, dev_tools=True)
+        if not route:
+            return None
+        return route if nav.shown(route, self.dev_tools) else ""
+
+    def go(self, key: str, remember: bool = True) -> None:
+        """Show a page: "item", a route of the new or the classic tree, a
+        destination or a page key."""
+        if key == "item":
+            route = None
+            page = self.pages["item"]
+        else:
+            route = self.resolve_route(key)
+            if route is None:
+                raise KeyError(key)
+            if route == "":
+                label = nav.NEW_ROUTES[nav.migrate_page_pref(key, True).partition("#")[0]].label
+                self.set_status(LAB_HIDDEN.format(label=label))
+                return
+        current = self.stack.currentWidget()
+        here = "item" if current is self.pages.get("item") else self.route
+        if remember and here is not None and here != (route or "item"):
+            self.history.append(here)
+            self.history = self.history[-30:]
+            self.forward_history.clear()
+        if route is not None:
+            page = self._show_route(route)
+        else:
+            self.route = None
+            for w in (self.subnav_holder, self.hostbar_holder):
+                w.hide()
+            self._show_panels(None)
+        self._show_page(page)
+        self.nav.blockSignals(True)
+        row = self.nav_row(route) if route else -1
+        self.nav.setCurrentRow(row)
+        if row < 0:
+            self.nav.clearSelection()
+        self.nav.blockSignals(False)
+        if page.key in self.dirty:
+            self.refresh_current()
+        if page.key == "ingame":
+            self.mark_ingame_seen()
+        if route is not None and page.key == "methodology":
+            self._scroll_methodology(route)
+        self._close_overlay()
+        self._update_arrows()
+
+    def _host_index(self, sub: nav.Sub, base: str, anchor: str) -> tuple[int, str]:
+        """(hosted page, inner tab to select) of a route and its anchor."""
+        for i, h in enumerate(sub.hosts):
+            if anchor and h.as_tab and nav.anchor(h.as_tab) == anchor:
+                return i, ""
+            for tab in h.tabs:
+                if anchor and nav.anchor(tab) == anchor:
+                    return i, tab
+        index = self._route_host.get(base, 0)
+        return (index if index < len(sub.hosts) else 0), ""
+
+    def _show_route(self, route: str):
+        base, _sep, anchor = route.partition("#")
+        sub = nav.NEW_ROUTES[base]
+        dest = base.partition("/")[0]
+        index, tab = self._host_index(sub, base, anchor)
+        self._route_host[base] = index
+        hosted = sub.hosts[index]
+        page = self.pages[hosted.page]
+        name = host_label(sub, hosted)
+        title = sub.label if name == sub.label else f"{sub.label} · {name}"
+        self._show_inner_tabs(page, WHOLE_PAGE_TITLES.get(hosted.page, title), hosted.tabs)
+        inner = getattr(page, "tabs", None)
+        if tab and inner is not None and hasattr(inner, "count"):
+            for i in range(inner.count()):
+                if inner.tabText(i) == tab:
+                    inner.setCurrentIndex(i)
+        self.route = route
+        self.current_sub = base
+        self.last_sub[dest] = base
+        self._fill_subnav(base)
+        self._fill_hostbar(base, sub, index)
+        self._show_panels(base)
+        self.shared.prefs.values[host.PAGE_PREF] = route   # saved with the next preference
+        return page
+
+    def _show_panels(self, base: str | None) -> None:
+        if base in BAND_ROUTES:
+            self.band.text.setText(BAND_TEXTS.get(base, BAND_TEXT))
+        self.band.setVisible(base in BAND_ROUTES)
+        for route, panel in self.panels.items():
+            panel.setVisible(route == base)
+        self.panel_area.setVisible(base in BAND_ROUTES or base in self.panels)
+
+    def _scroll_methodology(self, route: str) -> None:
+        anchors = {"help/workflow": WORKFLOW_SECTIONS[0][0]}
+        target = anchors.get(route.partition("#")[0])
+        if target:
+            self.pages["methodology"].text.scrollToAnchor(target)
+
+    def _panel_link(self, link: str) -> None:
+        kind, _sep, value = link.partition(":")
+        if kind == "go":
+            self.go(value)
+        elif kind == "anchor":
+            self.pages["methodology"].text.scrollToAnchor(value)
+
+    def show_market_setting(self) -> None:
+        """The market chip: Settings with "Auction house shown now" found
+        (only the view changes: "My auction house" is another setting)."""
+        self.go("settings/preferences")
+        settings = self.pages.get("settings")
+        if settings is not None and hasattr(settings, "show_advanced"):
+            settings.show_advanced("Auction house shown now")
+
+    def _open_setup(self) -> None:
+        settings = self.pages.get("settings")
+        if settings is not None:
+            settings.open_setup()
+
+    def back(self) -> None:
+        if self.history:
+            here = self.route or "item"
+            self.forward_history.append(here)
+            self.go(self.history.pop(), remember=False)
+
+    def forward(self) -> None:
+        if self.forward_history:
+            here = self.route or "item"
+            self.history.append(here)
+            self.go(self.forward_history.pop(), remember=False)
+
+    def _update_arrows(self) -> None:
+        self.back_button.setEnabled(bool(self.history))
+        self.forward_button.setEnabled(bool(self.forward_history))
+
+    def show_item(self, item_id: int, suffix: str | None = None, tab: str | None = None) -> None:
+        super().show_item(item_id, suffix, tab)
+        self._update_arrows()
+
+    def show_shortcuts(self) -> None:
+        self.go("help/shortcuts")
+
+    # -- sidebar and sub pages ---------------------------------------------------------
+    def nav_row(self, key: str) -> int:
+        dest = (key or "").partition("#")[0].partition("/")[0]
+        for i in range(self.nav.count()):
+            if self.nav.item(i).data(Qt.UserRole) == dest:
+                return i
+        return -1
+
+    def _nav_clicked(self, dest: str | None) -> None:
+        if dest is None:
+            return
+        if self.route is None or self.route.partition("/")[0] != dest:
+            self.go(self.last_sub.get(dest, dest))
+        self._close_overlay()
+
+    def _visible_subs(self, dest: str) -> list[nav.Sub]:
+        d = next(d for d in nav.NEW if d.key == dest)
+        return [s for s in d.subs if s.visible]
+
+    def _fill_subnav(self, sid: str) -> None:
+        dest = sid.partition("/")[0]
+        subs = self._visible_subs(dest)
+        bar = self.subnav
+        bar.blockSignals(True)
+        if self._subnav_dest != dest:
+            while bar.count():
+                bar.removeTab(0)
+            for s in subs:
+                i = bar.addTab(self._sub_text(f"{dest}/{s.key}", s.label))
+                bar.setTabData(i, f"{dest}/{s.key}")
+            self._subnav_dest = dest
+        bar.setCurrentIndex(next((i for i in range(bar.count()) if bar.tabData(i) == sid), 0))
+        bar.blockSignals(False)
+        self.subnav_holder.setVisible(len(subs) > 1)
+
+    def _subnav_clicked(self, index: int) -> None:
+        sid = self.subnav.tabData(index)
+        if sid and sid != self.current_sub:
+            self.go(sid)
+
+    def _fill_hostbar(self, base: str, sub: nav.Sub, index: int) -> None:
+        bar = self.hostbar
+        bar.blockSignals(True)
+        while bar.count():
+            bar.removeTab(0)
+        if len(sub.hosts) > 1:
+            for h in sub.hosts:
+                i = bar.addTab(host_label(sub, h))
+                anchor = host_anchor(h)
+                bar.setTabData(i, f"{base}#{anchor}" if anchor else base)
+            bar.setCurrentIndex(index)
+        bar.blockSignals(False)
+        self.hostbar_holder.setVisible(len(sub.hosts) > 1)
+
+    def _hostbar_clicked(self, index: int) -> None:
+        route = self.hostbar.tabData(index)
+        if route and index != self._route_host.get(self.current_sub or "", -1):
+            if "#" not in route:
+                self._route_host[route] = index
+            self.go(route)
+
+    def _fill_sidebar_texts(self) -> None:
+        rail = self._side_mode == "rail"
+        badges = getattr(self, "_badges", {})
+        for i in range(self.nav.count()):
+            item = self.nav.item(i)
+            key = item.data(Qt.UserRole)
+            if key is None:
+                item.setHidden(rail)
+                continue
+            dest = next(d for d in nav.NEW if d.key == key)
+            counts = [n for sid, n in badges.items() if n and sid.startswith(key + "/")]
+            if rail:
+                text = dest.icon + ("\u2022" if counts else "")
+            else:
+                text = f"{dest.icon}   {dest.label}"
+                if key == "data" and counts:
+                    text += f"  ({counts[0]} new)"
+                elif counts:
+                    text += f"  ({sum(counts)})"
+            item.setText(text)
+            item.setTextAlignment(Qt.AlignCenter if rail else Qt.AlignLeft | Qt.AlignVCenter)
+            item.setHidden(dest.dev_only and not self.dev_tools)
+
+    def _update_badges(self) -> None:
+        """The counts beside the destinations and sub pages (as the classic
+        window's, on the routes of the new tree)."""
+        self._badges = {
+            "sell/auctions": getattr(self, "my_attention", 0),
+            "buy/flips": getattr(self, "_flips", 0),
+            "market/watchlist": len(self.shared.alerts),
+            "data/ingame": getattr(self, "_ingame_new", 0),
+        }
+        if not hasattr(self, "nav"):
+            return
+        self._fill_sidebar_texts()
+        for i in range(self.subnav.count()):
+            sid = self.subnav.tabData(i)
+            sub = nav.NEW_ROUTES.get(sid)
+            if sub is None:
+                continue
+            count = self._badges.get(sid, 0)
+            if sid == "data/ingame" and count:
+                self.subnav.setTabText(i, f"{sub.label}  ({count} new)")
+            else:
+                self.subnav.setTabText(i, self._sub_text(sid, sub.label))
+        self.market_chip.setText(self.shared.ctx.name)
+        self._update_signals()
+
+    def _update_signals(self) -> None:
+        """The top bar: age of the newest data, time of the newest in-game copy."""
+        from .. import alerts, fmt
+        from .theme import colors
+
+        data_time = self._data_time
+        if data_time:
+            minutes = max(0, int((time.time() - data_time) / 60))
+            age = f"{minutes} min" if minutes < 120 else f"{minutes // 60} h"
+            stale = alerts.is_stale(data_time)
+            self.signal_data.setText(f"\u25cf Data {age}")
+            self.signal_data.setStyleSheet(f"color: {colors()['red' if stale else 'green']};")
+        else:
+            self.signal_data.setText("\u25cb No data yet")
+            self.signal_data.setStyleSheet("")
+        copied = (self._ingame_status or {}).get("last_copy_at")
+        self.signal_ingame.setText(f"In-game {fmt.time_text(copied)[-5:]}" if copied
+                                   else "In-game: no scan")
+
+    # -- developer tools ---------------------------------------------------------------
+    def set_dev_tools(self, on: bool) -> None:
+        """Show developer tools: the Lab destination (a preference of this window)."""
+        on = bool(on)
+        for w in (self.dev_check, self.dev_action):
+            if w.isChecked() != on:
+                w.blockSignals(True)
+                w.setChecked(on)
+                w.blockSignals(False)
+        if on == self.dev_tools:
+            return
+        self.dev_tools = on
+        self.shared.prefs[host.DEV_TOOLS_PREF] = on
+        self._fill_sidebar_texts()
+        if not on and self.route is not None and not nav.shown(self.route, False):
+            self.history = [r for r in self.history if r == "item" or nav.shown(r, False)]
+            self.forward_history = [r for r in self.forward_history
+                                    if r == "item" or nav.shown(r, False)]
+            self.last_sub.pop("lab", None)
+            self.go("today/today", remember=False)
+
+    # -- the sidebar's width (plan 25 §1.2) ---------------------------------------------
+    def toggle_sidebar(self) -> None:
+        if self._side_mode == "overlay" or self.width() < OVERLAY_BELOW:
+            if self._overlay_open:
+                self._close_overlay()
+            else:
+                self._open_overlay()
+            return
+        self._side_choice = "rail" if self._side_mode == "expanded" else "expanded"
+        self._update_side_mode()
+
+    def side_mode_for(self, width: int) -> str:
+        if width < OVERLAY_BELOW:
+            return "overlay"
+        if self._side_choice is not None:
+            return self._side_choice
+        return "rail" if width < RAIL_BELOW else "expanded"
+
+    def _update_side_mode(self) -> None:
+        mode = self.side_mode_for(self.width())
+        layout = self.body.layout()
+        if mode == "overlay":
+            if layout.indexOf(self.sidebar) >= 0:
+                layout.removeWidget(self.sidebar)
+            self._side_mode = mode
+            self._set_sidebar_width(expanded=True)
+            if not self._overlay_open:
+                self.sidebar.hide()
+            self._fill_sidebar_texts()
+            return
+        self._overlay_open = False
+        if layout.indexOf(self.sidebar) < 0:
+            layout.insertWidget(0, self.sidebar)
+        self._side_mode = mode
+        self._set_sidebar_width(expanded=mode == "expanded")
+        self.sidebar.show()
+        self._fill_sidebar_texts()
+
+    def _set_sidebar_width(self, expanded: bool) -> None:
+        self.sidebar.setFixedWidth(SIDEBAR_WIDTH if expanded else RAIL_WIDTH)
+        self.app_title.setVisible(expanded)
+        self.tiles.setVisible(expanded)
+        self.nav.setStyleSheet("" if expanded else qss(RAIL_LIST))
+
+    def _open_overlay(self) -> None:
+        self._overlay_open = True
+        self.sidebar.setParent(self.body)
+        self.sidebar.setGeometry(0, 0, SIDEBAR_WIDTH, self.body.height())
+        self.sidebar.raise_()
+        self.sidebar.show()
+
+    def _close_overlay(self) -> None:
+        if self._overlay_open and self._side_mode == "overlay":
+            self._overlay_open = False
+            self.sidebar.hide()
+
+    def resizeEvent(self, event) -> None:  # noqa: N802 - Qt name
+        super().resizeEvent(event)
+        if hasattr(self, "body"):
+            self._update_side_mode()
+            # The signals and the switch's text give way in a narrow window.
+            narrow = self.width() < OVERLAY_BELOW
+            self.signal_ingame.setVisible(not narrow)
+            self.shell_switch.setText("Classic layout" if narrow
+                                      else host.SWITCH_TEXT[host.CLASSIC])
+
+    def eventFilter(self, obj, event) -> bool:  # noqa: N802 - Qt name
+        if obj is getattr(self, "body", None) and event.type() == QEvent.Resize \
+                and self._overlay_open:
+            self.sidebar.setGeometry(0, 0, SIDEBAR_WIDTH, self.body.height())
+        return super().eventFilter(obj, event)
+
+    # -- B1 ----------------------------------------------------------------------------
+    def auto_buy_list_notice(self) -> bool:
+        """The B1 notice, as in the classic window (never from a window that
+        failed to start and was replaced)."""
+        if self.shared.window is not self:
+            return False
+        return super().auto_buy_list_notice()
+
