@@ -18,8 +18,13 @@ def app_dir() -> Path:
     """Folder that holds config.json and data/.
 
     When packaged as an .exe this is the folder of the .exe, otherwise the
-    `downloader` folder of the repository.
+    `downloader` folder of the repository. In preview (--preview), the
+    preview folder (the copy).
     """
+    from . import preview
+    preview_root = preview.root()
+    if preview_root is not None:
+        return preview_root
     if getattr(sys, "frozen", False):
         return Path(sys.executable).resolve().parent
     return Path(__file__).resolve().parent.parent
@@ -417,6 +422,9 @@ def load_config(path: Path) -> tuple[Config, bool]:
         tmp.replace(path)
     cfg = Config(**values)
     cfg.region = str(cfg.region).lower()
+    from . import preview
+    if preview.active():   # the game folders are not used in preview
+        cfg = preview.sanitize_config(cfg)
     from . import tuning
     tuning.apply(cfg.analysis)
     return cfg, created

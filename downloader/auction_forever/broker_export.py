@@ -706,6 +706,9 @@ def write(folder: Path, data: dict, guard=None) -> int:
     while they replace the old ones (Data.lua last), so the check that no
     newer file was written and the replacement are one step between
     processes. Returns the number of different values in Data.lua (luacheck)."""
+    from . import preview
+    if preview.active():
+        raise ExportError(f"{preview.DISABLED}: Data.lua is not written.")
     problem = check_folder(folder)
     if problem:
         raise ExportError(problem)
@@ -743,6 +746,9 @@ def export(conn: sqlite3.Connection, region: str, folder: Path | None,
     transaction; the file is replaced only if no Data.lua made from newer
     inputs was written meanwhile (listsync.StaleExport otherwise: the newer
     file is kept, nothing is recorded as failed)."""
+    from . import preview
+    if preview.active():   # N-05: Data.lua is never written in preview
+        raise ExportError(f"{preview.DISABLED}: Data.lua is not written.")
     problem = check_folder(folder)
     if problem:
         raise ExportError(problem)

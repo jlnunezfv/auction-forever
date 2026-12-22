@@ -1243,10 +1243,17 @@ class SettingsPage(Page):
 
     def first_run_check(self) -> None:
         """Open First-time setup by itself on the first start (no API keys yet)."""
+        from .. import preview
+        if preview.active():   # N-05: the wizard finds and changes the game folders
+            return
         if self.needs_setup():
             self.open_setup()
 
     def open_setup(self):
+        from .. import preview
+        if preview.active():
+            self._show_message(preview.disabled_text("First-time setup"), "Notice")
+            return None
         from .setup_wizard import SetupWizard
         wizard = SetupWizard(self, self.window())
         wizard.open()

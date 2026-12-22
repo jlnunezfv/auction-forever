@@ -897,8 +897,9 @@ def check(addons_path: str, data_dir: Path, db_path: Path, region: str,
             db.set_meta("addon_last_copy_at", str(int(now)))
             db.set_meta("addon_last_source", str(source))
         conn.commit()
+        from . import preview
         for source, _digest, _mtime, damaged in done:
-            if delete_source and not damaged:   # a damaged source stays (P0-14)
+            if delete_source and not damaged and not preview.active():   # P0-14; N-05
                 try:
                     source.unlink()
                     result.deleted.append(source)

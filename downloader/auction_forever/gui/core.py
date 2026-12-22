@@ -77,6 +77,10 @@ def saved_text(store) -> str:
 def _send_lists(shared, on_done) -> None:
     """The export of the list synchronisation: the Send button's function
     (Settings, send_broker_prices)."""
+    from .. import listsync, preview
+    if preview.active():   # N-05: said once, not tried again (Data.lua is never written)
+        on_done(False, f"Data.lua is not written ({preview.DISABLED}).", listsync.SETUP)
+        return
     window = getattr(shared, "window", None)
     settings = window.pages.get("settings") if window is not None else None
     if settings is None or not hasattr(settings, "send_broker_prices"):
@@ -355,6 +359,9 @@ class Shared(QObject):
         """Before the app quits: the changes still being saved are waited for
         and Data.lua is written once more if it misses any (listsync.flush).
         True to quit; when something is still not saved or not sent, asks."""
+        from .. import preview
+        if preview.active():   # N-05: nothing is exported in preview, nothing to flush
+            return True
         settings = self.window.pages.get("settings") if self.window is not None else None
         if settings is None or not hasattr(settings, "export_now"):
             return True

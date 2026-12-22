@@ -14,7 +14,7 @@ from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QSystemTrayIcon
 
 from .. import (addonjob, background, backup, compact, dbfiles, fmt, freshness,
-                homehouse, listsync, statsjob)
+                homehouse, listsync, preview, statsjob)
 from .. import settings as settings_paths
 from .. import tuning
 from ..background import JobProcess, Runner, WorkGate
@@ -48,6 +48,16 @@ def make_icon() -> QIcon:
         p.end()
         icon.addPixmap(pix)
     return icon
+
+
+def restart_command(argv: list[str]) -> list[str]:
+    """The arguments to start the app again (Move data..., later the switch
+    of interface): the same ones; in preview with --preview <folder> kept
+    (the child also inherits AUCTION_FOREVER_PREVIEW)."""
+    args = preview.restart_args(argv)
+    if getattr(sys, "frozen", False):
+        return args
+    return ["-m", "auction_forever", *args]
 
 
 def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
@@ -146,11 +156,34 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
             state["problems"] = new_problems
             status("Settings problem: " + " ".join(new_problems))
             return
+        outside = preview_path_problem(new_cfg)
+        if outside:   # N-05: a folder edited in config.json while the app runs
+            status(f"Settings not reloaded: {outside}")
+            return
         apply_config(new_cfg)
         status("Settings reloaded.")
 
+    def preview_path_problem(new_cfg) -> str:
+        """In preview (N-05): a folder setting that changed or leads outside
+        the copy ("" = none; always "" when preview is off)."""
+        if not preview.active():
+            return ""
+        changed = [k for k in preview.CONFIG_PATH_KEYS
+                   if k not in preview.GAME_PATH_KEYS
+                   and getattr(new_cfg, k, "") != getattr(state["cfg"], k, "")]
+        problems = preview.config_problems(new_cfg, base)
+        if changed:
+            problems.insert(0, f"{', '.join(changed)}: folders cannot be changed.")
+        return f"{preview.DISABLED}: " + " ".join(problems) if problems else ""
+
     def save_settings(new_cfg) -> str:
         from .. import archive
+
+        if preview.active():
+            new_cfg = preview.sanitize_config(new_cfg)   # the game folders stay empty
+            problem = preview_path_problem(new_cfg)
+            if problem:
+                return problem
 
         # a new archive folder is checked (an old one is refused when archiving)
         problem = new_cfg.archive_dir != state["cfg"].archive_dir and \
@@ -519,6 +552,10 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
         return state["cfg"].wow_addons_path, state["cfg"].wow_savedvariables_path
 
     def check_ingame(manual: bool = False, after_download: bool = False) -> None:
+        if preview.active():   # N-05: the game folders are never read or changed
+            if manual:
+                status(preview.disabled_text("Import in-game"))
+            return
         folder, saved = addon_folders()
         if not (folder or saved):
             if manual:
@@ -553,6 +590,8 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
         shared.post(lambda: window is not None and window.ingame_busy_changed())
 
     def addon_work(cancel):
+        if preview.active():
+            return None
         folder, saved = addon_folders()
         if not (folder or saved):
             return None
@@ -628,6 +667,8 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
 
     def backup_work(cancel):
         force, backup_state["force"] = backup_state["force"], False
+        if preview.active():   # N-05: no backups in preview
+            return None
         if not force and not backup.due(backup_dir()):
             return None
         backup_state["report"] = shared.thread_task("Backup", "starting")
@@ -762,10 +803,7 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
     def restart():
         from PySide6.QtCore import QProcess
 
-        if getattr(sys, "frozen", False):
-            QProcess.startDetached(sys.executable, sys.argv[1:])
-        else:
-            QProcess.startDetached(sys.executable, ["-m", "auction_forever", *sys.argv[1:]])
+        QProcess.startDetached(sys.executable, restart_command(sys.argv[1:]))
         quit_app()
 
     def stop_background() -> None:
@@ -844,7 +882,13 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
         "backup_now": backup_now,
         "backup_status": lambda: backup.status_text(backup_dir()),
     })
+    if preview.active():   # N-05: the actions that are off only say so
+        from . import preview_ui
+        preview_ui.wrap_actions(shared.actions, status)
+        preview_ui.guard_dialogs()
     window = MainWindow(shared)
+    if preview.active():
+        preview_ui.apply(window)
 
     def after_download(text: str) -> None:
         status(text)
@@ -880,8 +924,12 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
     if tray is not None:
         menu = QMenu()
         menu.addAction("Open window", show_window)
-        menu.addAction("Download now", scheduler.run_now)
-        menu.addAction("Check in-game scans now", lambda: check_ingame(True))
+        for text, fn in (("Download now", scheduler.run_now),
+                         ("Check in-game scans now", lambda: check_ingame(True))):
+            act = menu.addAction(text, fn)
+            if preview.active():
+                act.setEnabled(False)
+                act.setText(f"{text} ({preview.DISABLED})")
         menu.addAction("Open data folder", open_data_folder)
         menu.addSeparator()
         menu.addAction("Quit", quit_app)
@@ -971,6 +1019,9 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
     if state["problems"]:
         status("Settings problem: " + " ".join(state["problems"]))
         window.go("settings")
+    elif preview.active():
+        status(f"{preview.BAND_TEXT}: downloads, in-game import, exports to the addon and"
+               f" backups are off. Copy: {preview.root()}")
     else:
         status("Starting the downloads...")
         scheduler.start()

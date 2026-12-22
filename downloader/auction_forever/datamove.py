@@ -123,7 +123,11 @@ def move_data(source: Path, target: Path,
     is left as it is. progress(text, done, total) is told how far it got
     (done / total in MB). Raises RuntimeError when the copy is not right
     (the new folder is then removed again). Call it while no download runs.
+    Refused in preview (N-05).
     Returns {'files', 'bytes', 'seconds'}."""
+    from . import preview
+    if preview.active():
+        raise preview.PreviewWriteBlocked(preview.disabled_text("Move data"))
     source, target = Path(source).resolve(), Path(target).resolve()
     progress = progress or (lambda _t, _d=None, _n=None: None)
     started = time.monotonic()
@@ -247,6 +251,9 @@ def delete_folder(folder: Path, keep: Path, progress: Callable | None = None,
     """Delete the old data folder (never `keep`, the folder in use, nor a
     folder containing it; nothing when a folder of `also_keep` lies inside it,
     see delete_problem). Returns the bytes freed."""
+    from . import preview
+    if preview.active():
+        raise preview.PreviewWriteBlocked(preview.disabled_text("Delete old copy"))
     problem = delete_problem(folder, keep, also_keep)
     if problem:
         raise RuntimeError(problem)
