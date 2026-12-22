@@ -71,7 +71,7 @@ class SellQueuePage(Page):
         for r in rows:
             name = r.get("name") or f"Item {r['item_id']}"
             r["name"] = f"{name} {r['suffix']}" if r.get("suffix") else name
-        self.table.set_rows(rows)
+        self.table.set_rows(rows, context=self.shared.ctx.market)
         self.note.setText(f"{len(rows)} in the queue" if rows else "")
         self.prices_note.setVisible(any(r.get("price") for r in rows))
 

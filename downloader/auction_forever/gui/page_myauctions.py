@@ -210,7 +210,7 @@ class MyAuctionsPage(Page):
             market = self.shared.ctx.market
             self.shared.run_task(SELL_TASK,
                                  lambda _report: self.data.sell_results(market=market),
-                                 self._show_selling,
+                                 lambda result: self._show_selling(result, market),
                                  lambda message: self.sell_note.setText(message))
         if self.shared.busy(TASK):
             return
@@ -218,7 +218,7 @@ class MyAuctionsPage(Page):
         self.shared.run_task(TASK, lambda report: self.data.my_auctions(report), self._show,
                              lambda message: self.note.setText(message))
 
-    def _show_selling(self, result) -> None:
+    def _show_selling(self, result, market: str | None = None) -> None:
         s = result.summary
         c = self.sell_cards
         days = s.get("days")
@@ -274,7 +274,7 @@ class MyAuctionsPage(Page):
         for r in result.posts:
             r["followed_text"] = ("yes" if r.get("followed") else
                                   "no" if r.get("suggested") else "")
-        self.selling.set_rows(result.posts)
+        self.selling.set_rows(result.posts, context=market)   # UX-015
         self.tabs.setTabText(self.tabs.indexOf(self.selling.parentWidget()),
                              f"Selling results ({s.get('posts', 0)})")
 
@@ -357,11 +357,12 @@ class MyAuctionsPage(Page):
                           " The game writes the addons' files only on /reload or logout: after"
                           " posting or scanning, type /reload so the app sees them (a few"
                           " minutes later).")
-        self.listed.set_rows(result.listed)
+        mine = ("my auctions", self.data.region)   # of every market (UX-015)
+        self.listed.set_rows(result.listed, context=mine)
         for r in result.ended:
             r["outcome_text"] = OUTCOME_TEXT.get(r.get("outcome"), r.get("outcome") or "")
-        self.ended.set_rows(result.ended)
-        self.history.set_rows(result.history)
+        self.ended.set_rows(result.ended, context=mine)
+        self.history.set_rows(result.history, context=mine)
         self.tabs.setTabText(0, f"Listed now ({len(result.listed)})")
         self.tabs.setTabText(1, f"Ended lately ({len(result.ended)})")
         self._show_why(self.listed.current())

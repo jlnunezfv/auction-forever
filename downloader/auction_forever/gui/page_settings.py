@@ -1037,9 +1037,15 @@ class SettingsPage(Page):
             self.fields["addon_export_path"].setText(path)
 
     # -- unsaved changes over a refresh (UX-015) -----------------------------
+    # Not kept over a refresh (as before N-04): the exports (Data.lua, the
+    # lists) read the folders from these fields (_broker_folder), so an unsaved
+    # folder kept for longer could receive a file. A refresh shows the saved one.
+    UNGUARDED = ("data_dir", "broker_data_path", "wow_addons_path")
+
     def _form_fields(self) -> list[QWidget]:
-        """The fields saved by Save settings."""
-        out: list[QWidget] = [w for k, w in self.fields.items() if k != "data_dir"]
+        """The fields saved by Save settings that a refresh keeps when changed
+        and not saved (UX-015)."""
+        out: list[QWidget] = [w for k, w in self.fields.items() if k not in self.UNGUARDED]
         out += list(self.checks.values()) + list(self.home_houses.values())
         for tab in self.analysis_tabs:
             editors = ([row.editor for row in tab.rows.values()] if hasattr(tab, "rows")
@@ -1047,6 +1053,12 @@ class SettingsPage(Page):
             for w in editors:
                 out += [w] if isinstance(w, FIELD_TYPES) else w.findChildren(QSpinBox)
         return out
+
+    def draft_keys(self, key: str) -> set[str]:
+        """The draft_guard keys of the fields that edit the analysis setting `key`."""
+        editor = self._analysis_tab(key).editors[key]
+        return {DraftGuard.key_of(w) for w in self._form_fields()
+                if w is editor or editor.isAncestorOf(w)}
 
     def reload_form(self) -> None:
         """The form from config.json, dropping the values not saved (Undo
@@ -1098,6 +1110,11 @@ class SettingsPage(Page):
 
     def _outside_keep(self) -> None:
         self.draft_guard.keep_mine()
+        self._show_outside()
+
+    def show_form_views(self) -> None:
+        """Show again what derives from the fields (after values were put back)."""
+        self._after_fill()
         self._show_outside()
 
     def _after_fill(self) -> None:

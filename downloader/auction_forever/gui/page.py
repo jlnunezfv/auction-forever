@@ -113,6 +113,7 @@ class Page(QWidget):
 
         def done(result):
             if finish():
+                self.__dict__.setdefault("_load_shown", {})[channel] = params
                 show(result)
 
         def failed(message):
@@ -121,6 +122,13 @@ class Page(QWidget):
 
         self.shared.background(lambda: load(params), done, f"Loading {self.title}", failed,
                                pool=True)
+
+    def loaded_params(self, channel: str = "main"):
+        """The params of the load_async call whose result is shown (None
+        before the first one): what the rows shown mean (market, filters...),
+        the context of DataTable.set_rows (UX-015: a selection never crosses
+        a change of it)."""
+        return self.__dict__.get("_load_shown", {}).get(channel)
 
     def loading_since(self) -> float | None:
         """When the page started reading its data, while it reads (else None)."""

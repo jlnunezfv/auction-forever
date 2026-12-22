@@ -30,7 +30,11 @@ Added in N-04 (the classic pages use it, UX-015):
   off: the budget boxes) is kept over a refresh in every spin box of the
   container, immediate ones included. Only the text is put back: nothing is
   committed, so nothing is written by the refresh;
-- a draft equal to what the refresh shows is no longer a draft;
+- a draft equal to what the refresh shows is no longer a draft, and neither
+  is a field typed back to the value the last refresh showed;
+- a combo box draft is its choice (data, else text), never its position: a
+  choice the refresh no longer lists is dropped, never moved to a neighbour;
+- ``put_back(drafts)``: show drafts again after a partial save;
 - ``conflicts``: drafts whose stored value changed under them (changed
   outside); ``keep_mine()`` / ``take_theirs()`` answer it;
 - ``refreshing(after=...)``: runs after the drafts are back (views derived
@@ -96,7 +100,13 @@ def _get(w: QWidget) -> Any:
     if isinstance(w, QAbstractSpinBox):
         return w.text()
     if isinstance(w, QComboBox):
-        return (w.currentIndex(), w.currentText())
+        # what is chosen, never where: by its data (or its text when it has
+        # none / is typed), so a refresh that renames or adds entries puts back
+        # the same choice and never the one now at the same position
+        data = w.currentData()
+        if w.isEditable() or data is None:
+            return ("text", w.currentText())
+        return ("data", data)
     if isinstance(w, QAbstractButton):
         return w.isChecked()
     if isinstance(w, QPlainTextEdit):
@@ -112,12 +122,13 @@ def _set(w: QWidget, value: Any) -> None:
     elif isinstance(w, (QSpinBox, QDoubleSpinBox)):
         w.setValue(value)
     elif isinstance(w, QComboBox):
-        index, text = value
-        if w.isEditable():
-            w.setEditText(text)
-        else:
-            found = w.findText(text)
-            w.setCurrentIndex(found if found >= 0 else index)
+        kind, chosen = value
+        if kind == "text" and w.isEditable():
+            w.setEditText(chosen)
+            return
+        found = w.findData(chosen) if kind == "data" else w.findText(chosen)
+        if found >= 0:
+            w.setCurrentIndex(found)   # gone: left as the refresh shows it
     elif isinstance(w, QAbstractButton):
         w.setChecked(value)
     elif isinstance(w, (QPlainTextEdit, QTextEdit)):
@@ -211,7 +222,13 @@ class DraftGuard:
     def _changed(self, w: QWidget) -> None:
         if self._quiet or id(w) in self._immediate:
             return
-        self.drafts[_key(w)] = _get(w)
+        key, value = _key(w), _get(w)
+        if key in self._base and self._base[key] == value:
+            # typed back to what is stored: not a draft (nor a conflict)
+            self.drafts.pop(key, None)
+            self.conflicts.pop(key, None)
+        else:
+            self.drafts[key] = value
 
     def _typed(self, box: QAbstractSpinBox, text: str) -> None:
         if not self._quiet:
@@ -250,6 +267,25 @@ class DraftGuard:
                 if w is not None and _get(w) != value:
                     _set(w, value)
         self.conflicts.clear()
+
+    @staticmethod
+    def key_of(w: QWidget) -> str:
+        """The key of a field in ``drafts`` / ``conflicts``."""
+        return _key(w)
+
+    def put_back(self, drafts: dict[str, Any]) -> None:
+        """Show `drafts` (from ``dict(guard.drafts)``) again as drafts, e.g.
+        after a save of other fields that reloaded the form."""
+        by_key = {_key(w): w for w in self.fields()}
+        with self.quiet():
+            for key, value in drafts.items():
+                w = by_key.get(key)
+                if w is None:
+                    continue
+                if _get(w) != value:
+                    _set(w, value)
+                if _get(w) == value and self._base.get(key, _MISSING) != value:
+                    self.drafts[key] = value
 
     def field(self, key: str) -> QWidget | None:
         return {_key(w): w for w in self.fields()}.get(key)
@@ -297,10 +333,13 @@ class DraftGuard:
                 if before is not _MISSING and before != shown[key]:
                     self.conflicts[key] = shown[key]   # changed outside, under the draft
             self._base.update(shown)
-            for key, value in self.drafts.items():
+            for key, value in list(self.drafts.items()):
                 w = by_key.get(key)
                 if w is not None and _get(w) != value:
                     _set(w, value)
+                    if _get(w) != value:   # the choice is gone (a combo entry): not guessed
+                        del self.drafts[key]
+                        self.conflicts.pop(key, None)
             if after is not None:
                 after()
             boxes = {_key(b): b for b in self.container.findChildren(QAbstractSpinBox)}

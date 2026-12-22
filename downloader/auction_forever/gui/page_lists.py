@@ -288,7 +288,8 @@ class OpportunitiesPage(Page):
         hours = int(self.horizon.currentData() or 0)
         sel = self.selection = flipbudget.select(self.table.rows(), budget, hours)
         self._picked = sel.keys()
-        self.picks.set_rows(sel.picks)
+        # the picks of another market or budget are other rows: no selection kept
+        self.picks.set_rows(sel.picks, context=self._context(budget, hours))
         self.table.model.restyle()
         self.pick_done.setText("")
         for b in (self.add_selected, self.add_all):
@@ -383,13 +384,21 @@ class OpportunitiesPage(Page):
         flips, vendor, between, mine = result
         for r in flips:
             r["decision"] = "Buy" if r.get("flip_ok") else "Skip"
-        self.table.set_rows(flips)
+        context = self._context()
+        self.table.set_rows(flips, context=context)
         self._pick()
-        self.vendor.set_rows(vendor)
-        self.between.set_rows(between)
-        self.mine.set_rows(mine.flips)
+        self.vendor.set_rows(vendor, context=context)
+        self.between.set_rows(between, context=context)
+        self.mine.set_rows(mine.flips, context=context)
         self._show_mine(mine.summary)
         self._count()
+
+    def _context(self, *extra):
+        """What the rows shown mean (DataTable.set_rows): the market and
+        filters they were read for, plus `extra`. None before the first load
+        (then nothing is kept)."""
+        params = self.loaded_params()
+        return None if params is None else (params, *extra)
 
     def _show_mine(self, s: dict) -> None:
         money = fmt.format_money
@@ -501,7 +510,7 @@ class WatchlistPage(Page):
 
     def refresh(self) -> None:
         rows = _named(self.data.watchlist(self.shared.ctx))
-        self.table.set_rows(rows)
+        self.table.set_rows(rows, context=self.shared.ctx.market)
         self.count.setText(f"{len(rows):,} items  ·  {self.shared.context_text()}  ·  green ="
                            " alert reached")
 

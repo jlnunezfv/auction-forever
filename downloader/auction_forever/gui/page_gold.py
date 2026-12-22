@@ -409,17 +409,18 @@ class GoldPage(Page):
         self.expense_bars.set_rows(sorted(
             [(r["name"], r["expense"], f"{r['name']}: {money(r['expense'])}") for r in income],
             key=lambda r: -r[1]))
-        self.sources.set_rows(rep.sources)
+        context = self.loaded_params()   # the filters read (UX-015)
+        self.sources.set_rows(rep.sources, context=context)
         rows = []
         for c in rep.characters:
             if c["character"] in rep.selected:
                 rows.append({**c, "class_name": class_name(c.get("class"))})
-        self.chars.set_rows(rows)
-        self.sold.set_rows(rep.items_sold)
-        self.bought.set_rows(rep.items_bought)
-        self.zones.set_rows(rep.zones)
-        self.days.set_rows(rep.days)
-        self.ledger.set_rows(rep.ledger)
+        self.chars.set_rows(rows, context=context)
+        self.sold.set_rows(rep.items_sold, context=context)
+        self.bought.set_rows(rep.items_bought, context=context)
+        self.zones.set_rows(rep.zones, context=context)
+        self.days.set_rows(rep.days, context=context)
+        self.ledger.set_rows(rep.ledger, context=context)
 
     def main_table(self):
         w = self.tabs.currentWidget()

@@ -13,7 +13,15 @@ and a value kept that way is never saved or exported by itself.
 12 of these tests reproduce a loss on the classic pages and failed before N-04
 (the PR lists them); the other 4 guard paths that were already safe (the open
 dialogs, the Opportunities budget box, rows without a unique identity, no
-save or export by a refresh). Offscreen, fictitious data only."""
+save or export by a refresh). Offscreen, fictitious data only.
+
+Review 1 of the PR (8 tests at the end, each failed on f2835fd): a selection
+or a tick never crosses a change of context (market, filters: the caller's
+`context=`), rows not unique before the refresh are not guessed, a deselected
+row is never selected again, the Reconfigure window saves only its own
+settings, the Data / AddOns folders are not kept unsaved (the exports read
+them from the form), combo drafts are their choice (not their position), and
+a field typed back to its stored value is not a draft."""
 
 from __future__ import annotations
 
@@ -95,6 +103,9 @@ def type_into(widget, text: str, select_all: bool = True) -> None:
 
 
 # -- tables ------------------------------------------------------------------------------
+CTX = ("pve_alliance",)   # what the rows mean: the same over these refreshes
+
+
 def _table(app, rows, multi=False):
     table = DataTable("n04_test", [Col("item_id", "Item ID", "id"), Col("suffix", "Modifier"),
                                    Col("name", "Name"), Col("price", "Price", "money")])
@@ -102,7 +113,7 @@ def _table(app, rows, multi=False):
         table.set_multi(True)
     table.resize(500, 200)
     table.show()
-    table.set_rows(rows)
+    table.set_rows(rows, context=CTX)
     pump()
     return table
 
@@ -125,7 +136,7 @@ def test_table_refresh_keeps_selection_scroll_and_sort(app):
     assert bar.value() > 0
     # the refresh: same items, new prices (a download), in another order
     fresh = list(reversed(_rows(200, bump=3)))
-    table.set_rows(fresh)
+    table.set_rows(fresh, context=CTX)
     pump()
     assert table.current() is not None and table.current()["item_id"] == target["item_id"]
     assert table.rows()[table.view.rowAt(0)]["item_id"] == top    # the same row at the top
@@ -135,13 +146,13 @@ def test_table_refresh_keeps_selection_scroll_and_sort(app):
     assert header.sortIndicatorSection() == 3 and header.sortIndicatorOrder() == Qt.DescendingOrder
     # a filter: the top row is gone, the current row is still there and shown
     table.set_rows([r for r in fresh if r["item_id"] == target["item_id"]
-                    or (r["item_id"] != top and r["price"] < 3000)])
+                    or (r["item_id"] != top and r["price"] < 3000)], context=CTX)
     pump()
     index = table.view.currentIndex()
     assert table.current()["item_id"] == target["item_id"]
     assert table.view.viewport().rect().intersects(table.view.visualRect(index))
     # the row is gone: nothing selected (never another row)
-    table.set_rows([r for r in fresh if r["item_id"] != target["item_id"]])
+    table.set_rows([r for r in fresh if r["item_id"] != target["item_id"]], context=CTX)
     assert table.current() is None and not table.selected()
 
 
@@ -155,7 +166,7 @@ def test_table_refresh_keeps_a_multi_selection_and_ticks(app):
             sel.select(table.model.index(i, 0),
                        QItemSelectionModel.Select | QItemSelectionModel.Rows)
     assert {r["item_id"] for r in table.selected()} == picked
-    table.set_rows(_rows(30, bump=5))
+    table.set_rows(_rows(30, bump=5), context=CTX)
     assert {r["item_id"] for r in table.selected()} == picked
 
 
@@ -166,7 +177,7 @@ def test_table_rows_without_a_unique_key_are_not_guessed(app):
             {"item_id": 7, "suffix": "", "name": "A", "price": 200}]
     table = _table(app, rows)
     table.select(lambda r: r["price"] == 200)
-    table.set_rows([dict(r, price=r["price"] + 1) for r in rows])
+    table.set_rows([dict(r, price=r["price"] + 1) for r in rows], context=CTX)
     assert table.current() is None
 
 
@@ -489,3 +500,188 @@ def test_draft_guard_keeps_uncommitted_spin_box_text(app):
     with guard.refreshing():
         box.setValue(0)
     assert box.value() == 5   # committed and not saved: a draft
+
+
+# -- review 1 of PR #172 (each test failed on f2835fd) ------------------------------------
+def test_a_selection_never_crosses_a_market_switch(window):
+    """P0-1: the same item in another market is another row: the picks
+    selected for "Add selected to the buy list" are dropped, never moved."""
+    window.go("opportunities")
+    settle(window)
+    opp = window.pages["opportunities"]
+    rows = [{"item_id": 4306, "suffix": "", "name": "Silk Cloth", "flip_ok": 1,
+             "flip_units": 4, "flip_cost": 80 * G, "flip_max_buy": 20 * G,
+             "flip_resell": 30 * G, "flip_profit": 25 * G, "flip_prob": 0.8,
+             "flip_exit_h": 12.0, "grade": "A"}]
+    opp._load = lambda _p: ([dict(r) for r in rows], [], [], window.shared.data.flip_results(
+        window.shared.ctx.market))
+    opp.refresh()
+    settle(window)
+    opp.budget.setValue(200)
+    opp.picks.select(lambda r: r["item_id"] == 4306)
+    opp.table.select(lambda r: r["item_id"] == 4306)
+    assert [r["item_id"] for r in opp.picked_rows()] == [4306]
+    other = "pve_horde" if window.shared.ctx.market != "pve_horde" else "pve_alliance"
+    window.shared.set_context(other)
+    settle(window)
+    pump()
+    assert window.shared.ctx.market == other and opp.picks.rows()
+    assert opp.picked_rows() == [] and opp.picks.selected() == []
+    assert opp.table.selected() == []
+
+
+def test_a_table_keeps_nothing_across_contexts(app):
+    """P0-1, generic: the selection and the ticks are kept only when the
+    caller passes the same context; without one, nothing (as before N-04)."""
+    table = DataTable("n04_ctx", [Col("checked", "", "check"), Col("item_id", "Item ID", "id"),
+                                  Col("name", "Name")])
+    table.set_multi(True)
+    table.show()
+    rows = lambda: [{"checked": False, "item_id": i, "name": f"Item {i}"} for i in range(5)]  # noqa: E731
+    table.set_rows(rows(), context="pve_alliance")
+    table.select(lambda r: r["item_id"] == 3)
+    table.model.setData(table.model.index(1, 0), Qt.Checked, Qt.CheckStateRole)
+    table.set_rows(rows(), context="pve_alliance")
+    assert [r["item_id"] for r in table.selected()] == [3]
+    assert [r["item_id"] for r in table.checked()] == [1]
+    table.set_rows(rows(), context="pve_horde")          # another market
+    assert table.selected() == [] and table.checked() == []
+    table.select(lambda r: r["item_id"] == 3)
+    table.set_rows(rows())                               # no context: nothing kept
+    assert table.selected() == []
+
+
+def test_rows_not_unique_before_the_refresh_are_not_guessed(app):
+    """P1-1: two rows shared an identity before the refresh; the one selected
+    (or ticked) is gone: the survivor is neither selected nor ticked."""
+    rows = [{"item_id": 1, "name": "A-buyEU"}, {"item_id": 1, "name": "A-buyUS"},
+            {"item_id": 2, "name": "B"}]
+    table = DataTable("n04_dup", [Col("item_id", "Item ID", "id"), Col("name", "Name")])
+    table.show()
+    table.set_rows(rows, context=CTX)
+    table.select(lambda r: r["name"] == "A-buyUS")
+    table.set_rows([rows[0], rows[2]], context=CTX)
+    assert table.selected() == []
+    ticks = DataTable("n04_dup_ticks", [Col("checked", "", "check"), Col("key", "Key"),
+                                        Col("item_id", "Item ID", "id")])
+    ticks.show()
+    old = [{"checked": False, "key": "x1", "item_id": 7},
+           {"checked": True, "key": "x2", "item_id": 7}]
+    ticks.set_rows(old, context=CTX)
+    ticks.set_rows([{"checked": False, "key": "x1", "item_id": 7}], context=CTX)
+    assert ticks.checked() == []
+
+
+def test_a_deselected_current_row_is_not_selected_by_a_refresh(app):
+    """P2-2: selection {a}, current b (Ctrl+click took it out); a is gone
+    after the refresh: nothing is selected ("Remove selected" removes nothing)."""
+    from PySide6.QtCore import QItemSelectionModel
+    table = _table(app, _rows(5), multi=True)
+    sel = table.view.selectionModel()
+    sel.select(table.model.index(0, 0), QItemSelectionModel.ClearAndSelect | QItemSelectionModel.Rows)
+    sel.setCurrentIndex(table.model.index(2, 0), QItemSelectionModel.NoUpdate)
+    a, b = table.rows()[0]["item_id"], table.rows()[2]["item_id"]
+    assert [r["item_id"] for r in table.selected()] == [a] and table.current()["item_id"] == b
+    table.set_rows([r for r in _rows(5) if r["item_id"] != a], context=CTX)
+    assert table.selected() == []
+    # with a still there: exactly {a} again, b not selected
+    table.set_rows(_rows(5), context=CTX)
+    sel.select(table.model.index(0, 0), QItemSelectionModel.ClearAndSelect | QItemSelectionModel.Rows)
+    sel.setCurrentIndex(table.model.index(2, 0), QItemSelectionModel.NoUpdate)
+    table.set_rows(_rows(5, bump=1), context=CTX)
+    assert [r["item_id"] for r in table.selected()] == [a]
+
+
+def test_reconfigure_save_never_saves_another_unsaved_setting(window):
+    """P1-2 (the reviewer's client_id probe): a value typed in Settings and
+    kept over a refresh is not saved by the Reconfigure window's Save; it
+    stays in the form, not saved."""
+    from auction_forever import reconfigure
+    from auction_forever.gui.reconfigure_window import ReconfigureWindow
+    page = _settings(window)
+    f = page.fields
+    type_into(f["client_id"], "typed-not-saved")
+    background_refresh(window)
+    assert f["client_id"].text() == "typed-not-saved"
+    assert "settings" not in window.dirty
+    plan = reconfigure.Plan("n04", "N-04", "orange", "", "", "",
+                            changes=[reconfigure.Change("flip_z", 3.5, "test")])
+    win = ReconfigureWindow(window.pages["checks"], "n04", plan)
+    win.put(plan.changes)
+    win.save()
+    pump()
+    saved = window.saved[-1]
+    assert saved.client_id == "id"                       # never the other draft
+    assert abs(saved.analysis["flip_z"] - 3.5) < 1e-9    # this window's value is saved
+    assert f["client_id"].text() == "typed-not-saved"    # still shown, not saved
+    assert page.draft_guard.drafts
+    background_refresh(window)
+    assert f["client_id"].text() == "typed-not-saved" and len(window.saved) == 1
+    win.close()
+
+
+def test_an_unsaved_export_folder_does_not_survive_a_refresh(window):
+    """P2-1: the exports read the Data / AddOns folders from the form, so an
+    unsaved folder is not kept over a refresh (as before N-04): a download
+    shows the saved folder again."""
+    page = _settings(window)
+    f = page.fields
+    saved_data = f["broker_data_path"].text()
+    saved_addons = f["wow_addons_path"].text()
+    type_into(f["broker_data_path"], "/tmp/not-saved-data")
+    type_into(f["wow_addons_path"], "/tmp/not-saved-addons")
+    type_into(f["locale"], "de_DE")                      # other fields are still kept
+    background_refresh(window)
+    assert f["broker_data_path"].text() == saved_data
+    assert f["wow_addons_path"].text() == saved_addons
+    assert f["locale"].text() == "de_DE"
+    assert window.saved == []
+
+
+def test_a_combo_draft_is_put_back_by_its_choice_not_its_position(app):
+    """P3-1: "House 12" chosen; the refresh lists the houses again with a new
+    one first and "House 12" renamed: the draft is still House 12."""
+    from PySide6.QtWidgets import QComboBox, QVBoxLayout
+    from auction_forever.gui.ui.draft import DraftGuard
+    form = QWidget()
+    QVBoxLayout(form)
+    combo = QComboBox(objectName="house")
+    form.layout().addWidget(combo)
+
+    def fill(entries):
+        combo.clear()
+        for text, data in entries:
+            combo.addItem(text, data)
+        combo.setCurrentIndex(0)
+
+    guard = DraftGuard(form)
+    with guard.refreshing():
+        fill([("House 10", 10), ("House 11", 11), ("House 12", 12)])
+    combo.setCurrentIndex(2)                             # the player: House 12
+    with guard.refreshing():
+        fill([("House 9", 9), ("House 10", 10), ("House 11", 11), ("House 12 (renamed)", 12)])
+    assert combo.currentData() == 12
+    with guard.refreshing():                             # House 12 is gone: not guessed
+        fill([("House 10", 10), ("House 11", 11), ("House 13", 13)])
+    assert combo.currentData() == 10 and not guard.drafts
+
+
+def test_a_field_typed_back_to_its_stored_value_is_not_a_draft(app):
+    """P3-2: typed "xx" then the stored "en_US" again: not a draft, so a
+    change of the stored value is shown (no "Changed outside" notice)."""
+    from PySide6.QtWidgets import QLineEdit, QVBoxLayout
+    from auction_forever.gui.ui.draft import DraftGuard
+    form = QWidget()
+    QVBoxLayout(form)
+    edit = QLineEdit(objectName="locale")
+    form.layout().addWidget(edit)
+    guard = DraftGuard(form)
+    with guard.refreshing():
+        edit.setText("en_US")
+    edit.setText("xx")
+    assert guard.drafts
+    edit.setText("en_US")
+    assert not guard.drafts
+    with guard.refreshing():
+        edit.setText("fr_FR")
+    assert edit.text() == "fr_FR" and not guard.conflicts

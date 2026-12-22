@@ -321,7 +321,8 @@ class ToolsPage(Page):
                 and (not house or r["house_id"] == house)]
 
     def _show_downloads(self) -> None:
-        self.downloads.set_rows(self._shown_downloads())
+        self.downloads.set_rows(self._shown_downloads(), context=(
+            self.dl_faction.currentData(), self.dl_house.currentData()))
         self._show_selection()
 
     def selected_downloads(self) -> list[dict]:

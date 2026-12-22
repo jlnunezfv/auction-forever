@@ -365,17 +365,20 @@ class PortfolioPage(Page):
         closed = [p for p in pf.paper if p["status"] != "open"]
         self.cards["paper"].set(money(s.get("paper_result")) if closed else "–",
                                 f"{len(closed)} closed, {s.get('paper_open', 0)} open")
-        self.holdings.set_rows(pf.holdings)
-        self.items.set_rows(pf.items)
-        self.days.set_rows(pf.days)
-        self.paper.set_rows(pf.paper)
+        # what the rows mean: the market, period and character read (UX-015)
+        context = self.loaded_params()
+        self.holdings.set_rows(pf.holdings, context=context)
+        self.items.set_rows(pf.items, context=context)
+        self.days.set_rows(pf.days, context=context)
+        self.paper.set_rows(pf.paper, context=context)
         for r in shopping:
             r["checked"] = False
             r["for_sale_text"] = FOR_SALE_TEXT[r.get("for_sale") or "no"]
-        self.shopping.set_rows(shopping)
+        # the buy list and the purchases are of every market (each row has its own)
+        self.shopping.set_rows(shopping, context=self.data.region)
         self._shopping_buttons()
         self._show_prepared(prepared)
-        self.buys.set_rows([b for b in buys if not b["paper"]])
+        self.buys.set_rows([b for b in buys if not b["paper"]], context=self.data.region)
         who = self.character.currentData()
         self.count.setText(f"{len(pf.holdings):,} items held" + (f" by {who}" if who else "")
                            + f"  ·  {len(shopping)} on the buy list")
@@ -394,7 +397,7 @@ class PortfolioPage(Page):
                              "name": (f"{r.get('name') or 'Item ' + str(r['itemID'])}"
                                       + (f" {r['suffix']}" if r.get("suffix") else "")),
                              "reason": r.get("reason") or ""})
-        self.prepared.set_rows(rows)
+        self.prepared.set_rows(rows, context=(self.data.region, self.prefs["home_market"] or ""))
         auto = ("Automatic flips: locked (product owner decision, report 45): none is sent,"
                 " whatever the setting says; candidates are listed as held back"
                 if prepared.get("locked") else

@@ -601,7 +601,7 @@ class ItemPage(Page):
 
     def _fill_book(self) -> None:
         rows = book_rows(self.book, self.velocity)
-        self.book_table.set_rows(rows)
+        self.book_table.set_rows(rows, context=self.loaded_params("item"))
         units = sum(r["quantity"] or 0 for r in self.book)
         v = self.velocity
         if v:
@@ -675,7 +675,7 @@ class ItemPage(Page):
                          "net": None,
                          "note": f"{fmt.format_money(int(best.rate * qty))} per hour,"
                                  " posting again until sold"})
-        self.assist_table.set_rows(rows)
+        self.assist_table.set_rows(rows, context=self.loaded_params("item"))
         lo = int(min(x for x in (floor * 0.8 if floor else None, k.get("min_price_now"),
                                  a.pct.get("p50")) if x))
         hi = int(max(x for x in (k.get("p90"), a.pct.get("p50")) if x) * 1.25)
@@ -697,7 +697,7 @@ class ItemPage(Page):
             curve.append({"price": price, "ahead": a.model.book.ahead(price),
                           **{f"p{h}": v for h, v in p.items()},
                           "rate": int(gph.rate * qty) if gph else None})
-        self.sell_curve.set_rows(curve)
+        self.sell_curve.set_rows(curve, context=self.loaded_params("item"))
 
     def _try_key(self) -> tuple:
         return (self.item_id, self.suffix or "", self.shared.ctx.market, self.qty.value())
@@ -749,7 +749,7 @@ class ItemPage(Page):
                 k = by.get(scope) or {}
                 row[scope] = fmt.kpi_text(kind, k.get(key), k.get("velocity_per_hour"))
             rows.append(row)
-        self.compare_table.set_rows(rows)
+        self.compare_table.set_rows(rows, context=self.loaded_params("item"))
         names = {f: markets.long_name(markets.key(server_type, f)) for f, _n in SCOPES}
         lows = {f: by[f]["min_price_now"] for f in names
                 if by.get(f) and by[f].get("min_price_now")}

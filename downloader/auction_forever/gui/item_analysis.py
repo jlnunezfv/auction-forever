@@ -302,7 +302,7 @@ class AnalysisTab(QWidget):
                          "listing": f"{a.evh.listing} h",
                          "note": f"{fmt.format_money(int(a.evh.rate * (a.stack or 1)))} per"
                                  " hour for the stack, posting again until it sells"})
-        self.horizons.set_rows(rows)
+        self.horizons.set_rows(rows, context=key)
         self.my_qty.blockSignals(True)
         self.my_qty.setValue(mine[2] if mine else a.stack or 1)
         self.my_qty.blockSignals(False)
@@ -339,7 +339,7 @@ class AnalysisTab(QWidget):
         self.demand_cards["vel"].set(fmt.kpi_text("rate", k.get("velocity_per_hour")),
                                      f"median time to sell {_hours(k.get('median_hours_to_sell'))}"
                                      if k.get("median_hours_to_sell") is not None else "")
-        self.curve.set_rows(a.curve)
+        self.curve.set_rows(a.curve, context=key)
 
         c = self.comp_cards
         c["wall"].set(fmt.num(k.get("wall_units")),
@@ -353,12 +353,13 @@ class AnalysisTab(QWidget):
         c["sellers"].set(fmt.num(k.get("active_sellers")),
                          f"top 3 {_pct(k.get('top3_share'))}  ·  HHI {k['hhi']:.2f}"
                          if k.get("hhi") is not None else "no in-game scan of this auction house")
-        self.book.set_rows(a.book)
-        self.survival.set_rows(a.survival)
+        self.book.set_rows(a.book, context=key)
+        self.survival.set_rows(a.survival, context=key)
         self._fill_flip(k)
 
         self._fill_patterns(a.patterns)
-        self.houses.set_rows([dict(m, name=f"{m['name']} auction house") for m in a.markets])
+        self.houses.set_rows([dict(m, name=f"{m['name']} auction house") for m in a.markets],
+                             context=key)
         self.houses.select(lambda r: r.get("market") == a.market)
 
         c = self.quality_cards
@@ -400,7 +401,7 @@ class AnalysisTab(QWidget):
         else:
             self.results_text.setText("No mailbox results for this item yet (the addon records"
                                       " them when you open the mailbox).")
-        self.results.set_rows(a.results)
+        self.results.set_rows(a.results, context=key)
 
     def _fill_flip(self, k: dict) -> None:
         c = self.flip_cards

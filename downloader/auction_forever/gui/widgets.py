@@ -318,6 +318,7 @@ class DataTable(QWidget):
         self.server_sort = server_sort
         self.row_menu = row_menu  # row -> [(text, callable)]
         self.model = TableModel(cols)
+        self._context: object = None   # what the rows shown mean (set_rows)
         self.view = QTableView()
         self.view.setModel(self.model)
         self.view.setSelectionBehavior(QAbstractItemView.SelectRows)
@@ -544,17 +545,32 @@ class DataTable(QWidget):
         return self._sort
 
     # -- rows ---------------------------------------------------------------
-    def set_rows(self, rows: list[dict], keep: str | None = None) -> None:
+    def set_rows(self, rows: list[dict], keep: str | None = None,
+                 context: object = None) -> None:
         """Show `rows`. A refresh keeps what the player was doing (UX-015): the
-        current and selected rows, the ticks of "check" columns, the scroll
-        position and the sort. A row is the same row when its identity is the
-        same (row_identity; keep: a key whose value alone identifies a row).
-        A row that is gone, or whose identity is not unique, is not guessed:
-        the selection is left without it."""
-        state = self._capture(keep)
+        selected rows, the ticks of "check" columns, the scroll position and
+        the sort. A row is the same row when its identity is the same
+        (row_identity; keep: a key whose value alone identifies a row).
+
+        context: what the rows mean (the market, the house, the character, the
+        filters of the page...). The selection and the ticks are kept only
+        when the caller passes the same context as the last time: a selection
+        never crosses a change of market or filter, where the "same" row is
+        another market's row ("Add selected" would act on a row the player
+        never chose). Without a context nothing is kept but, as before N-04,
+        the current row of a `keep=` table.
+
+        A row that is gone, or whose identity is not unique (before or after
+        the refresh), is not guessed: the selection is left without it."""
+        same = context is not None and self._context is not None and context == self._context
+        old = self.current()
+        state = self._capture(keep) if same else None
+        self._context = context
         self.model.set_rows(rows)
         if state is not None:
             self._restore(state, keep)
+        elif context is None and keep and old is not None:
+            self.select(lambda r: r.get(keep) == old.get(keep))   # as before N-04
         self._show_empty()
 
     # -- what a refresh keeps (UX-015) ----------------------------------------
@@ -570,17 +586,24 @@ class DataTable(QWidget):
         rows = self.model.rows
         if not rows:
             return None
-        ident = lambda r: self._identity(r, keep)   # noqa: E731
-        current = self.current()
+        idents = [self._identity(r, keep) for r in rows]
+        seen: dict = {}
+        for key in idents:
+            if key is not None:
+                seen[key] = seen.get(key, 0) + 1
+        # an identity two rows shared before the refresh names neither of them
+        unique = [key if key is not None and seen[key] == 1 else None for key in idents]
+        current = self.view.currentIndex().row() if self.view.currentIndex().isValid() else -1
         top = self.view.rowAt(0)
-        selected = sorted({i.row() for i in self.view.selectionModel().selectedRows()})
-        checks = {c.key: {ident(r) for r in rows if r.get(c.key)}
+        selected = sorted({i.row() for i in self.view.selectionModel().selectedRows()
+                           if i.row() < len(rows)})
+        checks = {c.key: {unique[i] for i, r in enumerate(rows) if r.get(c.key)}
                   for c in self.cols if c.kind == "check"}
-        return {"current": ident(current) if current is not None else None,
+        return {"current": unique[current] if current in selected else None,
                 "column": max(0, self.view.currentIndex().column()),
-                "selected": [ident(rows[i]) for i in selected if i < len(rows)],
+                "selected": [unique[i] for i in selected],
                 "checks": {k: v - {None} for k, v in checks.items() if v - {None}},
-                "top": ident(rows[top]) if 0 <= top < len(rows) else None,
+                "top": unique[top] if 0 <= top < len(rows) else None,
                 "at_start": self.view.verticalScrollBar().value() == 0,
                 "horizontal": self.view.horizontalScrollBar().value()}
 
@@ -611,7 +634,10 @@ class DataTable(QWidget):
             self.model.dataChanged.emit(self.model.index(0, 0),
                                         self.model.index(len(rows) - 1, len(self.cols) - 1))
             self.model.checked_changed.emit()
+        # Exactly the rows that were selected (never one the player deselected):
+        # the current row is put back only when it was one of them.
         selection = self.view.selectionModel()
+        selection.clearSelection()
         current = find(state["current"])
         if current is not None:
             selection.setCurrentIndex(self.model.index(current, state["column"]),
@@ -622,9 +648,6 @@ class DataTable(QWidget):
             for i in chosen:
                 picked.select(self.model.index(i, 0), self.model.index(i, len(self.cols) - 1))
             selection.select(picked, QItemSelectionModel.ClearAndSelect)
-        elif current is not None:
-            selection.select(self.model.index(current, 0),
-                             QItemSelectionModel.ClearAndSelect | QItemSelectionModel.Rows)
         # The scroll position: the row that was at the top stays at the top;
         # when it is gone (a filter), the current row is shown; else the start.
         top = None if state["at_start"] else find(state["top"])
