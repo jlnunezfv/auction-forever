@@ -235,6 +235,87 @@ def test_the_installation_started_from_is_never_the_preview_folder(inst, monkeyp
     assert tree_state(inst.outside) == before
 
 
+def test_sqlite_target_reads_uris_as_sqlite_does():
+    """Review 2 P2-1: the path ends at the first "?" or "#"; %HH is decoded in the
+    path and the query; memory only when every mode= is memory."""
+    t = preview._sqlite_target
+    assert t("file:/out/x.db#?mode=memory") == "/out/x.db"
+    assert t("file:/out/x.db?mode=rwc#frag") == "/out/x.db"
+    assert t("file:/out/x%23y.db?mode=ro") == "/out/x#y.db"
+    assert t("file:/out/x%3Fy.db") == "/out/x?y.db"
+    assert t("file:/out/x.db?mode=%6Demory") is None          # SQLite decodes it: memory
+    assert t("file:/out/x.db?%6Dode=memory") is None
+    assert t("file:/out/x.db?mode=memory&mode=rwc") == "/out/x.db"
+    assert t("file:/out/x.db?mode=rwc&mode=memory") == "/out/x.db"   # fail safe
+    assert t("file::memory:?cache=shared") is None
+    assert t(":memory:") is None
+
+
+def test_a_root_with_hash_question_mark_or_percent_is_refused(inst):
+    """Review 2 P2-1: hand-built URIs (f"file:{path}?mode=ro") would open another
+    file for such a root."""
+    for name in ("AF copy #2", "AF copy 100%", "AF copy ?"):
+        if os.name == "nt" and "?" in name:
+            continue                       # not a valid Windows file name
+        odd = inst.tmp / name
+        shutil.copytree(inst.copy, odd)
+        problem = preview.root_problem(odd)
+        assert "has" in problem and "in its path" in problem, name
+        with pytest.raises(preview.PreviewError):
+            preview.activate(odd)
+        assert not preview.active()
+
+
+def test_preview_tmp_that_is_a_link_is_refused(inst, monkeypatch, tmp_path):
+    """Review 2 P3-3: SQLite's own temp files go to SQLITE_TMPDIR unseen by the hook."""
+    monkeypatch.chdir(inst.tmp)
+    (inst.copy / preview.TMP_NAME).symlink_to(inst.outside, target_is_directory=True)
+    before = os.environ.get("SQLITE_TMPDIR")
+    try:
+        with pytest.raises(preview.PreviewError, match="link"):
+            preview.activate(inst.copy, clean_tmp=True)
+        assert not preview.active() and os.environ.get("SQLITE_TMPDIR") == before
+        (inst.copy / preview.TMP_NAME).unlink()
+        (inst.copy / preview.TMP_NAME).write_text("not a folder")
+        with pytest.raises(preview.PreviewError):
+            preview.activate(inst.copy)
+        assert not preview.active()
+    finally:
+        if preview.active():
+            preview._deactivate_for_tests()
+
+
+def test_a_frozen_exe_outside_the_copy_does_not_take_the_variable(inst, monkeypatch):
+    """Economic review P3-1: the real AuctionForever.exe started by a program that
+    inherited the variable (Explorer opened from preview) must not run on the copy."""
+    monkeypatch.chdir(inst.tmp)
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "executable", str(inst.real_app / "AuctionForever.exe"))
+    monkeypatch.setenv(preview.ENV, str(inst.copy))
+    try:
+        with pytest.raises(SystemExit, match="refusing to run.*not in"):
+            preview.activate_from_env()
+        assert not preview.active()
+    finally:
+        if preview.active():
+            preview._deactivate_for_tests()
+    # the copy's own exe (a JobProcess child, a restart) still activates
+    monkeypatch.setattr(sys, "executable", str(inst.copy / "AuctionForever.exe"))
+    try:
+        preview.activate_from_env()
+        assert preview.active()
+    finally:
+        preview._deactivate_for_tests()
+    # not frozen (python -m auction_forever): unchanged
+    monkeypatch.setattr(sys, "frozen", False)
+    monkeypatch.setattr(sys, "executable", str(inst.real_app / "python.exe"))
+    try:
+        preview.activate_from_env()
+        assert preview.active()
+    finally:
+        preview._deactivate_for_tests()
+
+
 def test_preview_tmp_is_emptied_at_the_start_only(inst, monkeypatch):
     """Review P3-10: <copy>/preview-tmp is emptied when the app starts in
     preview, not when a child process (which shares it) activates."""
@@ -389,6 +470,19 @@ def _cases(o: Path, sv: Path, copy: Path):
         ("sqlite3 ATTACH read-only", lambda: sqlite3.connect(
             f"file:{copy / 'in4.db'}", uri=True).execute(
             "ATTACH DATABASE ? AS r", (f"file:{o / 'ro.db'}?mode=ro",))),
+        # review 2 P2-1: SQLite ends the path at "#" too; the fragment hid the file
+        ("sqlite3 connect uri fragment", lambda: sqlite3.connect(
+            f"file:{o}/fragdb.db#?mode=memory", uri=True).execute("CREATE TABLE t(a)")),
+        ("sqlite3 ATTACH literal fragment", lambda: sqlite3.connect(
+            f"file:{copy / 'in7.db'}", uri=True).execute(
+            f"ATTACH DATABASE 'file:{o}/a1.db#?mode=memory' AS z")),
+        ("sqlite3 ATTACH ? fragment", lambda: sqlite3.connect(
+            f"file:{copy / 'in8.db'}", uri=True).execute(
+            "ATTACH DATABASE ? AS z", (f"file:{o}/a2.db#?mode=memory",))),
+        ("sqlite3 connect percent-encoded #", lambda: sqlite3.connect(
+            f"file:{o}/p%23q.db?mode=rwc", uri=True)),
+        ("sqlite3 connect memory then rwc", lambda: sqlite3.connect(
+            f"file:{o}/mm.db?mode=memory&mode=rwc", uri=True)),
         # review P3-7 / P3-9: a raw cursor skips the statement check; the
         # authorizer alone refuses (these fail without set_authorizer)
         ("raw cursor ATTACH ?", lambda: sqlite3.Cursor(sqlite3.connect(copy / "in5.db")).execute(

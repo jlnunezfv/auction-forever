@@ -256,17 +256,24 @@ def _sqlite_target(database) -> str | None:
     if name in ("", ":memory:"):
         return None
     if name.startswith("file:"):
-        rest, _sep, query = name[5:].partition("?")
-        params = dict(p.partition("=")[::2] for p in query.split("&") if p)
-        if params.get("mode") == "memory" or rest == ":memory:":
+        from urllib.parse import unquote
+        # SQLite ends the path at the first "?" OR "#" and ignores the fragment, so
+        # the fragment is cut first: "file:/out/x.db#?mode=memory" names /out/x.db
+        # (review 2 of N-05, P2-1). Then %HH escapes are decoded in the path and in
+        # the query (names and values), as SQLite does, after the split.
+        body = name[5:].split("#", 1)[0]
+        rest, _sep, query = body.partition("?")
+        modes = [unquote(v) for k, v in (p.partition("=")[::2] for p in query.split("&") if p)
+                 if unquote(k) == "mode"]
+        rest = unquote(rest)
+        # memory only when every mode= says so (a repeated mode: either may win)
+        if (modes and all(m == "memory" for m in modes)) or rest == ":memory:":
             return None
         if rest.startswith("///"):
             rest = rest[2:]
         elif rest.startswith("//"):
             rest = rest[2:].partition("/")[2]
             rest = "/" + rest
-        from urllib.parse import unquote
-        rest = unquote(rest)
         if os.name == "nt" and re.match(r"^/[A-Za-z]:", rest):
             rest = rest[1:]
         return rest or None
@@ -551,6 +558,12 @@ def root_problem(folder) -> str:
                 " other reparse point. Use a plain folder, e.g. D:\\AF-prueba-ux.")
     if os.path.dirname(real) == real:
         return f"The preview folder cannot be a whole drive ({real})."
+    odd = sorted({c for c in real if c in "#?%"})
+    if odd:
+        # SQLite URIs built by hand (f"file:{path}?mode=ro") end the path at "#" or
+        # "?" and decode "%": a root holding them would open another file
+        return (f"The preview folder {real} has {' '.join(odd)} in its path. Use a folder"
+                " whose path has no #, ? or % (e.g. D:\\AF-prueba-ux).")
     home = _norm(os.path.expanduser("~"))
     if _under(home, _norm(real)):
         return (f"The preview folder cannot be your home folder or a folder that contains it"
@@ -695,11 +708,21 @@ def activate(folder, clean_tmp: bool = False) -> Path:
         if _norm(real) != _root:
             raise PreviewError(f"Preview is already on for {_root_shown}.")
         return Path(real)
+    tmp = os.path.join(real, TMP_NAME)
+    try:
+        tmp_st: os.stat_result | None = os.lstat(tmp)
+    except OSError:
+        tmp_st = None
+    if tmp_st is not None and (_is_reparse(tmp_st) or not stat.S_ISDIR(tmp_st.st_mode)
+                               or not is_inside(tmp, _norm(real))):
+        # SQLite's own temporary files go to SQLITE_TMPDIR without an audit event
+        # (review 2 of N-05, P3-3)
+        raise PreviewError(f"{tmp} is a link, junction or other reparse point (or not a"
+                           " folder). Delete it in the copy; the app creates it again.")
     _saved_env.clear()
     _saved_env.update({k: os.environ.get(k) for k in (ENV,) + _TMP_VARS})
     _saved_cwd[:] = [os.getcwd()]
     os.environ[ENV] = real        # before the hook: children and restarts inherit it
-    tmp = os.path.join(real, TMP_NAME)
     for name in _TMP_VARS:
         os.environ[name] = tmp
     _root, _root_shown = _norm(real), real
@@ -721,9 +744,29 @@ def activate_from_env() -> None:
     value = os.environ.get(ENV)
     if value and _root is None:
         try:
+            frozen_outside_problem(value)
             activate(value)
         except (PreviewError, OSError) as exc:
             raise SystemExit(f"Auction Forever preview: refusing to run: {exc}") from exc
+
+
+def frozen_outside_problem(value: str) -> None:
+    """A frozen exe (AuctionForever.exe) that is not in the preview copy must not
+    take the variable over: it is the real installation started by a program
+    that inherited the variable (e.g. Explorer opened from preview), and would
+    silently work on the copy (economic review of N-05, P3-1). PreviewError."""
+    if not getattr(sys, "frozen", False):
+        return
+    exe_dir = os.path.dirname(os.path.abspath(sys.executable))
+    try:
+        top = _norm(os.path.realpath(os.path.abspath(_fspath(value))))
+    except (OSError, ValueError, TypeError):
+        raise PreviewError(f"{ENV}={value!r} is not a usable path.") from None
+    if not is_inside(exe_dir, top):
+        raise PreviewError(
+            f"{ENV} names the copy {value}, but this program ({sys.executable}) is not in"
+            " that copy. It was probably started by a program opened from preview; start"
+            " it again normally (or start the copy's own AuctionForever.exe).")
 
 
 def _deactivate_for_tests() -> None:
