@@ -5,13 +5,19 @@
   only the content scrolls, vertically. No horizontal scrolling.
 * Typing a word to confirm is only for irreversible actions (``type_to_confirm``).
 * The action button names the action ("Clear 12 items"); it is never "OK".
+* A word wider than the dialog (a SavedVariables path, a long item name) is
+  wrapped too: break opportunities (zero-width spaces) are added inside long
+  tokens for display only; copying the text gives it back without them.
 """
 
 from __future__ import annotations
 
+import re
+
 from PySide6.QtCore import QRect, QSize, Qt
-from PySide6.QtWidgets import (QDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton,
-                               QScrollArea, QSizePolicy, QVBoxLayout, QWidget)
+from PySide6.QtGui import QGuiApplication, QKeySequence
+from PySide6.QtWidgets import (QDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QMenu,
+                               QPushButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget)
 
 from .style import Themed, qss
 
@@ -19,6 +25,78 @@ from .style import Themed, qss
 # in logical px: the dialog's own size is the available area minus this.
 FRAME_W, FRAME_H = 16, 40
 SMALLEST_AVAILABLE = QSize(853, 432)   # plan §3.2: the smallest approved space
+
+ZWSP = "\u200b"
+LONG_TOKEN = 24      # tokens longer than this get break opportunities
+_BREAK_AFTER = set("\\/_.-:,;=&?")
+_TOKEN = re.compile(r"\S+")
+
+
+def breakable(text: str, every: int = 16) -> str:
+    """``text`` with zero-width spaces inside tokens longer than LONG_TOKEN: after
+    path and name separators, and at least every ``every`` characters, so word
+    wrap can break any token. Ordinary words are left as they are."""
+    def split(m: re.Match) -> str:
+        token = m.group(0)
+        if len(token) <= LONG_TOKEN:
+            return token
+        out, run = [], 0
+        for ch in token:
+            if run >= every:
+                out.append(ZWSP)
+                run = 0
+            out.append(ch)
+            run += 1
+            if ch in _BREAK_AFTER:
+                out.append(ZWSP)
+                run = 0
+        return "".join(out).rstrip(ZWSP)
+    return _TOKEN.sub(split, text)
+
+
+class WrapLabel(QLabel):
+    """A word-wrapped label that also wraps long unbroken tokens. ``text()`` shows the
+    break opportunities; ``plain_text`` and copying (Ctrl+C, context menu) do not."""
+
+    def __init__(self, text: str = "", objectName: str = "",  # noqa: N803 - Qt style
+                 selectable: bool = False):
+        super().__init__(objectName=objectName)
+        self.setWordWrap(True)
+        self.setTextFormat(Qt.PlainText)
+        if selectable:
+            self.setTextInteractionFlags(Qt.TextSelectableByMouse)
+            self.setContextMenuPolicy(Qt.DefaultContextMenu)
+        self.set_plain_text(text)
+
+    def set_plain_text(self, text: str) -> None:
+        self.plain_text = text
+        self.setText(breakable(text))
+        self.setAccessibleName(text)
+
+    def copy_selection(self) -> None:
+        # QLabel gives line breaks as U+2029 (paragraph separator)
+        text = self.selectedText().replace(ZWSP, "").replace("\u2029", "\n")
+        if text:
+            QGuiApplication.clipboard().setText(text)
+
+    def keyPressEvent(self, event) -> None:  # noqa: N802 - Qt name
+        if event.matches(QKeySequence.Copy) and self.hasSelectedText():
+            self.copy_selection()
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+    def contextMenuEvent(self, event) -> None:  # noqa: N802 - Qt name
+        if not self.textInteractionFlags() & Qt.TextSelectableByMouse:
+            super().contextMenuEvent(event)
+            return
+        menu = QMenu(self)
+        copy = menu.addAction("Copy")
+        copy.setEnabled(self.hasSelectedText())
+        copy.triggered.connect(self.copy_selection)
+        select_all = menu.addAction("Select all")
+        select_all.triggered.connect(lambda: self.setSelection(0, len(self.text())))
+        menu.exec(event.globalPos())
 
 
 class ConfirmDialog(Themed, QDialog):
@@ -41,16 +119,12 @@ class ConfirmDialog(Themed, QDialog):
         self.body = QWidget(objectName="ConfirmBody")
         body = QVBoxLayout(self.body)
         body.setContentsMargins(0, 0, 0, 0)
-        self.heading = QLabel(title, objectName="ConfirmTitle")
-        self.heading.setWordWrap(True)
-        self.consequence = QLabel(consequence, objectName="ConfirmConsequence")
-        self.consequence.setWordWrap(True)
+        self.heading = WrapLabel(title, objectName="ConfirmTitle")
+        self.consequence = WrapLabel(consequence, objectName="ConfirmConsequence")
         body.addWidget(self.heading)
         body.addWidget(self.consequence)
         if details:
-            self.details = QLabel(details, objectName="ConfirmDetails")
-            self.details.setWordWrap(True)
-            self.details.setTextInteractionFlags(Qt.TextSelectableByMouse)
+            self.details = WrapLabel(details, objectName="ConfirmDetails", selectable=True)
             body.addWidget(self.details)
         if content is not None:
             body.addWidget(content)

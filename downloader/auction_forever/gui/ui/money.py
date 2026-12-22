@@ -46,7 +46,8 @@ class GoldParse:
 
 def parse_gold(raw) -> GoldParse:
     """What the player typed -> copper, or the reason it is refused."""
-    r0 = "" if raw is None else str(raw).strip()
+    # like the prototype's trim(): also a BOM or no-break space from a paste
+    r0 = "" if raw is None else str(raw).strip(" \t\n\r\v\f\ufeff\u00a0")
     t = r0.replace(",", ".", 1)
     if t == "":
         return GoldParse(False, error=ERR_EMPTY)
@@ -71,7 +72,10 @@ def parse_gold(raw) -> GoldParse:
 
 
 def gold_text(copper: int) -> str:
-    """Copper -> the text the field shows for it ("2.5" for 2g 50s)."""
+    """Copper -> the text the field shows for it ("2.5" for 2g 50s). Amounts are
+    never negative: a negative one is a bug of the caller (ValueError)."""
+    if int(copper) < 0:
+        raise ValueError(f"a gold amount cannot be negative: {copper!r}")
     whole, rest = divmod(int(copper), COPPER_PER_GOLD)
     return str(whole) if not rest else f"{whole}.{rest:04d}".rstrip("0")
 
@@ -86,12 +90,14 @@ class MoneyField(Themed, QWidget):
     changed = Signal(object)
 
     def __init__(self, before: int | None = None, parent: QWidget | None = None,
-                 unit_text: str = ""):
+                 unit_text: str = "", name: str = ""):
         super().__init__(parent)
         self.setObjectName("MoneyField")
         self._before = before
         self.unit_text = unit_text
-        self.edit = QLineEdit(objectName="MoneyInput")
+        # ``name`` gives the input a name of its own ("MoneyInput_cap"); DraftGuard keys
+        # fields by their path, so two unnamed MoneyFields in one form never mix anyway
+        self.edit = QLineEdit(objectName=f"MoneyInput_{name}" if name else "MoneyInput")
         self.edit.setPlaceholderText("Gold, e.g. 2.5")
         self.error = QLabel("", objectName="MoneyError")
         self.error.setWordWrap(True)
