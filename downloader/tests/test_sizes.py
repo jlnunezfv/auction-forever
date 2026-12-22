@@ -30,7 +30,7 @@ from PySide6.QtWidgets import (QAbstractButton, QApplication, QDialog,  # noqa: 
                                QPushButton, QScrollArea, QStackedWidget, QTabBar,
                                QVBoxLayout, QWidget)
 
-from auction_forever.gui import fit, host, nav  # noqa: E402
+from auction_forever.gui import fit, host, nav, shell  # noqa: E402
 from auction_forever.gui.main_window import MainWindow  # noqa: E402
 from test_shell import build, dispose, settled  # noqa: E402
 
@@ -143,6 +143,15 @@ def test_top_bar_sync_chip_keeps_its_whole_text_at_the_nine_sizes(window):
     # the widest space: every signal and the long text of the switch are back
     assert window.signal_data.isVisible() and window.signal_ingame.isVisible()
     assert window.shell_switch.text() == host.SWITCH_TEXT[host.CLASSIC]
+    assert window.search.minimumWidth() == shell.SEARCH_MIN
+    # wider texts (other fonts, as on the Linux CI runner): the search box narrows
+    # last, the switch stays (the classic interface one click away)
+    chip.setMinimumWidth(chip.sizeHint().width() + 60)
+    want = at_size(window, SIZES["1280x720@150"])
+    assert window.top_bar.layout().minimumSize().width() <= want[0]
+    assert shell.SEARCH_MIN_NARROW <= window.search.minimumWidth() < shell.SEARCH_MIN
+    assert window.shell_switch.isVisible() and not window.signal_data.isVisible()
+    assert chip.width() >= chip.sizeHint().width()
 
 
 def test_every_page_is_in_a_vertical_scroll_area(window):

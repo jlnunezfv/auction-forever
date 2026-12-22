@@ -76,6 +76,10 @@ from .ui.style import Themed, qss
 # below RAIL_BELOW and an overlay opened with ☰ below OVERLAY_BELOW.
 RAIL_BELOW = 1440
 OVERLAY_BELOW = 960
+# The search box of the top bar: its minimum width, and how far it narrows when
+# the top bar does not fit otherwise (_fit_top_bar).
+SEARCH_MIN = 150
+SEARCH_MIN_NARROW = 80
 SIDEBAR_WIDTH = 200
 RAIL_WIDTH = 60
 
@@ -341,7 +345,7 @@ class ShellWindow(MainWindow):
         self.market.currentIndexChanged.connect(self._market_picked)
         self.search = QLineEdit(placeholderText="Search items   (Ctrl+K)")
         self.search.setClearButtonEnabled(True)
-        self.search.setMinimumWidth(150)
+        self.search.setMinimumWidth(SEARCH_MIN)
         self.search.setMaximumWidth(420)
         self.completer = QCompleter(self)
         self.completer.setCompletionMode(QCompleter.UnfilteredPopupCompletion)
@@ -1319,7 +1323,9 @@ class ShellWindow(MainWindow):
         and further while the top bar does not fit, so the sync chip (N-12) keeps
         its whole text (plan 25 §3.4: the same text as Data › Status): the in-game
         signal goes, then the switch's text is shortened, then the data age goes
-        (both are in Data › Status, one click on the chip)."""
+        (both are in Data › Status, one click on the chip), then the search box
+        narrows (down to SEARCH_MIN_NARROW; its placeholder is elided). The
+        switch itself stays: the classic interface is one click away (plan §0)."""
         if not hasattr(self, "signal_sync") or not self.isVisible():
             return     # still being built, or not shown (its resizeEvent comes at show)
         narrow = self.width() < OVERLAY_BELOW
@@ -1327,13 +1333,20 @@ class ShellWindow(MainWindow):
         self.shell_switch.setText("Classic layout" if narrow
                                   else host.SWITCH_TEXT[host.CLASSIC])
         self.signal_data.setVisible(True)
+        self.search.setMinimumWidth(SEARCH_MIN)
         layout = self.top_bar.layout()
+
+        def over() -> int:
+            layout.invalidate()
+            return layout.minimumSize().width() - self.width()
+
         steps = (lambda: self.signal_ingame.setVisible(False),
                  lambda: self.shell_switch.setText("Classic layout"),
-                 lambda: self.signal_data.setVisible(False))
+                 lambda: self.signal_data.setVisible(False),
+                 lambda: self.search.setMinimumWidth(
+                     max(SEARCH_MIN_NARROW, SEARCH_MIN - over())))
         for step in steps:
-            layout.invalidate()
-            if layout.minimumSize().width() <= self.width():
+            if over() <= 0:
                 break
             step()
 
