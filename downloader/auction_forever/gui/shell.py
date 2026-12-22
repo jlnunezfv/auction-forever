@@ -34,6 +34,13 @@ What only this window shows:
   their buttons visible, the first window takes 90 % of the available space
   and a saved geometry that does not fit is moved inside.
 
+The keys (N-11) come from gui/shortcuts.py: the New / Classic scheme (a
+preference switched in Help › Shortcuts or Settings › Preferences, without a
+restart), the "What moved" card shown until it is closed, the hint after a
+key whose meaning changed, F1 = Help for the page shown, Ctrl+/ = Help ›
+Shortcuts, Ctrl+Tab between sub pages, Esc and Ctrl+Q (asks while a task
+runs). The classic window keeps its own keys.
+
 No economic logic lives here: the market chip only opens Settings at
 "Auction house shown now" (what the pages show; it does not write your own
 auction house), and nothing here exports, queues or changes a
@@ -42,16 +49,20 @@ list, a budget or the automatic-flip lock.
 
 from __future__ import annotations
 
+import html
 import time
 
-from PySide6.QtCore import QEvent, QRect, QStringListModel, Qt
+from PySide6.QtCore import QEvent, QRect, QStringListModel, Qt, QTimer
 from PySide6.QtGui import QKeySequence, QShortcut
-from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QCompleter, QFrame, QGridLayout, QHBoxLayout,
-                               QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu,
-                               QPushButton, QTabBar, QToolButton, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QButtonGroup, QCheckBox,
+                               QComboBox, QCompleter, QFrame, QGridLayout, QHBoxLayout, QLabel,
+                               QLineEdit, QListWidget, QListWidgetItem, QMenu, QMessageBox,
+                               QPlainTextEdit, QPushButton, QRadioButton, QTabBar,
+                               QTabWidget, QTextEdit, QToolButton, QVBoxLayout, QWidget)
 
 from .. import __version__
 from . import fit, host, nav
+from . import shortcuts as sc
 from .main_window import MainWindow
 from .syncbuttons import SyncButton
 from .ui.notice import Notice
@@ -105,18 +116,8 @@ WHOLE_PAGE_TITLES = {"settings": "Settings"}
 WORKFLOW_SECTIONS = (("basics", "Data and markets"), ("timing", "When the numbers are updated"),
                      ("listsync", "Your lists reach the addon"),
                      ("dataage", "How old the prices sent to the addon are"))
-SHORTCUT_ROWS = (
-    ("Ctrl+1 … Ctrl+8", "Today, Sell, Buy, Craft, Results, Market, Data, Settings"),
-    ("F1", "Help › Formulas & methodology"),
-    ("Ctrl+/", "This list (Help › Shortcuts)"),
-    ("Ctrl+F, Ctrl+K", "Search an item"),
-    ("Alt+Left / Alt+Right", "Back / forward"),
-    ("F5", "Read the data again"),
-    ("Ctrl+D", "Download now"),
-    ("Ctrl+E", "Export the table of the page (Excel / CSV)"),
-    ("Ctrl+L", "Switch light / dark theme"),
-    ("Ctrl+Q", "Quit"),
-)
+QUIT_RUNNING = ("Still running: {tasks}.\n\nQuit anyway? A task stopped half way saves"
+                " nothing; it starts again the next time.")
 
 STYLE = """
 #ShellTopBar {{ background: {bg_surface}; border-bottom: 1px solid {border}; }}
@@ -127,6 +128,8 @@ QToolButton#ShellSignal {{ color: {text_muted}; }}
 #HostBar {{ background: {bg_surface}; border-bottom: 1px solid {border}; }}
 #ShellPanel {{ background: {bg_surface}; border: 1px solid {border}; border-radius: {r_md}px; }}
 #ShellPanel QLabel {{ color: {text}; }}
+#ShellToast {{ background: {bg_surface_alt}; border: 1px solid {border_strong};
+              border-radius: {r_md}px; }}
 """
 RAIL_LIST = ("QListWidget::item {{ padding: 9px 0px; margin: 1px 6px;"
              " border-radius: {r_control}px; }}")
@@ -159,6 +162,22 @@ def host_anchor(host_: nav.Host) -> str:
     return nav.anchor(host_.tabs[0]) if host_.tabs else ""
 
 
+def editing_field(widget: QWidget | None) -> QWidget | None:
+    """The text field / spin box being typed in (Esc belongs to it), or None.
+    A read-only field, a plain combo box or any other widget: None."""
+    if isinstance(widget, QLineEdit) and not widget.isReadOnly():
+        # an editable combo box's line edit: the combo box itself
+        parent = widget.parentWidget()
+        return parent if isinstance(parent, (QComboBox, QAbstractSpinBox)) else widget
+    if isinstance(widget, QAbstractSpinBox) and not widget.isReadOnly():
+        return widget
+    if isinstance(widget, QComboBox) and widget.isEditable():
+        return widget
+    if isinstance(widget, (QTextEdit, QPlainTextEdit)) and not widget.isReadOnly():
+        return widget
+    return None
+
+
 class ShellWindow(MainWindow):
     """The new interface (host.WindowHost)."""
 
@@ -177,6 +196,12 @@ class ShellWindow(MainWindow):
         self.panels: dict[str, QWidget] = {}
         # (available space, frame) used instead of the screen's (tools/ui_matrix.py)
         self.area_override: tuple[QRect, tuple[int, int]] | None = None
+        # N-11: the shortcut scheme (gui/shortcuts.py) and its QShortcut objects.
+        self.scheme, retired = sc.retire(shared.prefs[sc.SCHEME_PREF])
+        self._keys: dict[str, QShortcut] = {}
+        self._dest_keys: list[QShortcut] = []
+        self.scheme_radios: list[dict[str, QRadioButton]] = []
+        self.help_anchor_shown: str | None = None
         super().__init__(shared)
         self.setWindowTitle(f"Auction Forever {__version__} · new layout")
         self._apply_d04()
@@ -188,6 +213,7 @@ class ShellWindow(MainWindow):
         if app is not None:
             app.installEventFilter(self.dialog_fitter)
         self._update_side_mode()
+        self._start_shortcut_transition(retired)
 
     # -- building (hooks of MainWindow) -------------------------------------------------
     def _build_central(self) -> QWidget:
@@ -230,6 +256,14 @@ class ShellWindow(MainWindow):
         self.hostbar_holder.installEventFilter(self)
         self.hostbar_holder.hide()
         right.addWidget(self.hostbar_holder)
+        # N-11: the "What moved" card (once) and the hint after a key that changed.
+        notes = QVBoxLayout()
+        notes.setContentsMargins(16, 6, 16, 0)
+        self.what_moved = self._what_moved_card()
+        notes.addWidget(self.what_moved)
+        self.toast = self._toast()
+        notes.addWidget(self.toast)
+        right.addLayout(notes)
         # The band and the provisional panels of the route shown.
         self.panel_area = QWidget()
         panel_layout = QVBoxLayout(self.panel_area)
@@ -410,6 +444,7 @@ class ShellWindow(MainWindow):
         self.dev_check.setChecked(self.dev_tools)
         self.dev_check.toggled.connect(self.set_dev_tools)
         grid.addWidget(self.dev_check, 1, 0, 1, 2)
+        grid.addWidget(self._scheme_selector("<b>Keyboard</b>:"), 2, 0, 1, 2)
         grid.setColumnStretch(0, 1)
         prefs_panel.hide()
         panels["settings/preferences"] = prefs_panel
@@ -423,11 +458,7 @@ class ShellWindow(MainWindow):
         panels["help/workflow"] = panel(
             "<b>Game and app workflow</b> (provisional until N-34): the sections of Formulas &"
             f" methodology that explain it: {links}.")
-        rows = "".join(f"<tr><td><b>{k}</b>&nbsp;&nbsp;</td><td>{t}</td></tr>"
-                       for k, t in SHORTCUT_ROWS)
-        panels["help/shortcuts"] = panel(
-            "<b>Keyboard shortcuts of the new layout</b> (the classic window keeps its own;"
-            f" the full table comes with N-11)<table cellpadding='1'>{rows}</table>")
+        panels["help/shortcuts"] = self._shortcuts_panel()
         panels["help/releases"] = panel(
             f"<b>Release notes</b> are not in the app yet (N-34). This is version {__version__};"
             " the formulas below are those of this version.")
@@ -446,27 +477,295 @@ class ShellWindow(MainWindow):
                 or nav.migrate_page_pref(prefs["page"], self.dev_tools) or "today/today")
 
     def _shortcuts(self) -> None:
-        def key(seq, fn):
-            QShortcut(QKeySequence(seq), self, activated=fn)
+        """The keys of gui/shortcuts.py: COMMON, then the scheme's destinations."""
+        handlers = {
+            "help_for_page": self.help_for_page, "shortcuts": self.show_shortcuts,
+            "search": self._focus_search, "back": self.back, "forward": self.forward,
+            "next_sub": lambda: self.step_sub(1), "prev_sub": lambda: self.step_sub(-1),
+            "escape": self.escape, "refresh": self.refresh_all,
+            "download": self._download_clicked, "export_table": self.export_current,
+            "theme": lambda: self.shared.action("toggle_theme"), "quit": self.quit_asked,
+        }
+        for c in sc.COMMON:
+            shortcut = QShortcut(QKeySequence(c.key), self, activated=handlers[c.action])
+            if c.action == "shortcuts":
+                # Ctrl+/ and its alternatives may all match one press on a
+                # layout where "/" needs Shift: they do the same, so an
+                # ambiguous match still opens the list.
+                shortcut.activatedAmbiguously.connect(handlers[c.action])
+            self._keys[c.key] = shortcut
+        self._register_destinations()
 
-        def find():
-            self.search.setFocus()
-            self.search.selectAll()
+    def _register_destinations(self) -> None:
+        """(Re)make the destination keys of the scheme, without a restart."""
+        for shortcut in self._dest_keys:
+            self._keys.pop(shortcut.key().toString(), None)
+            shortcut.setEnabled(False)
+            shortcut.setParent(None)
+            shortcut.deleteLater()
+        self._dest_keys = []
+        for dest, seq in sc.SHORTCUT_MAP[self.scheme].items():
+            shortcut = QShortcut(QKeySequence(seq), self,
+                                 activated=lambda d=dest, k=seq: self.destination_key(d, k))
+            self._dest_keys.append(shortcut)
+            self._keys[seq] = shortcut
+        self._fill_sidebar_tips()
 
-        key("Ctrl+F", find)
-        key("Ctrl+K", find)
-        key("F5", self.refresh_all)
-        key("Ctrl+D", self._download_clicked)
-        key("Ctrl+E", self.export_current)
-        key("Alt+Left", self.back)
-        key("Alt+Right", self.forward)
-        key("Ctrl+L", lambda: self.shared.action("toggle_theme"))
-        key("F1", lambda: self.go("help/formulas"))
-        key("Ctrl+/", self.show_shortcuts)
-        key("Ctrl+Q", lambda: self.shared.action("quit"))
-        for dest in nav.NEW:
-            if dest.shortcut.startswith("Ctrl+"):
-                key(dest.shortcut, lambda d=dest.key: self.go(self.last_sub.get(d, d)))
+    def _focus_search(self) -> None:
+        self.search.setFocus()
+        self.search.selectAll()
+
+    # -- N-11: shortcut actions ---------------------------------------------------------
+    def destination_key(self, dest: str, key: str) -> None:
+        """A destination key: open it, then (new scheme, the first 14 days, 3
+        times per key at most) say what the key opened before."""
+        self.go(self.last_sub.get(dest, dest))
+        prefs = self.shared.prefs
+        hint = sc.hint_due(key, self.scheme, time.time(), prefs[sc.HINT_UNTIL_PREF] or 0,
+                           prefs[sc.HINT_COUNTS_PREF] or {})
+        if hint is not None:
+            counts = dict(prefs[sc.HINT_COUNTS_PREF] or {})
+            counts[key] = int(counts.get(key, 0)) + 1
+            prefs[sc.HINT_COUNTS_PREF] = counts
+            self.show_toast(hint.text, (f"Go to {sc.dest_label(hint.old_dest)}",
+                                        lambda d=hint.old_dest: self.go(self.last_sub.get(d, d))))
+
+    def help_for_page(self) -> None:
+        """F1: Help › Formulas & methodology at the section of the page shown."""
+        current = self.current_page()
+        here = "item" if current is self.pages.get("item") else self.route
+        anchor = sc.help_anchor(here)
+        self.go("help/formulas")
+        text = self.pages["methodology"].text
+        if anchor:
+            text.scrollToAnchor(anchor)
+        else:
+            text.verticalScrollBar().setValue(0)
+        self.help_anchor_shown = anchor
+
+    def step_sub(self, step: int) -> None:
+        """Ctrl+Tab / Ctrl+Shift+Tab: the next / previous sub page. With the
+        focus in a page's own tabs, those tabs move instead (as Qt does)."""
+        widget = QApplication.focusWidget()
+        while widget is not None and widget is not self:
+            if isinstance(widget, QTabWidget) and widget.count() > 1:
+                widget.setCurrentIndex((widget.currentIndex() + step) % widget.count())
+                return
+            widget = widget.parentWidget()
+        if self.route is None or not self.subnav_holder.isVisibleTo(self):
+            return
+        count = self.subnav.count()
+        if count > 1:
+            index = (self.subnav.currentIndex() + step) % count
+            self.go(self.subnav.tabData(index))
+
+    def escape(self) -> None:
+        """Esc: with the focus in a text field or spin box, only leave the
+        field (what was typed stays, the page does not change); else close
+        the sidebar overlay, else leave the item sheet. It never stops or
+        cancels a task."""
+        field = editing_field(QApplication.focusWidget())
+        if field is not None and field.window() is self:
+            field.clearFocus()
+            return
+        if self._overlay_open:
+            self._close_overlay()
+        elif self.current_page() is self.pages.get("item") and self.history:
+            self.back()
+
+    def running_tasks(self) -> list[str]:
+        """The long tasks running now (the status bar's), the download first."""
+        names = [t.title for t in self.shared.tasks.values()]
+        if self._download_running() is not None and "Download" not in names:
+            names.insert(0, "Download")
+        return names
+
+    def quit_asked(self) -> None:
+        """Ctrl+Q: asks first while a task is running (UX-018), then quits as
+        the tray's Quit does (its own checks of pending changes included)."""
+        running = self.running_tasks()
+        if running:
+            answer = QMessageBox.question(
+                self, "Quit Auction Forever", QUIT_RUNNING.format(tasks=", ".join(running)),
+                QMessageBox.Yes | QMessageBox.Cancel, QMessageBox.Cancel)
+            if answer != QMessageBox.Yes:
+                return
+        self.shared.action("quit")
+
+    # -- N-11: schemes, What moved, hints ---------------------------------------------
+    def set_scheme(self, scheme: str) -> None:
+        """New / Classic shortcuts: saved, and the keys change at once."""
+        scheme = sc.scheme_of(scheme)
+        for radios in self.scheme_radios:
+            if not radios[scheme].isChecked():
+                radios[scheme].blockSignals(True)
+                radios[scheme].setChecked(True)
+                radios[scheme].blockSignals(False)
+        if scheme == self.scheme:
+            return
+        self.scheme = scheme
+        self.shared.prefs[sc.SCHEME_PREF] = scheme
+        self._register_destinations()
+        self._fill_shortcut_texts()
+        if scheme == sc.CLASSIC:
+            self.hide_toast()
+        self.set_status(f"{sc.SCHEME_NAMES[scheme]} on.")
+
+    def _scheme_selector(self, title: str) -> QWidget:
+        box = QWidget()
+        row = QHBoxLayout(box)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.addWidget(QLabel(title))
+        group = QButtonGroup(box)
+        radios = {}
+        for scheme in sc.SCHEMES:
+            radio = QRadioButton(sc.SCHEME_NAMES[scheme])
+            radio.setChecked(scheme == self.scheme)
+            radio.toggled.connect(lambda on, s=scheme: on and self.set_scheme(s))
+            group.addButton(radio)
+            row.addWidget(radio)
+            radios[scheme] = radio
+        row.addStretch(1)
+        self.scheme_radios.append(radios)
+        return box
+
+    def _shortcuts_panel(self) -> QFrame:
+        frame = QFrame(objectName="ShellPanel")
+        layout = QVBoxLayout(frame)
+        layout.setContentsMargins(12, 8, 12, 8)
+        layout.addWidget(QLabel("<b>Keyboard shortcuts of the new layout</b> (the classic"
+                                " window keeps its own)."))
+        layout.addWidget(self._scheme_selector("Use:"))
+        self.shortcuts_table = QLabel()
+        self.shortcuts_table.setTextFormat(Qt.RichText)
+        self.shortcuts_table.setWordWrap(True)
+        layout.addWidget(self.shortcuts_table)
+        note = QLabel(sc.CLASSIC_UNTIL)
+        note.setWordWrap(True)
+        layout.addWidget(note)
+        frame.hide()
+        return frame
+
+    def _fill_shortcut_texts(self) -> None:
+        """Help › Shortcuts, the Settings row and the sidebar's tooltips, from
+        the one table of gui/shortcuts.py."""
+        e = html.escape
+        on = {sc.CLASSIC: 1, sc.NEW: 2}[self.scheme]
+        head = "".join(f"<th align='left'>{'&#9654; ' if i == on else ''}{t}&nbsp;&nbsp;</th>"
+                       for i, t in enumerate(("Action", "Classic", "New", "")))
+        body = "".join(
+            f"<tr><td>{e(a)}&nbsp;&nbsp;</td><td><b>{e(c)}</b>&nbsp;&nbsp;</td>"
+            f"<td><b>{e(n)}</b>&nbsp;&nbsp;</td><td>{'changes' if ch else ''}</td></tr>"
+            for a, c, n, ch in sc.table())
+        self.shortcuts_table.setText(f"<table cellpadding='1'><tr>{head}</tr>{body}</table>")
+        settings = self.pages.get("settings")
+        label = getattr(settings, "shortcuts_label", None)
+        if label is not None:
+            label.setText(f"{sc.SCHEME_NAMES[self.scheme]} (Help › Shortcuts, Ctrl+/):<br>"
+                          + "<br>".join(f"<b>{e(k)}</b>: {e(t)}" for k, t in sc.rows(self.scheme)))
+        self._fill_sidebar_tips()
+
+    def _fill_sidebar_tips(self) -> None:
+        if not hasattr(self, "nav"):
+            return
+        keys = dict(sc.SHORTCUT_MAP[self.scheme])
+        for d in nav.NEW:
+            if d.key == "help":
+                keys["help"] = "F1"
+        for i in range(self.nav.count()):
+            item = self.nav.item(i)
+            key = item.data(Qt.UserRole)
+            if key is None:
+                continue
+            label = sc.dest_label(key)
+            item.setToolTip(f"{label}  ({keys[key]})" if key in keys else label)
+
+    def _what_moved_card(self) -> QFrame:
+        frame = QFrame(objectName="ShellPanel")
+        frame.setAccessibleName("What moved")
+        layout = QHBoxLayout(frame)
+        layout.setContentsMargins(12, 8, 12, 8)
+        e = html.escape
+        rows = "".join(f"<tr><td><b>{e(k)}</b>&nbsp;&nbsp;</td><td>{e(b)} &rarr; {e(n)}</td></tr>"
+                       for k, b, n in sc.moved())
+        self.what_moved_text = QLabel(
+            "<b>What moved</b>: the new layout has its own keys. Ctrl+1 … Ctrl+3 are as"
+            f" before.<table cellpadding='1'>{rows}</table>")
+        self.what_moved_text.setTextFormat(Qt.RichText)
+        self.what_moved_text.setWordWrap(True)
+        layout.addWidget(self.what_moved_text, 1)
+        got = QPushButton("Got it")
+        got.setDefault(True)
+        got.clicked.connect(lambda: self.close_what_moved(keep_classic=False))
+        keep = QPushButton("Keep classic shortcuts")
+        keep.clicked.connect(lambda: self.close_what_moved(keep_classic=True))
+        self.what_moved_buttons = (got, keep)
+        for b in (got, keep):
+            layout.addWidget(b, 0, Qt.AlignTop)
+        frame.hide()
+        return frame
+
+    def close_what_moved(self, keep_classic: bool) -> None:
+        self.shared.prefs[sc.WHAT_MOVED_PREF] = __version__
+        self.what_moved.hide()
+        if keep_classic:
+            self.set_scheme(sc.CLASSIC)
+
+    def _toast(self) -> QFrame:
+        frame = QFrame(objectName="ShellToast")
+        frame.setAccessibleName("Shortcut hint")
+        row = QHBoxLayout(frame)
+        row.setContentsMargins(12, 6, 12, 6)
+        self.toast_text = QLabel()
+        self.toast_text.setWordWrap(True)
+        row.addWidget(self.toast_text, 1)
+        self.toast_go = QPushButton()
+        self.toast_go.clicked.connect(self._toast_go_clicked)
+        self.toast_classic = QPushButton("Use classic shortcuts")
+        self.toast_classic.clicked.connect(lambda: self.set_scheme(sc.CLASSIC))
+        row.addWidget(self.toast_go)
+        row.addWidget(self.toast_classic)
+        self._toast_action = None
+        self.toast_timer = QTimer(self)
+        self.toast_timer.setSingleShot(True)
+        self.toast_timer.timeout.connect(self.hide_toast)
+        frame.hide()
+        return frame
+
+    def show_toast(self, text: str, go: tuple[str, object] | None = None,
+                   offer_classic: bool = True) -> None:
+        """A note that goes by itself after HINT_SECONDS (not modal)."""
+        self.toast_text.setText(text)
+        self._toast_action = go[1] if go else None
+        self.toast_go.setText(go[0] if go else "")
+        self.toast_go.setVisible(go is not None)
+        self.toast_classic.setVisible(offer_classic)
+        self.toast.show()
+        self.toast_timer.start(sc.HINT_SECONDS * 1000)
+
+    def hide_toast(self) -> None:
+        self.toast_timer.stop()
+        self.toast.hide()
+
+    def _toast_go_clicked(self) -> None:
+        action = self._toast_action
+        self.hide_toast()
+        if callable(action):
+            action()
+
+    def _start_shortcut_transition(self, retired: str) -> None:
+        """The first use of the new window starts the 14 days of hints; the
+        "What moved" card shows until it is closed; a scheme no longer
+        offered is replaced once, with a notice."""
+        prefs = self.shared.prefs
+        if not prefs[sc.HINT_UNTIL_PREF]:
+            prefs[sc.HINT_UNTIL_PREF] = time.time() + sc.HINT_DAYS * 86400
+        self._fill_shortcut_texts()
+        self.what_moved.setVisible(not prefs[sc.WHAT_MOVED_PREF])
+        if retired:
+            prefs[sc.SCHEME_PREF] = self.scheme
+            self.set_status(retired)
+            self.show_toast(retired, offer_classic=False)
 
     # -- D-04 ---------------------------------------------------------------------------
     def _apply_d04(self) -> None:
