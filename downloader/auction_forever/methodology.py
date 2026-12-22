@@ -2842,8 +2842,20 @@ was left out and Data.lua still misses something.</p>
 still waiting to be saved and writes Data.lua once more if it misses anything; what is still not
 saved or not sent is named and you choose whether to quit. Changes saved but not sent are sent
 when the app starts again.</p>
-<p>Not covered yet (later work): whether the game has loaded a given Data.lua (it can only be
-seen after its next save and import), and the state of each entry in the game.</p>
+<p><b>The six stages of the new layout</b> (top bar and Data › Status, the same texts in both):
+<i>Saved in the app · not written yet</i>, <i>Writing Data.lua…</i>, <i>Written HH:MM · type
+/reload</i>, <i>Data.lua not written — Retry</i>, <i>Written HH:MM · load not confirmed</i> and
+<i>Loaded ✓ (receipt HH:MM)</i>. Every Data.lua written has a revision (the generation recorded
+with it, whoever wrote it); a new one cancels any earlier confirmation. "Type /reload" becomes
+"load not confirmed" with the first of: a load record of the addon imported after the write,
+the button "I typed /reload", or a time limit after the write (30 minutes unless changed in
+Settings › Advanced of the new layout, <i>"Type /reload" shown for up to</i>).
+None of them is evidence that the game loaded <i>that</i> file, so "load not confirmed" says:
+check in AF-Sell, then post (the sell queue is never hidden). Only a receipt of the addon for
+the revision written turns it green; a late receipt of an older revision never does, and the
+addon does not send receipts yet. The stage is kept when the app is closed.</p>
+<p>Not covered yet (later work): a receipt of the addon saying which Data.lua it loaded, and the
+state of each entry in the game.</p>
 """),
     ]
 

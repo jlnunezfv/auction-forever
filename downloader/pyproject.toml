@@ -47,5 +47,6 @@ files = [
     "auction_forever/sandbox.py", "auction_forever/scheduler.py",
     "auction_forever/statsjob.py", "auction_forever/storage.py",
     "auction_forever/suffixes.py", "auction_forever/syncstate.py",
+    "auction_forever/syncstatus.py",
     "auction_forever/tuning.py", "auction_forever/worker.py",
 ]

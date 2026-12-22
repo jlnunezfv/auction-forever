@@ -162,6 +162,7 @@ class SyncModel:
         self._saved_seq = 0
         self._written_seq = 0
         self._in_flight: dict[int, int] = {}
+        self._before_write = SAVED     # the stage when the first write in flight began
         self.saved_at: float | None = None
         self.written_at: float | None = None
         self.error = ""
@@ -192,6 +193,8 @@ class SyncModel:
             revision = max([self.revision, *self._in_flight]) + 1
         elif isinstance(revision, bool) or not isinstance(revision, int):
             raise TypeError(f"export revision must be an int, not {revision!r}")
+        if not self._in_flight:
+            self._before_write = self.stage
         self._in_flight[revision] = self._saved_seq
         self.stage = WRITING
         self.error = ""
@@ -206,8 +209,10 @@ class SyncModel:
         self.stage = ERROR
         self.error = str(message)
 
-    def written(self, revision: int) -> bool:
-        """Data.lua of ``revision`` is written. A new export resets the confirmation.
+    def written(self, revision: int, at: float | None = None) -> bool:
+        """Data.lua of ``revision`` is written (at ``at``, epoch seconds, when the
+        record of the write says when; never later than now). A new export resets the
+        confirmation.
 
         Returns False for a revision that is not newer than the last one: a late,
         older export finishing after a newer one is ignored (it only stops being in
@@ -232,7 +237,9 @@ class SyncModel:
                 self.stage = PENDING if self.revision > 0 and not self.changes else SAVED
             return False
         self.revision = revision
-        self.written_at = self.clock()
+        now = self.clock()
+        self.written_at = (min(float(at), now) if at is not None and _valid_time(at)
+                           else now)
         if covers > self._written_seq:
             self.changes = max(0, self.changes - (covers - self._written_seq))
             self._written_seq = covers
@@ -244,6 +251,53 @@ class SyncModel:
         else:
             self.stage = SAVED if self.changes else PENDING
         return True
+
+    def write_ended(self) -> None:
+        """Every write in flight ended without a new file (the export was left out
+        because a newer Data.lua was there, or it had nothing to write). Nothing is
+        confirmed by it: the stage goes back to what the last file written left
+        (Saved while changes are unwritten), never to a better one."""
+        if not self._in_flight:
+            return
+        self._in_flight.clear()
+        if self.stage != WRITING:
+            return
+        before = self._before_write
+        if self.changes or self.revision <= 0 or self.written_at is None:
+            self.stage = SAVED
+        elif before in (UNKNOWN, LOADED):
+            self.stage = before if before == UNKNOWN or self.receipt is not None else UNKNOWN
+            if self.stage == UNKNOWN:
+                self.unknown_reason = self.unknown_reason or REASON_TIMEOUT
+        else:
+            self.stage = PENDING
+
+    def all_written(self) -> None:
+        """The app's own record says the last Data.lua written holds every change
+        saved (nothing pending, no write in flight): the count of unwritten changes
+        is cleared and Saved becomes "written, /reload pending". Not load evidence."""
+        if self._in_flight or not self.changes:
+            return
+        self._written_seq = self._saved_seq
+        self.changes = 0
+        if self.stage == SAVED and self.revision > 0 and self.written_at is not None:
+            self.stage = PENDING
+            self.unknown_reason = None
+            self.receipt = None
+
+    def error_cleared(self) -> None:
+        """The failure is gone without a new file (the app's record says nothing
+        failed any more): back to Saved, or to "/reload pending" when the last file
+        written holds everything. Never green."""
+        if self.stage != ERROR or self._in_flight:
+            return
+        self.error = ""
+        if self.changes or self.revision <= 0 or self.written_at is None:
+            self.stage = SAVED
+        else:
+            self.stage = PENDING
+            self.receipt = None
+            self.unknown_reason = None
 
     def user_typed_reload(self) -> None:
         """The "I typed /reload" button: not evidence of the load."""

@@ -87,13 +87,7 @@ class MainWindow(QMainWindow):
         self.last_sub: dict[str, str] = {}
         self.setCentralWidget(self._build_central())
 
-        for cls in (HomePage, MarketPage, OpportunitiesPage, WatchlistPage, CraftingPage, ShufflePage,
-                    MyAuctionsPage, SellQueuePage,
-                    PortfolioPage, GoldPage,
-                    AuctionsPage,
-                    InGamePage, DownloadsPage, ChecksPage, ToolsPage, SettingsPage, LogPage, MethodologyPage,
-                    ValidationPage, SyncHealthPage,
-                    ItemPage):
+        for cls in self._page_classes():
             page = cls(shared)
             self.pages[cls.key] = page
             self.stack.addWidget(page)
@@ -131,6 +125,17 @@ class MainWindow(QMainWindow):
         # First start (no Battle.net API keys yet): First-time setup. Then
         # PR B1: the automatic buy list is turned off once, with a notice.
         QTimer.singleShot(0, self._startup_checks)
+
+    def _page_classes(self) -> tuple:
+        """The pages of the window (ShellWindow adds the pages only it shows)."""
+        return (HomePage, MarketPage, OpportunitiesPage, WatchlistPage, CraftingPage, ShufflePage,
+                MyAuctionsPage, SellQueuePage,
+                PortfolioPage, GoldPage,
+                AuctionsPage,
+                InGamePage, DownloadsPage, ChecksPage, ToolsPage, SettingsPage, LogPage,
+                MethodologyPage,
+                ValidationPage, SyncHealthPage,
+                ItemPage)
 
     def _build_central(self) -> QWidget:
         """The sidebar, the context bar, the sub pages and the page area (the
