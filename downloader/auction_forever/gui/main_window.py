@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (QComboBox, QProgressBar, QCompleter, QFrame, QHBo
                                QStackedWidget, QVBoxLayout, QWidget)
 
 from .. import __version__, fmt, markets
+from . import nav
 from .core import Shared
 from .page_auctions import AuctionsPage
 from .page_checks import ChecksPage
@@ -40,39 +41,9 @@ from .syncbuttons import SyncButton
 # looking after the app. Each destination has sub pages, shown as tabs above
 # the page: (sub key, label, page key, inner tabs of that page shown there).
 # A page split between destinations (Portfolio, Opportunities) shows only its
-# own inner tabs in each. Ctrl+1 ... Ctrl+8 open the destinations.
-DESTINATIONS = (
-    ("today", "\u2302   Today", (("today", "Today", "home", ()),)),
-    ("sell", "$   Sell", (
-        ("auctions", "My auctions", "myauctions", ()),
-        ("bags", "In your bags", "portfolio", ("Holdings",)),
-        ("queue", "Sell queue", "sellqueue", ()))),
-    ("buy", "+   Buy", (
-        ("flips", "Flips", "opportunities", ("Flips", "Vendor", "Between auction houses")),
-        ("list", "Buy list", "portfolio", ("Buy list", "Purchases")),
-        ("crafting", "Crafting", "crafting", ()),
-        ("shuffle", "Crafting Shuffle", "shuffle", ()),
-        ("watchlist", "Watchlist", "watchlist", ()))),
-    ("results", "\u25ce   Results", (
-        ("profit", "Profit", "portfolio", ("Profit by item", "Profit by day", "Paper trades")),
-        ("gold", "Gold", "gold", ()),
-        ("myflips", "My flips", "opportunities", ("My flips",)),
-        ("accuracy", "App accuracy", "checks", ()))),
-    ("explore", "\u25a6   Explore", (
-        ("market", "Market", "market", ()),
-        ("browser", "Auction browser", "auctions", ()))),
-)
-FOOTER = (
-    ("data", "\u2261   Data & health", (
-        ("downloads", "Downloads", "downloads", ()),
-        ("validation", "Validation Center", "validation", ()),
-        ("synchealth", "Sync & health", "synchealth", ()),
-        ("ingame", "In-game scans", "ingame", ()),
-        ("log", "Log", "log", ()),
-        ("database", "Database", "tools", ()))),
-    ("settings", "\u2699   Settings", (("settings", "Settings", "settings", ()),)),
-    ("help", "?   Help", (("methodology", "Formulas & methodology", "methodology", ()),)),
-)
+# own inner tabs in each. Ctrl+1 ... Ctrl+8 open the destinations. The tree
+# comes from the single table of routes (nav.py, the classic tree).
+DESTINATIONS, FOOTER = nav.classic_tuples()
 ALL_DESTINATIONS = DESTINATIONS + FOOTER
 DEST_TEXT = {d: text for d, text, _subs in ALL_DESTINATIONS}
 # Every sub page: "dest/sub" -> (dest, sub, label, page key, inner tabs)

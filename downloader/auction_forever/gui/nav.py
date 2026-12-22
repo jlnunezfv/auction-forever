@@ -1,0 +1,270 @@
+"""The single table of routes of the window (UX plan 25, §1.3 and §2.1).
+
+Two trees live here:
+
+* ``CLASSIC`` is the sidebar of today's window (8 destinations, 23 sub pages).
+  ``main_window.DESTINATIONS``/``FOOTER`` are derived from it, unchanged.
+* ``NEW`` is the tree of the new interface (Today, Sell, Buy, Craft, Results,
+  Market, Data, Settings, Help, and Lab shown only with the developer tools).
+  Until its own page exists, each new sub page *hosts* a page of today with
+  the inner tabs it shows (§2.1). Nothing shows this tree yet (that is N-10).
+
+A route is "dest/sub"; "dest/sub#anchor" also names an inner tab of the route
+(the anchor is ``anchor(tab name)``). ``ROUTE_ALIASES`` sends the classic
+routes that changed to their new route, and ``migrate_page_pref`` turns a
+stored "page" / "last_sub" preference into a new route. This module is pure
+(no Qt): the classic window does not call the migration.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, replace
+
+
+@dataclass(frozen=True)
+class Host:
+    """A page of today shown in a sub page: its key, the inner tabs shown
+    (empty: all of them) and, for a page added to another one, the name of the
+    inner tab it is shown under."""
+    page: str
+    tabs: tuple[str, ...] = ()
+    as_tab: str = ""
+
+
+@dataclass(frozen=True)
+class Sub:
+    key: str
+    label: str
+    hosts: tuple[Host, ...]
+    visible: bool = True     # False: not shown yet (waits for a decision or a PR)
+    note: str = ""
+
+    @property
+    def page(self) -> str:
+        """The page shown first (the only one in the classic tree)."""
+        return self.hosts[0].page
+
+    @property
+    def tabs(self) -> tuple[str, ...]:
+        return self.hosts[0].tabs
+
+
+@dataclass(frozen=True)
+class Dest:
+    key: str
+    label: str
+    icon: str
+    subs: tuple[Sub, ...]
+    shortcut: str = ""
+    app: bool = False        # under the "APP" title of the sidebar
+    dev_only: bool = False   # shown only with Show developer tools (Lab)
+
+
+def _sub(key: str, label: str, page: str, tabs: tuple[str, ...] = ()) -> Sub:
+    return Sub(key, label, (Host(page, tabs),))
+
+
+# -- the classic tree (today's window, 2.0) ------------------------------------
+# Order, labels, icons and inner tabs are those of the sidebar of today: the
+# classic window must stay exactly the same (tests/test_nav_inventory.py).
+_CLASSIC: tuple[Dest, ...] = (
+    Dest("today", "Today", "\u2302", (_sub("today", "Today", "home"),)),
+    Dest("sell", "Sell", "$", (
+        _sub("auctions", "My auctions", "myauctions"),
+        _sub("bags", "In your bags", "portfolio", ("Holdings",)),
+        _sub("queue", "Sell queue", "sellqueue"))),
+    Dest("buy", "Buy", "+", (
+        _sub("flips", "Flips", "opportunities", ("Flips", "Vendor", "Between auction houses")),
+        _sub("list", "Buy list", "portfolio", ("Buy list", "Purchases")),
+        _sub("crafting", "Crafting", "crafting"),
+        _sub("shuffle", "Crafting Shuffle", "shuffle"),
+        _sub("watchlist", "Watchlist", "watchlist"))),
+    Dest("results", "Results", "\u25ce", (
+        _sub("profit", "Profit", "portfolio", ("Profit by item", "Profit by day", "Paper trades")),
+        _sub("gold", "Gold", "gold"),
+        _sub("myflips", "My flips", "opportunities", ("My flips",)),
+        _sub("accuracy", "App accuracy", "checks"))),
+    Dest("explore", "Explore", "\u25a6", (
+        _sub("market", "Market", "market"),
+        _sub("browser", "Auction browser", "auctions"))),
+    Dest("data", "Data & health", "\u2261", (
+        _sub("downloads", "Downloads", "downloads"),
+        _sub("validation", "Validation Center", "validation"),
+        _sub("synchealth", "Sync & health", "synchealth"),
+        _sub("ingame", "In-game scans", "ingame"),
+        _sub("log", "Log", "log"),
+        _sub("database", "Database", "tools")), app=True),
+    Dest("settings", "Settings", "\u2699", (_sub("settings", "Settings", "settings"),), app=True),
+    Dest("help", "Help", "?", (_sub("methodology", "Formulas & methodology", "methodology"),),
+         app=True),
+)
+# Ctrl+1 ... Ctrl+8 open the destinations, in the order of the sidebar.
+CLASSIC: tuple[Dest, ...] = tuple(replace(d, shortcut=f"Ctrl+{n}")
+                                  for n, d in enumerate(_CLASSIC, 1))
+
+
+def classic_tuples() -> tuple[tuple, tuple]:
+    """``(DESTINATIONS, FOOTER)`` of main_window: (key, "icon   label",
+    ((sub key, label, page key, inner tabs), ...))."""
+    def row(d: Dest) -> tuple:
+        return (d.key, f"{d.icon}   {d.label}",
+                tuple((s.key, s.label, s.page, s.tabs) for s in d.subs))
+    return (tuple(row(d) for d in CLASSIC if not d.app),
+            tuple(row(d) for d in CLASSIC if d.app))
+
+
+# -- the new tree (plan 25 §1.1, provisional hosts of §2.1) --------------------
+_PROFIT = ("Profit by item", "Profit by day")
+NEW: tuple[Dest, ...] = (
+    Dest("today", "Today", "\u2302", (
+        Sub("today", "Today", (Host("home"),), note="page_today from N-20"),), "Ctrl+1"),
+    Dest("sell", "Sell", "$", (
+        Sub("auctions", "My auctions", (Host("myauctions"),),
+            note="My results and Selling results go to Results > Trades in N-31"),
+        Sub("inventory", "Inventory", (Host("portfolio", ("Holdings",)),), note="N-22"),
+        Sub("positions", "Positions", (Host("opportunities", ("My flips",)),), visible=False,
+            note="hidden until ECO-01 and the PO's go-ahead (UX-PO-02)"),
+        Sub("queue", "Sell queue", (Host("sellqueue"),), note="v2 from N-21")), "Ctrl+2"),
+    Dest("buy", "Buy", "+", (
+        Sub("flips", "Flips", (Host("opportunities", ("Flips", "Vendor", "Between auction houses")),),
+            note="N-23"),
+        # "Buy list" holds the "Your buy list" and "Prepared for addon" tabs.
+        Sub("shopping", "Shopping list", (Host("portfolio", ("Buy list", "Purchases")),),
+            note="N-24")), "Ctrl+3"),
+    Dest("craft", "Craft", "\u2692", (
+        Sub("recipes", "Recipes", (Host("crafting", ("Selected recipe",)),), note="N-30"),
+        Sub("shuffle", "Shuffle", (Host("shuffle"),), note="N-30"),
+        Sub("list", "Craft list", (Host("crafting", ("Craft list",)),), note="N-30")), "Ctrl+4"),
+    Dest("results", "Results", "\u25ce", (
+        Sub("overview", "Overview", (Host("portfolio", _PROFIT + ("Paper trades",)),),
+            note="Period and cards as today; N-31"),
+        Sub("trades", "Trades", (Host("opportunities", ("My flips",)),
+                                 Host("portfolio", ("Paper trades",), as_tab="Paper trades")),
+            note="N-31"),
+        Sub("profit", "Profit", (Host("portfolio", _PROFIT),), note="N-31 / N-44"),
+        Sub("gold", "Gold ledger", (Host("gold"),))), "Ctrl+5"),
+    Dest("market", "Market", "\u25a6", (
+        Sub("items", "Items", (Host("market"),), note="N-32"),
+        Sub("watchlist", "Watchlist", (Host("watchlist"),), note="N-32")), "Ctrl+6"),
+    Dest("data", "Data", "\u2261", (
+        Sub("status", "Status", (Host("synchealth"),), note="its own page in N-12"),
+        Sub("downloads", "Downloads", (Host("downloads"),
+                                       Host("auctions", as_tab="Download history")), note="N-32"),
+        Sub("ingame", "In-game scans", (Host("ingame"),)),
+        Sub("addonsync", "Addon sync", (Host("synchealth"),), note="N-12"),
+        Sub("log", "Log", (Host("log"),)),
+        Sub("maintenance", "Maintenance", (Host("tools"),))), "Ctrl+7", app=True),
+    Dest("settings", "Settings", "\u2699", (
+        Sub("essentials", "Essentials", (Host("settings"),), note="N-33"),
+        Sub("preferences", "Preferences", (Host("settings"),), note="N-33"),
+        Sub("strategy", "Strategy", (Host("settings"),), note="N-33"),
+        Sub("advanced", "Advanced", (Host("settings"),), note="N-33"),
+        Sub("files", "Files & addons", (Host("settings"),), note="N-33")), "Ctrl+8", app=True),
+    Dest("help", "Help", "?", (
+        Sub("start", "Getting started", (Host("methodology"),),
+            note="a link to First-time setup; N-34"),
+        Sub("workflow", "Game and app workflow", (Host("methodology"),), note="N-34"),
+        Sub("glossary", "Glossary", (Host("checks", ("Learn",)),), note="N-34"),
+        Sub("formulas", "Formulas & methodology", (Host("methodology"),), note="N-34"),
+        Sub("shortcuts", "Shortcuts", (Host("methodology"),),
+            note="the table of shortcuts.py from N-11; N-34"),
+        Sub("releases", "Release notes", (Host("methodology"),), note="N-34")), "F1", app=True),
+    Dest("lab", "Lab", "\u2697", (
+        Sub("accuracy", "App accuracy", (Host("checks"),), note="N-36"),
+        Sub("validation", "Validation Center", (Host("validation"),), note="N-36"),
+        Sub("profiling", "Profiling", (Host("log"),), note="N-36")), app=True, dev_only=True),
+)
+
+# Pages shown outside the tree, the same way in both windows (the item sheet).
+DETAIL_PAGES = ("item",)
+
+# Keys the new window keeps for itself (plan 25 §1.1), besides the
+# destinations' own (Dest.shortcut).
+SHELL_KEYS = ("Ctrl+F", "Ctrl+K", "Ctrl+/", "Alt+Left", "Alt+Right", "Ctrl+Tab",
+              "Ctrl+Shift+Tab", "Esc", "Ctrl+=", "Ctrl+-", "Ctrl+0", "F5", "Ctrl+D", "Ctrl+E",
+              "Ctrl+L", "Ctrl+Q", "F1")
+
+
+def routes(tree: tuple[Dest, ...]) -> dict[str, Sub]:
+    """Every sub page of a tree: "dest/sub" -> Sub."""
+    return {f"{d.key}/{s.key}": s for d in tree for s in d.subs}
+
+
+CLASSIC_ROUTES = routes(CLASSIC)
+NEW_ROUTES = routes(NEW)
+
+
+def anchor(tab: str) -> str:
+    """The anchor of an inner tab in a route: "Download history" -> "download-history"."""
+    return re.sub(r"[^a-z0-9]+", "-", tab.lower()).strip("-")
+
+
+def route_tabs(route: str) -> dict[str, tuple[str, str]]:
+    """The inner tabs a new route shows by name: anchor -> (page key, tab).
+    A tab list that is empty (all the page's tabs) is not listed."""
+    out: dict[str, tuple[str, str]] = {}
+    for host in NEW_ROUTES[route].hosts:
+        if host.as_tab:
+            out[anchor(host.as_tab)] = (host.page, "")
+        for tab in host.tabs:
+            out.setdefault(anchor(tab), (host.page, tab))
+    return out
+
+
+# Classic routes and destinations that moved -> their new route. A classic
+# route that is not here is a new route too, with the same page (tested).
+ROUTE_ALIASES: dict[str, str] = {
+    "sell/bags": "sell/inventory",
+    "buy/list": "buy/shopping",
+    "buy/crafting": "craft/recipes",
+    "buy/shuffle": "craft/shuffle",
+    "buy/watchlist": "market/watchlist",
+    "results/myflips": "results/trades#my-flips",
+    "results/accuracy": "lab/accuracy",
+    "explore": "market/items",
+    "explore/market": "market/items",
+    "explore/browser": "data/downloads#download-history",
+    "data/validation": "lab/validation",
+    "data/synchealth": "data/addonsync",
+    "data/database": "data/maintenance",
+    "settings/settings": "settings/essentials",
+    "help/methodology": "help/formulas",
+}
+
+
+def _classic_resolve(key: str) -> str | None:
+    """Like main_window.resolve on the classic tree: a route, a destination or
+    a page key -> the classic route, or None."""
+    if key in CLASSIC_ROUTES:
+        return key
+    for d in CLASSIC:
+        if key == d.key:
+            return f"{d.key}/{d.subs[0].key}"
+    return next((r for r, s in CLASSIC_ROUTES.items() if s.page == key), None)
+
+
+def _is_new_route(value: str) -> bool:
+    route, _sep, tab = value.partition("#")
+    return route in NEW_ROUTES and (not tab or tab in route_tabs(route))
+
+
+def migrate_page_pref(value: object) -> str:
+    """A stored "page" or "last_sub" preference (written by the classic
+    window, or an older version: a route, a destination or a page key) -> the
+    route of the new tree, or "" when it names none (the window then opens
+    its first page; the item sheet is never the start page). Pure and
+    idempotent: a new route is returned as it is."""
+    if not isinstance(value, str) or not value:
+        return ""
+    if value in ROUTE_ALIASES:
+        return ROUTE_ALIASES[value]
+    if _is_new_route(value):
+        return value
+    classic = _classic_resolve(value)
+    if classic is not None:
+        return ROUTE_ALIASES.get(classic, classic)
+    for d in NEW:
+        if value == d.key:
+            return f"{d.key}/{next(s for s in d.subs if s.visible).key}"
+    return ""
