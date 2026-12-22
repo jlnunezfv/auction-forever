@@ -341,6 +341,11 @@ class SettingsPage(Page):
             # The switch that used to sit in the top bar (2.0: the top bar is
             # only the search, the house name shown as text).
             form.addRow("Auction house shown now", window.market)
+        if window is not None and getattr(window, "SHELL", None) == "classic" \
+                and hasattr(window, "_switch_button"):
+            # UX N-10 (plan 25 §5): the way to the new layout, a restart. The
+            # new window has its own (top bar, Settings › Preferences panel).
+            form.addRow("Interface", window._switch_button("new"))
         form.addRow("Tables", pro_toggle(self.prefs))
         self.reset_order = QPushButton("Reset column order of every table")
         self.reset_order.setToolTip(

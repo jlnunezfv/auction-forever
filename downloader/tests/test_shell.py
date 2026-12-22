@@ -5,9 +5,12 @@ rollback (plan 25 §1.3, §2.1, §5 and §12, advisor condition 4).
 * Inventory: every sub page of the new tree opens in the new window with the
   page and inner tabs of §2.1 (the classic window keeps its own tree:
   tests/test_nav_inventory.py).
-* PO decision D-04: the ECO-01 band on Results › Overview / Profit, no
-  "Profit made" / "Not yet made" card in the new window, Cash flow explained;
-  the classic window unchanged.
+* PO decision D-04: the ECO-01 band on Results › Overview / Profit / Trades
+  and Sell › Inventory, no realised-profit or capital-at-cost card on any
+  hosted page of Today, Sell and Results in the new window, Cash flow
+  explained; the classic window unchanged.
+* "Auction house shown now" works in both windows and never writes
+  home_market; the switch warns about unsaved Settings edits.
 * Advisor condition 4, one test each: switching does not duplicate timers,
   downloads, imports or tray connections; a pending list change is exported
   exactly as at a normal quit; budgets, the auction house and the lists do
@@ -25,6 +28,7 @@ import json
 import logging
 import os
 import sqlite3
+import sys
 import time
 from pathlib import Path
 from types import SimpleNamespace as NS
@@ -35,7 +39,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 pytest.importorskip("PySide6.QtWidgets", exc_type=ImportError)
 
 import shiboken6  # noqa: E402
-from PySide6.QtCore import SIGNAL, Qt, QTimer  # noqa: E402
+from PySide6.QtCore import SIGNAL, Qt, QTimer, qInstallMessageHandler  # noqa: E402
 from PySide6.QtGui import QShortcut  # noqa: E402
 from PySide6.QtWidgets import (QApplication, QMessageBox, QSystemTrayIcon,  # noqa: E402
                                QTabWidget)
@@ -148,7 +152,17 @@ def test_both_windows_are_window_hosts(window):
 def test_classic_window_is_a_window_host_and_shows_the_switch(classic):
     assert isinstance(classic, host.WindowHost)
     assert classic.shell_switch.text() == "Try the new layout"
-    assert classic.shell_switch.isVisibleTo(classic)
+    # not in the classic top bar (review P2-3): Settings › Window, row "Interface"
+    settings = classic.pages["settings"]
+    assert settings.isAncestorOf(classic.shell_switch)
+    assert classic.search.parentWidget() is not classic.shell_switch.parentWidget()
+    classic.go("settings")
+    settings.set_view(1)
+    tab = next(i for i in range(settings.tabs.count()) if settings.tabs.tabText(i) == "Window")
+    settings.tabs.setCurrentIndex(tab)
+    classic.show()
+    QApplication.processEvents()
+    assert classic.shell_switch.isVisible()
     # the classic window stores its own route ("page"), never the new window's
     classic.go("buy/watchlist")
     assert classic.shared.prefs.values["page"] == "buy/watchlist"
@@ -390,14 +404,21 @@ def test_help_and_provisional_pages(window, monkeypatch):
 
 # == PO decision D-04 ============================================================================
 def test_band_and_hidden_cards_in_the_new_window(window):
-    for route in ("results/overview", "results/profit"):
+    for route in ("results/overview", "results/profit", "results/trades", "sell/inventory"):
         window.go(route)
         assert window.band.isVisibleTo(window), route
         assert "ECO-01" in window.band.text.text() and "not canonical yet" in \
             window.band.text.text().lower()
-    for route in ("results/gold", "results/trades", "sell/inventory", "today/today"):
+    window.go("results/trades")
+    assert "Money won / lost" in window.band.text.text()
+    window.go("sell/inventory")
+    assert "Not yet made" in window.band.text.text() and "Cost" in window.band.text.text()
+    for route in ("results/gold", "today/today", "sell/auctions", "sell/queue"):
         window.go(route)
         assert not window.band.isVisibleTo(window), route
+    mine = window.pages["opportunities"].mine_cards
+    assert mine["net"].isHidden() and mine["profitability"].isHidden()
+    assert not mine["attempted"].isHidden()
     portfolio = window.pages["portfolio"]
     window.go("results/overview")
     settled(window)
@@ -411,13 +432,173 @@ def test_band_and_hidden_cards_in_the_new_window(window):
     assert "Profit made" not in texts and "Not yet made" not in texts
 
 
+def _routes_of(dests: tuple[str, ...]):
+    """Every hosted page (and inner tab) of these destinations, as a route."""
+    for dest in nav.NEW:
+        if dest.key not in dests:
+            continue
+        for sub in dest.subs:
+            if not sub.visible:
+                continue
+            base = f"{dest.key}/{sub.key}"
+            for h in sub.hosts:
+                if h.as_tab:
+                    yield base + "#" + nav.anchor(h.as_tab)
+                    continue
+                for tab in h.tabs or (None,):
+                    yield base + ("#" + nav.anchor(tab) if tab else "")
+
+
+def test_d04_on_every_hosted_page_of_today_sell_and_results(qapp, window):
+    """PO decision D-04 (review P1-2): no card of net realised profit or of
+    capital at cost on any page of Today, Sell and Results; a table with a
+    FIFO cost column shows the ECO-01 band."""
+    from auction_forever.gui.widgets import Card, DataTable
+    window.resize(1600, 1000)
+    window.show()
+    seen_routes, banded = [], []
+    for route in _routes_of(("today", "sell", "results")):
+        window.go(route)
+        settled(window)
+        QApplication.processEvents()
+        cards = [c.title.text() for c in window.findChildren(Card) if c.isVisible()]
+        assert cards or route.startswith("sell/queue"), route   # not vacuous
+        for label in shell.D04_HIDDEN_LABELS:
+            assert label not in cards, (route, label)
+        columns = [c.title for t in window.findChildren(DataTable) if t.isVisible()
+                   for i, c in enumerate(t.cols) if not t.view.isColumnHidden(i)]
+        if set(columns) & set(shell.D04_BANDED_COLUMNS):
+            assert window.band.isVisible(), (route, columns)
+            banded.append(route)
+        seen_routes.append(route)
+    assert {"today/today", "sell/inventory#holdings", "results/trades#my-flips",
+            "results/profit#profit-by-item"} <= set(seen_routes)
+    assert {"sell/inventory#holdings", "results/trades#my-flips",
+            "results/overview#profit-by-item"} <= set(banded)
+
+
 def test_classic_window_keeps_its_cards_and_has_no_band(classic):
     classic.go("results/profit")
     settled(classic)
     portfolio = classic.pages["portfolio"]
     assert not any(c.isHidden() for c in portfolio.cards.values())
+    assert not any(c.isHidden() for c in classic.pages["opportunities"].mine_cards.values())
     assert classic.pages["home"].cards["profit"].title.text() == "Made in 7 days"
     assert not hasattr(classic, "band")
+
+
+def _settings_window_tab(win):
+    """Settings, Advanced view, the Window tab, shown."""
+    settings = win.pages["settings"]
+    win.go("settings")
+    settings.set_view(1)
+    tab = next(i for i in range(settings.tabs.count()) if settings.tabs.tabText(i) == "Window")
+    settings.tabs.setCurrentIndex(tab)
+    win.show()
+    QApplication.processEvents()
+    return settings
+
+
+@pytest.mark.parametrize("cls", [MainWindow, ShellWindow])
+def test_auction_house_shown_now_works_and_never_writes_home_market(qapp, tmp_path, cls):
+    """Review P1-1: "Auction house shown now" is visible in Settings › Window
+    in both windows; picking a house changes the market the pages show
+    (shared.ctx, prefs "market"), never "My auction house" (home_market)."""
+    w = build(tmp_path, cls, market="pve_horde")   # the data is pve_alliance: two houses
+    try:
+        _settings_window_tab(w)
+        assert w.market.count() >= 2
+        assert w.market.isVisible() and w.pages["settings"].isAncestorOf(w.market)
+        shared, prefs = w.shared, w.shared.prefs
+        home = prefs["home_market"]
+        exported: list = []
+        shared.sync.settings_changed = lambda *a: exported.append(a)
+        before = shared.ctx.market
+        other = next(i for i in range(w.market.count()) if w.market.itemData(i) != before)
+        w.market.setCurrentIndex(other)
+        QApplication.processEvents()
+        assert shared.ctx.market == w.market.itemData(other) != before
+        assert prefs["market"] == shared.ctx.market
+        assert prefs["home_market"] == home and exported == []
+        if cls is ShellWindow:
+            assert w.market_chip.text() == shared.ctx.name
+            w.go("today/today")
+            w.market_chip.click()                # the chip finds the setting
+            QApplication.processEvents()
+            assert w.route.startswith("settings/") and w.market.isVisible()
+            assert prefs["home_market"] == home
+    finally:
+        dispose(w)
+
+
+@pytest.mark.parametrize("cls,target", [(MainWindow, host.NEW), (ShellWindow, host.CLASSIC)])
+def test_the_switch_warns_about_unsaved_settings(qapp, tmp_path, monkeypatch, cls, target):
+    """Review P2-4: Settings edits not saved are lost by the restart: the
+    switch says so first and Cancel keeps them."""
+    w = build(tmp_path, cls)
+    try:
+        assert "not saved yet are lost" in host.SWITCH_TIP[target]
+        settings = w.pages["settings"]
+        w.go("settings")
+        settled(w)
+        box = settings.fields["wowhead_seconds"]
+        box.setValue(box.value() + 7)
+        assert w.unsaved_settings()
+        called, warned, asked = [], [], []
+        w.shared.actions["switch_shell"] = lambda t: called.append(t) or True
+        answer = {"value": QMessageBox.Cancel}
+        monkeypatch.setattr(QMessageBox, "warning", staticmethod(
+            lambda *a, **k: (warned.append(a[2]), answer["value"])[1]))
+        monkeypatch.setattr(QMessageBox, "question", staticmethod(
+            lambda *a, **k: (asked.append(a[1]), QMessageBox.Yes)[1]))
+        assert w.switch_layout(target) is False and called == []
+        assert warned == [host.UNSAVED_SETTINGS_TEXT] and asked == []
+        assert w.unsaved_settings()                    # the edit is still there
+        answer["value"] = QMessageBox.Yes
+        assert w.switch_layout(target) is True and called == [target]
+        settings.draft_guard.clean()
+        assert not w.unsaved_settings()
+        assert w.switch_layout(target) is True and asked == [host.SWITCH_TEXT[target]]
+    finally:
+        dispose(w)
+
+
+def test_the_quit_check_says_switch_during_a_switch(qapp, tmp_path, monkeypatch):
+    """Review P3-1: the dialog of a list change not sent names the switch."""
+    w = build(tmp_path, MainWindow)
+    try:
+        shared = w.shared
+        monkeypatch.setattr(shared.sync, "flush", lambda *_a, **_k: ["Lists not sent (test)."])
+        seen: list = []
+        monkeypatch.setattr(QMessageBox, "warning", staticmethod(
+            lambda _p, title, text, *_a: (seen.append((title, text)), QMessageBox.Cancel)[1]))
+        restarted: list = []
+        assert host.switch_shell(shared, shared.prefs, host.NEW,
+                                 lambda: restarted.append(1)) is False
+        assert restarted == [] and shared.prefs[host.PREF] == host.CLASSIC
+        assert seen[-1][0] == "Switch the layout" and seen[-1][1].endswith("Switch anyway?")
+        assert shared.quit_check(w) is False
+        assert seen[-1][0] == "Quit Auction Forever" and seen[-1][1].endswith("Quit anyway?")
+    finally:
+        dispose(w)
+
+
+def test_a_good_start_of_the_new_window_clears_the_old_failure(qapp, tmp_path):
+    """Review P3-2: ui_shell_fallback keeps only the reason of the last start."""
+    data = make_db(tmp_path)
+    prefs = Prefs(tmp_path / "prefs.json")
+    prefs["ui_shell"] = "new"
+    prefs[host.FALLBACK_PREF] = "RuntimeError: an old failure"
+    prefs.values[buylist.PREF_KEY] = True
+    shared = Shared(data.db_path, prefs)
+    shared.actions.update({"config": lambda: Config(client_id="i", client_secret="s"),
+                           "interval": lambda: 15, "progress": lambda: None})
+    win, reason = gui_app.make_window(shared, prefs)
+    try:
+        assert type(win) is ShellWindow and reason == ""
+        assert prefs[host.FALLBACK_PREF] == "" and prefs[host.PREF] == host.NEW
+    finally:
+        dispose(win)
 
 
 # == advisor condition 4 =========================================================================
@@ -636,8 +817,10 @@ def test_the_switch_restarts_once_without_duplicating_jobs_or_tray(qapp, tmp_pat
         assert len(c["windows"]) == 1          # never two windows at once
     for key in ("timers", "receivers", "heartbeat", "actions"):
         assert one[key] == two[key] == three[key], key
-    assert one["tray_menu"][-1] == "Quit" and "Open classic interface" not in one["tray_menu"]
-    assert two["tray_menu"] == one["tray_menu"][:-1] + ["Open classic interface", "Quit"]
+    # the classic window's switch is in the tray menu (and Settings), not its top bar
+    assert one["tray_menu"][-2:] == [host.SWITCH_TEXT[host.NEW], "Quit"]
+    assert "Open classic interface" not in one["tray_menu"]
+    assert two["tray_menu"] == one["tray_menu"][:-2] + ["Open classic interface", "Quit"]
     assert three["tray_menu"] == one["tray_menu"]
     for run in (first, second):
         events = run["rec"].events
@@ -687,14 +870,32 @@ def test_new_window_fails_at_start_the_classic_opens(qapp, tmp_path, monkeypatch
     monkeypatch.setattr(QMessageBox, "open", lambda self: (boxes.append(self.text()),
                                                            real_open(self))[1])
 
+    # Review P2-2: the page loads the broken window started end in the pool
+    # after it was deleted; none may touch it (PySide reports an error raised
+    # in a callback through sys.excepthook, Qt its warnings to the handler).
+    errors: list = []
+    monkeypatch.setattr(sys, "excepthook",
+                        lambda kind, value, tb: errors.append(f"{kind.__name__}: {value}"))
+    previous = qInstallMessageHandler(
+        lambda _mode, _ctx, text: errors.append(text) if "deleted" in text else None)
+
     def drive(win, rec, seen):
         wait(lambda: len(boxes) >= 2)
         QApplication.processEvents()
         seen["census"] = app_census(win, rec, seen)
         seen["log"] = list(win.shared.log_lines)
+        settled(win)
+        end = time.time() + 3          # every load of both windows has ended
+        while time.time() < end:
+            QApplication.processEvents()
+            time.sleep(0.02)
         return None
 
-    seen = run_app(base, monkeypatch, drive)
+    try:
+        seen = run_app(base, monkeypatch, drive)
+    finally:
+        qInstallMessageHandler(previous)
+    assert errors == []
     win = seen["window"]
     assert type(win) is MainWindow and win.shared.window is win
     assert seen["fallback"] == "RuntimeError: shell test failure"
@@ -879,7 +1080,7 @@ def test_a_switch_the_quit_check_stops_changes_nothing(qapp, tmp_path, monkeypat
     restart and the choice is not saved."""
     env, shared, prefs = export_env(tmp_path / "env")
     try:
-        monkeypatch.setattr(shared, "quit_check", lambda _w=None: False)
+        monkeypatch.setattr(shared, "quit_check", lambda _w=None, **_k: False)
         restarted: list = []
         assert host.switch_shell(shared, prefs, host.NEW, lambda: restarted.append(1)) is False
         assert restarted == [] and prefs[host.PREF] == host.CLASSIC

@@ -72,7 +72,7 @@ def make_window(shared: Shared, prefs, force_classic: bool = False):
         return MainWindow(shared), ""
     try:
         from .shell import ShellWindow
-        return ShellWindow(shared), ""
+        window = ShellWindow(shared)
     except Exception as exc:   # emergency rollback (plan 25 §5)
         log.exception("The new layout failed to start; opening the classic window")
         broken = shared.window
@@ -80,6 +80,7 @@ def make_window(shared: Shared, prefs, force_classic: bool = False):
         if broken is not None:
             import shiboken6
             try:
+                drop_page_loads(broken)
                 broken.hide()
                 shiboken6.delete(broken)   # its timers and connections go with it
             except RuntimeError:
@@ -88,6 +89,23 @@ def make_window(shared: Shared, prefs, force_classic: bool = False):
         prefs[host.FALLBACK_PREF] = reason
         prefs[host.PREF] = host.CLASSIC
         return MainWindow(shared), reason
+    if prefs[host.FALLBACK_PREF]:   # it starts now: the old reason is stale
+        prefs[host.FALLBACK_PREF] = ""
+    return window, ""
+
+
+def drop_page_loads(window) -> None:
+    """The page loads a window started still run in the pool: make their
+    results be dropped (Page.load_async keeps only the newest token of each
+    channel), so none of them touches the window once it is deleted."""
+    from .page import Page
+
+    pages = {id(p): p for p in window.findChildren(Page)}
+    pages.update({id(p): p for p in getattr(window, "pages", {}).values()})
+    for page in pages.values():
+        tokens = page.__dict__.get("_load_tokens")
+        for channel in list(tokens or ()):
+            tokens[channel] += 1
 
 
 def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path,
@@ -979,9 +997,12 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path,
                 act.setEnabled(False)
                 act.setText(f"{text} ({preview.DISABLED})")
         menu.addAction("Open data folder", open_data_folder)
-        if host.shell_choice(prefs, classic) == host.NEW:   # the new window only (plan 25 §5)
-            menu.addAction("Open classic interface",
-                           lambda: (show_window(), window.switch_layout(host.CLASSIC)))
+        # The switch (plan 25 §5): the classic window has it here and in
+        # Settings › Window, the new one in its top bar too.
+        other = host.CLASSIC if window.SHELL == host.NEW else host.NEW
+        menu.addAction("Open classic interface" if other == host.CLASSIC
+                       else host.SWITCH_TEXT[host.NEW],
+                       lambda: (show_window(), window.switch_layout(other)))
         menu.addSeparator()
         menu.addAction("Quit", quit_app)
         tray.setContextMenu(menu)

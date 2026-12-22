@@ -145,9 +145,24 @@ def test_root_refusals(inst, monkeypatch):
     link.symlink_to(inst.copy, target_is_directory=True)
     assert "link" in preview.root_problem(link)
     assert "whole drive" in preview.root_problem(os.path.abspath(os.sep))
-    monkeypatch.setenv("HOME", str(inst.copy / "data"))
+    # the home folder is refused whichever variable names it: HOME (POSIX),
+    # USERPROFILE or HOMEDRIVE + HOMEPATH (Windows; expanduser ignores HOME there)
+    nobody = str(inst.tmp / "nobody")
+    for name in ("HOME", "USERPROFILE", "HOMEDRIVE", "HOMEPATH"):
+        monkeypatch.delenv(name, raising=False)
+    for name in ("HOME", "USERPROFILE"):
+        monkeypatch.setenv("HOME", nobody)
+        monkeypatch.setenv("USERPROFILE", nobody)
+        monkeypatch.setenv(name, str(inst.copy / "data"))
+        assert "home folder" in preview.root_problem(inst.copy), name
+        assert "home folder" in preview.root_problem(inst.copy / "data"), name
+    monkeypatch.setenv("HOME", nobody)
+    monkeypatch.setenv("USERPROFILE", nobody)
+    monkeypatch.setenv("HOMEDRIVE", str(inst.copy))
+    monkeypatch.setenv("HOMEPATH", os.sep + "data")
     assert "home folder" in preview.root_problem(inst.copy)
-    monkeypatch.setenv("HOME", str(inst.tmp / "nobody"))
+    monkeypatch.delenv("HOMEDRIVE")
+    monkeypatch.delenv("HOMEPATH")
     wow_inside = inst.tmp / "copy-with-wow"
     (wow_inside / "Games" / "World of Warcraft").mkdir(parents=True)
     assert "World of Warcraft" in preview.root_problem(wow_inside)
@@ -396,17 +411,25 @@ def test_inside_and_outside_paths(on):
     (copy / "inner-link").symlink_to(copy / "sub", target_is_directory=True)
     (copy / "sub-out").symlink_to(on.saved, target_is_directory=True)
     inside = [copy, copy / "x", "x", "data/new.db", copy / "inner-link" / "x",
-              f"{copy}/sub/../x", copy / preview.TMP_NAME / "t"]
+              f"{copy}/sub/../x", copy / preview.TMP_NAME / "t", "sub/../x",
+              os.path.join(str(copy), "sub", "..", "x"), "./sub/./../x"]
     outside_paths = [outside / "x", on.sv, "../outside/x", f"{copy}/../outside/x",
                      copy / "to-outside" / "x", copy / "file-link", copy / "dangling",
-                     # POSIX follows the link before "..": .../SavedVariables/../x is outside
-                     f"{copy}/sub-out/../x", "", os.path.abspath(os.sep)]
+                     # ".." after a link is refused on every system: POSIX follows
+                     # the link first (.../SavedVariables/../x is outside), Windows
+                     # drops "sub-out\\.." first (copy\\x); fail safe, same everywhere
+                     f"{copy}/sub-out/../x", f"{copy}/inner-link/../x",
+                     copy / "sub-out" / ".." / "x", "sub-out/../x", "inner-link/../sub/x",
+                     "", os.path.abspath(os.sep)]
     for p in inside:
         assert preview.is_inside(p), p
     for p in outside_paths:
         assert not preview.is_inside(p), p
         with pytest.raises(preview.PreviewWriteBlocked):
             preview.check_write(p, "test")
+    with pytest.raises(PermissionError):           # the audit hook too
+        open(f"{copy}/sub-out/../x", "w")
+    assert not (copy / "x").exists() and not (on.saved.parent / "x").exists()
 
 
 # -- the audit hook: every way of writing a file ---------------------------------------
