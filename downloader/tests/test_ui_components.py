@@ -23,6 +23,8 @@ from auction_forever.gui.ui import (Action, ActionList, ConfirmDialog, DetailPan
                                     LockedNotice, MoneyField, Notice, Risk, RiskList,
                                     StatusChip, SyncChip, Toast, parse_gold,
                                     show_toast)
+from auction_forever.gui.ui import dialogs as dialogs_mod  # noqa: E402
+from auction_forever.gui.ui import draft as draft_mod  # noqa: E402
 from auction_forever.gui.ui import money as money_mod  # noqa: E402
 from auction_forever.gui.ui import style as ui_style  # noqa: E402
 from auction_forever.gui.ui import sync as S  # noqa: E402
@@ -198,12 +200,69 @@ def test_a_receipt_from_before_the_write_does_not_confirm():
 
 
 def test_revisions_only_go_forward():
+    m, c = model()
+    assert m.written(2)
+    assert m.receive_receipt(LoadReceipt(2, c.t + 1))
+    # a late, older export that finishes after a newer one is ignored, never raises
+    assert m.written(2) is False
+    assert m.written(1) is False
+    assert m.revision == 2 and m.confirmed
+    for bad in (True, 3.0, "3", None):
+        with pytest.raises(TypeError):
+            m.written(bad)
+    assert m.written(S.MAX_REVISION + 1) is False
+    assert m.revision == 2
+
+
+def test_a_change_saved_during_the_write_keeps_the_model_out_of_green():
+    """N-03 review P1-1: the write started before the edit, so Data.lua does not
+    have it; a receipt for that written revision must not show "Loaded"."""
+    m, c = model()
+    m.mark_saved(2)
+    m.start_write()
+    c.t += 1
+    m.mark_saved()                      # saved while Data.lua is being written
+    assert m.stage == S.WRITING and m.changes == 3
+    c.t += 1
+    assert m.written(1)
+    assert m.revision == 1 and m.changes == 1 and m.stage == S.SAVED
+    v = m.view()
+    assert v.stage == S.SAVED and v.posts_postponed and v.tone != "ok"
+    assert "1 change)" in v.text
+    # the receipt of revision 1 is real, but the app holds a newer, unwritten change
+    assert not m.receive_receipt(LoadReceipt(1, c.t + 5))
+    m.user_typed_reload()
+    m.ack_load_seen(c.t + 5)
+    c.t += 10_000
+    m.tick()
+    assert m.stage == S.SAVED and not m.confirmed and m.view().posts_postponed
+    # the next write has it; its own receipt confirms
+    m.start_write()
+    assert m.written(2)
+    assert m.changes == 0 and m.stage == S.PENDING
+    assert m.receive_receipt(LoadReceipt(2, c.t + 1))
+    assert m.confirmed and m.view().tone == "ok" and not m.view().posts_postponed
+
+
+def test_a_write_failure_after_a_change_during_the_write_keeps_every_change():
     m, _c = model()
-    m.written(2)
-    with pytest.raises(ValueError):
-        m.written(2)
-    with pytest.raises(ValueError):
-        m.written(1)
+    m.mark_saved()
+    m.start_write()
+    m.mark_saved(2)
+    m.write_failed("Disk full.")
+    assert m.changes == 3 and m.view().stage == S.ERROR
+    m.start_write()
+    assert m.written(1) and m.changes == 0 and m.stage == S.PENDING
+
+
+def test_view_never_green_or_unpostponed_with_unwritten_changes():
+    m, c = model()
+    m.written(1)
+    assert m.receive_receipt(LoadReceipt(1, c.t + 1))
+    m.changes = 1                       # forced: the stage still says LOADED
+    assert not m.confirmed
+    v = m.view()
+    assert v.tone != "ok" and v.posts_postponed and v.stage == S.SAVED
 
 
 @pytest.mark.parametrize("signal", ["timeout", "user_reload", "ack_load"])
@@ -291,10 +350,92 @@ def test_state_survives_a_restart(tmp_path):
     {"version": 99, "stage": "loaded", "revision": 3},
     {"version": 1, "stage": "bogus", "revision": 3, "written_at": 1.0},
     None, "nonsense",
-])
+    # N-03 review P2-3: the receipt is older than the write
+    {"version": 1, "stage": "loaded", "revision": 3, "written_at": 1000,
+     "receipt": {"revision": 3, "loaded_at": 10}},
+    # damaged times: not finite, negative, absurdly far in the future
+    {"version": 1, "stage": "loaded", "revision": 3, "written_at": float("nan"),
+     "receipt": {"revision": 3, "loaded_at": 2000}},
+    {"version": 1, "stage": "loaded", "revision": 3, "written_at": float("inf"),
+     "receipt": {"revision": 3, "loaded_at": 2000}},
+    {"version": 1, "stage": "loaded", "revision": 3, "written_at": 1000,
+     "receipt": {"revision": 3, "loaded_at": float("inf")}},
+    {"version": 1, "stage": "loaded", "revision": 3, "written_at": 1000,
+     "receipt": {"revision": 3, "loaded_at": float("nan")}},
+    {"version": 1, "stage": "loaded", "revision": 3, "written_at": -5,
+     "receipt": {"revision": 3, "loaded_at": 2000}},
+    {"version": 1, "stage": "loaded", "revision": 3, "written_at": 1e20,
+     "receipt": {"revision": 3, "loaded_at": 1e21}},
+    {"version": 1, "stage": "loaded", "revision": 3, "written_at": "x",
+     "receipt": {"revision": 3, "loaded_at": 2000}},
+    # P3-8: bool and float revisions are not revisions
+    {"version": 1, "stage": "loaded", "revision": True, "written_at": 1000,
+     "receipt": {"revision": True, "loaded_at": 2000}},
+    {"version": 1, "stage": "loaded", "revision": 3, "written_at": 1000,
+     "receipt": {"revision": 3.9, "loaded_at": 2000}},
+    {"version": 1, "stage": "loaded", "revision": 3.0, "written_at": 1000,
+     "receipt": {"revision": 3, "loaded_at": 2000}},
+    {"version": 1, "stage": "loaded", "revision": 10**15, "written_at": 1000,
+     "receipt": {"revision": 10**15, "loaded_at": 2000}},
+    # P1-1: unwritten changes
+    {"version": 1, "stage": "loaded", "revision": 3, "written_at": 1000, "changes": 2,
+     "receipt": {"revision": 3, "loaded_at": 2000}},
+], ids=lambda b: json.dumps(b) if isinstance(b, dict) else repr(b))
 def test_a_damaged_saved_state_is_never_upgraded_to_loaded(bad):
-    m = S.SyncModel.from_dict(bad)
+    m = S.SyncModel.from_dict(bad, clock=lambda: 3000.0)
     assert not m.confirmed and m.view().tone != "ok"
+    # a receipt arriving after the restart is still judged by the live rules
+    m.receive_receipt(LoadReceipt(3, 0.5))
+    assert not m.confirmed
+
+
+def test_a_consistent_saved_state_is_restored_green():
+    good = {"version": 1, "stage": "loaded", "revision": 3, "written_at": 1000,
+            "receipt": {"revision": 3, "loaded_at": 2000}}
+    assert S.SyncModel.from_dict(good, clock=lambda: 3000.0).confirmed
+
+
+def test_a_bad_written_time_is_restored_as_saved_and_a_huge_revision_resets():
+    m = S.SyncModel.from_dict({"version": 1, "stage": "pending", "revision": 5,
+                               "written_at": float("nan")}, clock=lambda: 3000.0)
+    assert m.stage == S.SAVED and m.written_at is None
+    assert not m.receive_receipt(LoadReceipt(5, 0.5))
+    huge = S.SyncModel.from_dict({"version": 1, "stage": "pending", "revision": 10**15,
+                                  "written_at": 1000}, clock=lambda: 3000.0)
+    assert huge.revision == 0 and huge.stage == S.SAVED
+    assert huge.written(1)              # later exports are not refused forever
+
+
+@pytest.mark.parametrize("ts", [float("nan"), float("inf"), -float("inf"), 1e20, -5.0,
+                                0.0, "x", True])
+def test_damaged_times_never_raise_when_shown(app, ts):
+    """N-03 review P2-4: a damaged time renders as --:--; it never raises in view()
+    or in the chip (Windows raises OSError for negative times in localtime)."""
+    assert S._clock(ts) == "--:--"
+    m, _c = model()
+    m.written(1)
+    m.written_at = ts
+    m.saved_at = ts
+    for stage in S.STAGES:
+        m.stage = stage
+        v = m.view()
+        assert v.tone != "ok"
+    SyncChip(m).refresh()
+
+
+def test_load_receipt_rejects_bool_float_and_non_finite():
+    for d in ({"revision": True, "loaded_at": 1.0}, {"revision": 3.9, "loaded_at": 1.0},
+              {"revision": "3", "loaded_at": 1.0}, {"revision": 0, "loaded_at": 1.0},
+              {"revision": 3, "loaded_at": float("nan")}, {"revision": 3, "loaded_at": True},
+              {"revision": 3, "loaded_at": "1"}):
+        with pytest.raises(ValueError):
+            LoadReceipt.from_dict(d)
+    assert LoadReceipt.from_dict({"revision": 3, "loaded_at": 7}) == LoadReceipt(3, 7.0)
+    m, c = model()
+    m.written(1)
+    assert not m.receive_receipt(LoadReceipt(True, c.t + 1))   # type: ignore[arg-type]
+    assert not m.receive_receipt(LoadReceipt(1, float("nan")))
+    assert m.receive_receipt(LoadReceipt(1, c.t + 1))
 
 
 def test_an_interrupted_write_is_restored_as_saved():
@@ -338,6 +479,22 @@ def test_sync_chip_renders_green_only_when_confirmed(app):
     chip.refresh()
     assert chip.property("tone") == "unconfirmed"
     assert not hasattr(chip, "set_status")
+
+
+def test_sync_chip_downgrades_instead_of_raising(app, monkeypatch, caplog):
+    """N-03 review P3-7: a model that claims green without a receipt is shown as
+    not confirmed and logged; the chip never raises in the app."""
+    m, c = model()
+    m.written(1)
+    m.receive_receipt(LoadReceipt(1, c.t + 1))
+    chip = SyncChip(m)
+    assert chip.property("tone") == "ok"
+    green = m.view()
+    m.receipt = None                   # no longer confirmed, but a buggy view says green
+    monkeypatch.setattr(m, "view", lambda: green)
+    chip.refresh()
+    assert chip.property("tone") == "unconfirmed" and "Loaded" not in chip.text()
+    assert "green view without a receipt" in caplog.text
 
 
 # -- MoneyField: every parseGold case of the prototype v2.3.1 --------------------------
@@ -388,6 +545,17 @@ def test_parse_gold_never_rounds_and_caps_at_9999999g():
     assert parse_gold("2.00005").ok is False          # would round to 2g 0s 1c: refused
     assert parse_gold("9999999.0001").error == E.ERR_TOO_LARGE   # stricter than the prototype
     assert parse_gold("9999999.0000").copper == 99999990000
+
+
+def test_parse_gold_strips_a_pasted_bom_like_the_prototype_trim():
+    assert parse_gold("\ufeff2.5\u00a0").copper == 25000
+    assert parse_gold("\ufeff").error == E.ERR_EMPTY
+
+
+def test_gold_text_refuses_negative_amounts():
+    assert E.gold_text(25000) == "2.5" and E.gold_text(0) == "0"
+    with pytest.raises(ValueError):
+        E.gold_text(-5)
 
 
 def test_money_field_shows_before_and_after(app):
@@ -650,6 +818,72 @@ def test_draft_guard_survives_rebuilt_fields_and_keeps_selection(host):
     assert QApplication.focusWidget() is e2 and e2.selectedText() == "own"
 
 
+def test_draft_guard_two_money_fields_in_one_form_never_swap(host):
+    """N-03 review P1-2: every MoneyField's input is called MoneyInput; a draft typed
+    in one must stay in that one and must not fire the other's ``changed``."""
+    form = QWidget(objectName="LimitForm")
+    lay = QVBoxLayout(form)
+    a, b = MoneyField(before=10000), MoneyField(before=20000)
+    named = MoneyField(before=30000, name="reserve")
+    for f in (a, b, named):
+        lay.addWidget(f)
+    host.layout().addWidget(form)
+    assert a.edit.objectName() == b.edit.objectName() == "MoneyInput"
+    assert named.edit.objectName() == "MoneyInput_reserve"
+    guard = DraftGuard(form)
+    keys = {draft_mod._key(f.edit) for f in (a, b, named)}
+    assert len(keys) == 3
+    fired = []
+    b.changed.connect(fired.append)
+    a.edit.setText("5")
+    for _ in range(2):
+        with guard.refreshing():
+            a.set_value(10000)
+            b.set_value(20000)
+            named.set_value(30000)
+    assert a.value() == 50000 and b.value() == 20000 and named.value() == 30000
+    assert fired == []                  # B never received A's 5g (nor any change)
+    assert list(guard.drafts.values()) == ["5"]
+    b.edit.setText("7")
+    with guard.refreshing():
+        a.set_value(10000)
+        b.set_value(20000)
+    assert (a.value(), b.value()) == (50000, 70000)
+
+
+def test_draft_guard_fields_added_outside_a_refresh_are_watched(host):
+    """N-03 review P3-9: a field added after the guard and edited before the next
+    refresh keeps its draft from that refresh on (watch() at the start of it)."""
+    form = QWidget()
+    QVBoxLayout(form)
+    host.layout().addWidget(form)
+    guard = DraftGuard(form)
+    late = QLineEdit(objectName="late")
+    form.layout().addWidget(late)
+    with guard.refreshing():
+        late.setText("db")
+    late.setText("mine")
+    with guard.refreshing():
+        late.setText("db")
+    assert late.text() == "mine"
+
+
+def test_draft_guard_unnamed_fields_keep_their_own_identity(host):
+    form = QWidget()
+    QVBoxLayout(form)
+    host.layout().addWidget(form)
+    first = QLineEdit()
+    form.layout().addWidget(first)
+    key = draft_mod._key(first)
+    assert draft_mod._key(first) == key
+    first.setParent(None)
+    first.deleteLater()
+    pump()
+    second = QLineEdit()
+    form.layout().addWidget(second)
+    assert draft_mod._key(second) != key   # a new widget never inherits an old draft
+
+
 def tab_order(top):
     out, w = [], top.nextInFocusChain()
     while w is not top and w not in out:
@@ -684,6 +918,42 @@ def test_confirm_dialog_fits_and_buttons_stay_visible(app, available):
     assert d.scroll.horizontalScrollBarPolicy() == Qt.ScrollBarAlwaysOff
     assert d.body.width() <= d.scroll.viewport().width()
     d.close()
+
+
+@pytest.mark.parametrize("available", [MATRIX[0], MATRIX[-1]],
+                         ids=lambda s: f"{s.width()}x{s.height()}")
+def test_confirm_dialog_wraps_long_unbroken_paths_and_names(app, available):
+    """N-03 review P2-5: a word wider than the dialog (a SavedVariables path, a long
+    item name) wraps too; nothing is cut off horizontally."""
+    path = ("C:\\Program Files (x86)\\World of Warcraft\\_retail_\\WTF\\Account\\"
+            "ABCDEFGHIJ123456\\SavedVariables\\AuctionForeverSell_Data_backup_copy.lua.bak")
+    path = path + "\\" + "x" * 30
+    assert len(path) >= 160
+    name = "Q" * 170
+    d = ConfirmDialog("Replace " + name + "?", "Replace the file", "Writes " + path,
+                      details=path + "\n" + name)
+    d.fit_to(QRect(0, 0, available.width(), available.height()))
+    d.show()
+    pump()
+    viewport = d.scroll.viewport().width()
+    assert d.body.width() <= viewport
+    for label in (d.heading, d.consequence, d.details):
+        assert label.geometry().right() <= d.body.width(), label.objectName()
+        assert label.minimumSizeHint().width() <= viewport
+    # the text the player reads and copies has no break marks in it
+    assert d.details.plain_text == path + "\n" + name
+    assert d.details.text().replace(dialogs_mod.ZWSP, "") == path + "\n" + name
+    d.details.setSelection(0, len(d.details.text()))
+    d.details.copy_selection()
+    assert QApplication.clipboard().text() == path + "\n" + name
+    for b in (d.cancel_button, d.confirm_button):
+        assert b.isVisible() and b.visibleRegion().boundingRect().size() == b.size()
+    d.close()
+
+
+def test_breakable_leaves_ordinary_words_alone():
+    text = "12 items leave the buy list. Data.lua is written next."
+    assert dialogs_mod.breakable(text) == text
 
 
 def test_confirm_dialog_short_content_is_not_padded(app):

@@ -10,16 +10,24 @@ Use::
     # fields the player edited keep the player's value, focus, cursor and selection
 
 A field is a draft once the player changes it outside ``refreshing()``. Call
-``clean()`` after saving (or to drop the drafts). Fields are matched by
-objectName, so a refresh may rebuild them; fields without a name are matched
-by identity.
+``clean()`` after saving (or to drop the drafts).
+
+Fields are matched by a key unique in the window: the path of objectNames from
+the window down to the field, with the position among siblings of the same
+name at each level (``Form/MoneyField[1]/MoneyInput``). So a refresh may
+rebuild a named field and it keeps its draft, and two fields that share an
+objectName (two MoneyFields in one form) never swap their drafts. A field
+without an objectName is matched by identity (a token stored on the widget,
+never reused by another widget).
 """
 
 from __future__ import annotations
 
+import itertools
 from contextlib import contextmanager
 from typing import Any
 
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QAbstractButton, QAbstractSpinBox, QApplication, QComboBox,
                                QDoubleSpinBox, QLineEdit, QPlainTextEdit, QSpinBox, QTextEdit,
                                QWidget)
@@ -28,8 +36,40 @@ FIELD_TYPES = (QLineEdit, QAbstractSpinBox, QComboBox, QAbstractButton, QPlainTe
                QTextEdit)
 
 
+_TOKEN_PROP = "_draft_guard_token"
+_tokens = itertools.count(1)
+
+
+def _segment(w: QWidget) -> str:
+    """``name[i]``: objectName (or class name) and position among the siblings
+    with the same label, so two same-named siblings get different segments."""
+    label = w.objectName() or type(w).__name__
+    parent = w.parentWidget()
+    if parent is None:
+        return label
+    index = 0
+    for sib in parent.findChildren(QWidget, options=Qt.FindDirectChildrenOnly):
+        if sib is w:
+            break
+        if (sib.objectName() or type(sib).__name__) == label:
+            index += 1
+    return f"{label}[{index}]"
+
+
 def _key(w: QWidget) -> str:
-    return w.objectName() or f"id:{id(w)}"
+    """The draft key of a field: unique in its window (see the module docstring)."""
+    if not w.objectName():
+        token = w.property(_TOKEN_PROP)
+        if not token:
+            token = next(_tokens)
+            w.setProperty(_TOKEN_PROP, token)
+        return f"id:{token}"
+    parts = []
+    node: QWidget | None = w
+    while node is not None:
+        parts.append(_segment(node))
+        node = node.parentWidget()
+    return "/".join(reversed(parts))
 
 
 def _get(w: QWidget) -> Any:
@@ -146,6 +186,7 @@ class DraftGuard:
     def refreshing(self):
         """A refresh: afterwards the drafts, the focus, the cursor and the selection
         of the fields are what they were before it."""
+        self.watch()   # fields added since the last refresh (P3-9 of the N-03 review)
         focus = QApplication.focusWidget()
         focus_key = None
         cursor = None
