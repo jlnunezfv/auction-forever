@@ -168,11 +168,17 @@ def connect(db_path, **kwargs) -> sqlite3.Connection:
     return conn
 
 
-def connect_ro(db_path, timeout: float = 30, **kwargs) -> sqlite3.Connection:
+def connect_ro(db_path, timeout: float = 30, check_first: bool = False,
+               **kwargs) -> sqlite3.Connection:
     """A read-only connection to history.db with stats.db and addon.db
-    attached (once split)."""
+    attached (once split). ``check_first``: history.db must be readable before
+    the split files are looked for, so a locked history.db raises after ONE
+    wait of ``timeout`` (is_split takes a lock error for "not split", after
+    waiting ``timeout`` once per part)."""
     conn = sqlite3.connect(uri(db_path, "ro"), uri=True, timeout=timeout, **kwargs)
     try:
+        if check_first:
+            conn.execute("SELECT count(*) FROM main.sqlite_master").fetchone()
         attach_all(conn, db_path, readonly=True)
     except sqlite3.Error:
         conn.close()
