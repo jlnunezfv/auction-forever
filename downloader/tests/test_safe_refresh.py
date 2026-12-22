@@ -685,3 +685,48 @@ def test_a_field_typed_back_to_its_stored_value_is_not_a_draft(app):
     with guard.refreshing():
         edit.setText("fr_FR")
     assert edit.text() == "fr_FR" and not guard.conflicts
+
+
+# -- merge of N-03 review 2 (rows matched by position) ---------------------------------
+def test_put_back_drafts_and_spin_box_typing_follow_the_row_rules(app):
+    """A draft put back after a partial save survives the next refresh; typing in an
+    spin box row matched by position is dropped (never moved) when a row is added on top."""
+    from PySide6.QtWidgets import QLineEdit, QSpinBox, QVBoxLayout
+
+    from auction_forever.gui.ui import DraftGuard
+
+    form = QWidget(objectName="Rows")
+    QVBoxLayout(form)
+    form.show()
+
+    def build(n):
+        for child in form.findChildren(QWidget, options=Qt.FindDirectChildrenOnly):
+            child.setParent(None)
+            child.deleteLater()
+        reason = QLineEdit(objectName="reason")
+        form.layout().addWidget(reason)
+        boxes = []
+        for _ in range(n):
+            b = QSpinBox(objectName="price", maximum=1000)
+            b.setKeyboardTracking(False)
+            form.layout().addWidget(b)
+            boxes.append(b)
+        return reason, boxes
+
+    guard = DraftGuard(form)
+    with guard.refreshing():
+        reason, boxes = build(2)
+    reason.setText("mine")
+    saved = dict(guard.drafts)
+    guard.clean()
+    with guard.refreshing():
+        reason, boxes = build(2)
+    guard.put_back(saved)
+    with guard.refreshing():
+        reason, boxes = build(2)
+    assert reason.text() == "mine"
+    type_into(boxes[0], "5")
+    with guard.refreshing():
+        reason, boxes = build(3)          # a row added on top of the edited one
+    assert all("5" not in b.lineEdit().text() and b.value() == 0 for b in boxes)
+    assert guard._typing == {}

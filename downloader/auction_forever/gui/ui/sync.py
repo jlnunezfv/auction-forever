@@ -20,9 +20,15 @@ Evidence rules (D-06, 22-12), enforced here and unit-tested:
   the write the model stays "Saved" (posts postponed) until the next write,
   and a receipt for the written revision is never green while the app holds
   changes that are not written yet;
+* writes may overlap (tasks run in parallel): every write in flight is
+  tracked by its revision with the changes it covers. A write that ends
+  subtracts only its own changes; the stage stays "Writing" while any write
+  is still running, and a receipt confirms only when no write is in flight,
+  no change is unwritten, and it is for the newest written revision;
 * a restored state that does not hold together (timestamps that are not
-  finite or out of range, a receipt older than the write) is downgraded,
-  never shown green, and showing it never raises.
+  finite or out of range, a receipt older than the write, a revision too
+  close to ``MAX_REVISION`` to write again) is downgraded or reset, never
+  shown green, and showing it never raises.
 """
 
 from __future__ import annotations
@@ -57,6 +63,9 @@ STATE_VERSION = 1
 # is damage, not data (year 3000; far more exports than a lifetime of play).
 MAX_TIMESTAMP = 32_503_680_000.0
 MAX_REVISION = 2**31 - 1
+# A restored revision above this is damage too: the model must still be able to
+# write many more revisions after it (otherwise it would stay "Writing" for good).
+MAX_RESTORED_REVISION = MAX_REVISION // 2
 
 log = logging.getLogger(__name__)
 
@@ -146,9 +155,13 @@ class SyncModel:
         self.stage = SAVED
         self.revision = 0            # last exported revision (0 = nothing exported yet)
         self.changes = 0             # changes saved in the app and not written yet
-        # changes the write in progress covers (those saved before it started);
-        # None when no write is in progress
-        self._in_write: int | None = None
+        # Change bookkeeping for overlapping writes: ``_saved_seq`` counts every change
+        # saved (a running total), ``_written_seq`` is the running total the newest
+        # finished write covered, and ``_in_flight`` maps the revision of each write
+        # still running to the running total it covers (changes saved before it began).
+        self._saved_seq = 0
+        self._written_seq = 0
+        self._in_flight: dict[int, int] = {}
         self.saved_at: float | None = None
         self.written_at: float | None = None
         self.error = ""
@@ -158,44 +171,78 @@ class SyncModel:
     # -- events ------------------------------------------------------------------
     def mark_saved(self, changes: int = 1) -> None:
         """Changes saved in the app; Data.lua is written next."""
-        self.changes += max(0, int(changes))
+        n = max(0, int(changes))
+        self.changes += n
+        self._saved_seq += n
         self.saved_at = self.clock()
-        if self.stage != WRITING:
+        if not self._in_flight:
             self.stage = SAVED
 
-    def start_write(self) -> None:
-        """A write of Data.lua starts: it contains the changes saved until now. Changes
-        saved during the write are not in it and stay to be written next."""
+    @property
+    def writing(self) -> bool:
+        """A write of Data.lua is in flight."""
+        return bool(self._in_flight)
+
+    def start_write(self, revision: int | None = None) -> int:
+        """A write of Data.lua of ``revision`` starts: it contains the changes saved
+        until now. Changes saved during the write are not in it and stay to be written
+        next. Without ``revision`` the next free one is used. Returns the revision the
+        write is tracked by: pass it to ``written()`` / ``write_failed()``."""
+        if revision is None:
+            revision = max([self.revision, *self._in_flight]) + 1
+        elif isinstance(revision, bool) or not isinstance(revision, int):
+            raise TypeError(f"export revision must be an int, not {revision!r}")
+        self._in_flight[revision] = self._saved_seq
         self.stage = WRITING
         self.error = ""
-        self._in_write = self.changes
+        return revision
 
-    def write_failed(self, message: str) -> None:
+    def write_failed(self, message: str, revision: int | None = None) -> None:
+        """The write of ``revision`` failed (every write in flight when None)."""
+        if revision is None:
+            self._in_flight.clear()
+        else:
+            self._in_flight.pop(revision, None)
         self.stage = ERROR
         self.error = str(message)
-        self._in_write = None
 
     def written(self, revision: int) -> bool:
         """Data.lua of ``revision`` is written. A new export resets the confirmation.
 
-        Returns False (and changes nothing) for a revision that is not newer than the
-        last one: a late, older export finishing after a newer one is ignored. If
-        changes were saved while the file was being written, they are not in it: the
-        stage becomes Saved (posts postponed), not "written"."""
+        Returns False for a revision that is not newer than the last one: a late,
+        older export finishing after a newer one is ignored (it only stops being in
+        flight). If changes were saved while the file was being written, they are not
+        in it: the stage becomes Saved (posts postponed), not "written". While another
+        write is still in flight the stage stays Writing."""
         if isinstance(revision, bool) or not isinstance(revision, int):
             raise TypeError(f"export revision must be an int, not {revision!r}")
-        if revision <= self.revision or revision > MAX_REVISION:
+        stale = revision <= self.revision or revision > MAX_REVISION
+        if revision in self._in_flight:
+            covers = self._in_flight.pop(revision)
+        elif self._in_flight and not stale:
+            # a write not announced under this revision: assume the oldest write in
+            # flight ended (it covers the fewest changes, so nothing is over-counted)
+            covers = self._in_flight.pop(min(self._in_flight))
+        else:
+            covers = self._saved_seq
+        if stale:
             log.warning("sync: export revision %s ignored (last %s)", revision, self.revision)
+            if self.stage == WRITING and not self._in_flight:
+                # the newer write already ended: back to what it left
+                self.stage = PENDING if self.revision > 0 and not self.changes else SAVED
             return False
-        covered = self.changes if self._in_write is None else self._in_write
-        self._in_write = None
         self.revision = revision
         self.written_at = self.clock()
-        self.changes = max(0, self.changes - covered)
+        if covers > self._written_seq:
+            self.changes = max(0, self.changes - (covers - self._written_seq))
+            self._written_seq = covers
         self.error = ""
         self.receipt = None
         self.unknown_reason = None
-        self.stage = SAVED if self.changes else PENDING
+        if self._in_flight:
+            self.stage = WRITING   # a newer (or other) write is still running
+        else:
+            self.stage = SAVED if self.changes else PENDING
         return True
 
     def user_typed_reload(self) -> None:
@@ -220,6 +267,8 @@ class SyncModel:
             return False
         if self.changes:
             return False   # the app holds changes the written file does not have
+        if self._in_flight:
+            return False   # a write is running: the file is being replaced
         if (self.revision <= 0 or receipt.revision != self.revision
                 or self.stage not in (PENDING, UNKNOWN)):
             return False   # older (or unknown) revision, or the file changed since
@@ -242,6 +291,7 @@ class SyncModel:
         """Loaded with a receipt for the exported revision (the only green state)."""
         return (self.stage == LOADED and self.receipt is not None and self.revision > 0
                 and self.receipt.revision == self.revision and self.changes == 0
+                and not self._in_flight
                 and self.receipt.is_valid()
                 and (self.written_at is None or (_valid_time(self.written_at)
                                                  and self.receipt.loaded_at >= self.written_at)))
@@ -252,7 +302,9 @@ class SyncModel:
         chs = f"{n} change{'s' if n != 1 else ''}"
         written = _clock(self.written_at)
         stage = self.stage
-        if n and stage in (PENDING, UNKNOWN, LOADED):
+        if self._in_flight and stage != ERROR:
+            stage = WRITING   # a write is running: never green, posts postponed
+        elif n and stage in (PENDING, UNKNOWN, LOADED):
             stage = SAVED   # unwritten changes: never green, posts postponed
         if stage == SAVED:
             return SyncView(SAVED, "pending", "Saved in the app \u00b7 not written yet",
@@ -311,13 +363,15 @@ class SyncModel:
             return m
         try:
             rev = d.get("revision") or 0
-            if isinstance(rev, bool) or not isinstance(rev, int) or rev > MAX_REVISION:
+            if (isinstance(rev, bool) or not isinstance(rev, int)
+                    or rev > MAX_RESTORED_REVISION):
                 raise ValueError(f"damaged revision {rev!r}")
             m.revision = max(0, rev)
             changes = d.get("changes") or 0
             if isinstance(changes, bool) or not isinstance(changes, int):
                 raise ValueError(f"damaged change count {changes!r}")
             m.changes = max(0, changes)
+            m._saved_seq = m.changes
             m.saved_at = _restore_time(d.get("saved_at"))
             m.written_at = _restore_time(d.get("written_at"))
             m.error = str(d.get("error") or "")

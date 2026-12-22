@@ -16,9 +16,21 @@ Fields are matched by a key unique in the window: the path of objectNames from
 the window down to the field, with the position among siblings of the same
 name at each level (``Form/MoneyField[1]/MoneyInput``). So a refresh may
 rebuild a named field and it keeps its draft, and two fields that share an
-objectName (two MoneyFields in one form) never swap their drafts. A field
+objectName in a fixed form (two MoneyFields) never swap their drafts. A field
 without an objectName is matched by identity (a token stored on the widget,
 never reused by another widget).
+
+Same-named siblings are matched by POSITION. When a refresh adds or removes a
+sibling of the same name anywhere on a field's path (a row inserted above or
+removed above the edited one), a position may now be another row: such a
+draft is DROPPED (the refresh's value is shown), never moved to another row.
+Repeated rows (a price per row in a list) must therefore name every repeated
+level by a stable id (the field, e.g. ``MoneyField(name=str(item_id))``, and
+its row widget if rows are containers): then the draft follows its row
+whatever the refresh adds or removes. A refresh that keeps the number
+of same-named rows but replaces one cannot be told apart from no change, so
+unnamed repeated rows are only safe in a fixed form. Old widgets must leave
+the tree during the refresh (``setParent(None)`` before ``deleteLater()``).
 
 Added in N-04 (the classic pages use it, UX-015):
 
@@ -74,6 +86,23 @@ def _segment(w: QWidget) -> str:
         if (sib.objectName() or type(sib).__name__) == label:
             index += 1
     return f"{label}[{index}]"
+
+
+def _layout(w: QWidget) -> tuple[int, ...]:
+    """How many same-named siblings each level of ``w``'s path has. A draft is put
+    back only where this is unchanged (see the module docstring)."""
+    out = []
+    node: QWidget | None = w
+    while node is not None:
+        parent = node.parentWidget()
+        if parent is None:
+            break
+        label = node.objectName() or type(node).__name__
+        siblings = parent.findChildren(QWidget, options=Qt.FindDirectChildrenOnly)
+        out.append(len([s for s in siblings
+                        if (s.objectName() or type(s).__name__) == label]))
+        node = parent
+    return tuple(out)
 
 
 def _key(w: QWidget) -> str:
@@ -163,6 +192,8 @@ class DraftGuard:
         self.conflicts: dict[str, Any] = {}   # key -> the value stored now
         self._base: dict[str, Any] = {}       # key -> the value the last refresh showed
         self._typing: dict[str, str] = {}     # spin box key -> text typed, not committed
+        self._layouts: dict[str, tuple[int, ...]] = {}   # key -> _layout() when typed
+        self._typing_layouts: dict[str, tuple[int, ...]] = {}
         self._watched: set[int] = set()
         self._typing_watched: set[int] = set()
         self._immediate: set[int] = set()
@@ -196,6 +227,7 @@ class DraftGuard:
             for box in boxes:
                 self._immediate.add(id(box))
                 self.drafts.pop(_key(box), None)
+                self._layouts.pop(_key(box), None)
 
     def watch(self) -> None:
         """Watch the fields now in the container (also called after a refresh)."""
@@ -226,17 +258,23 @@ class DraftGuard:
         if key in self._base and self._base[key] == value:
             # typed back to what is stored: not a draft (nor a conflict)
             self.drafts.pop(key, None)
+            self._layouts.pop(key, None)
             self.conflicts.pop(key, None)
         else:
             self.drafts[key] = value
+            self._layouts[key] = _layout(w)
 
     def _typed(self, box: QAbstractSpinBox, text: str) -> None:
         if not self._quiet:
-            self._typing[_key(box)] = text
+            key = _key(box)
+            self._typing[key] = text
+            self._typing_layouts[key] = _layout(box)
 
     def _committed(self, box: QAbstractSpinBox) -> None:
         if not self._quiet:
-            self._typing.pop(_key(box), None)
+            key = _key(box)
+            self._typing.pop(key, None)
+            self._typing_layouts.pop(key, None)
 
     # -- API ------------------------------------------------------------------------
     def is_draft(self, w: QWidget) -> bool:
@@ -245,12 +283,15 @@ class DraftGuard:
     def clean(self, w: QWidget | None = None) -> None:
         if w is None:
             self.drafts.clear()
+            self._layouts.clear()
             self.conflicts.clear()
             self._typing.clear()
+            self._typing_layouts.clear()
         else:
-            self.drafts.pop(_key(w), None)
-            self.conflicts.pop(_key(w), None)
-            self._typing.pop(_key(w), None)
+            key = _key(w)
+            for d in (self.drafts, self._layouts, self.conflicts, self._typing,
+                      self._typing_layouts):
+                d.pop(key, None)
 
     def keep_mine(self) -> None:
         """Changed outside: keep the player's values (asked again only if the
@@ -263,6 +304,7 @@ class DraftGuard:
         with self.quiet():
             for key, value in list(self.conflicts.items()):
                 self.drafts.pop(key, None)
+                self._layouts.pop(key, None)
                 w = by_key.get(key)
                 if w is not None and _get(w) != value:
                     _set(w, value)
@@ -286,6 +328,7 @@ class DraftGuard:
                     _set(w, value)
                 if _get(w) == value and self._base.get(key, _MISSING) != value:
                     self.drafts[key] = value
+                    self._layouts[key] = _layout(w)
 
     def field(self, key: str) -> QWidget | None:
         return {_key(w): w for w in self.fields()}.get(key)
@@ -321,12 +364,21 @@ class DraftGuard:
             yield
             self.watch()
             by_key = {_key(w): w for w in self.fields()}
+            for key in list(self.drafts):
+                w = by_key.get(key)
+                if w is not None and _layout(w) != self._layouts.get(key):
+                    # same-named siblings came or went: this position may be another
+                    # row now, so the draft is dropped, never moved (N-03 review 2 P2-2)
+                    del self.drafts[key]
+                    self._layouts.pop(key, None)
+                    self.conflicts.pop(key, None)
             shown = {key: _get(w) for key, w in by_key.items()}
             for key, value in list(self.drafts.items()):
                 if key not in shown:
                     continue
                 if shown[key] == value:      # the stored value is the player's now
                     del self.drafts[key]
+                    self._layouts.pop(key, None)
                     self.conflicts.pop(key, None)
                     continue
                 before = self._base.get(key, _MISSING)
@@ -335,18 +387,23 @@ class DraftGuard:
             self._base.update(shown)
             for key, value in list(self.drafts.items()):
                 w = by_key.get(key)
-                if w is not None and _get(w) != value:
+                if w is None:
+                    continue
+                if _get(w) != value:
                     _set(w, value)
                     if _get(w) != value:   # the choice is gone (a combo entry): not guessed
                         del self.drafts[key]
+                        self._layouts.pop(key, None)
                         self.conflicts.pop(key, None)
             if after is not None:
                 after()
             boxes = {_key(b): b for b in self.container.findChildren(QAbstractSpinBox)}
             for key, text in list(self._typing.items()):
                 box = boxes.get(key)
-                if box is None:
+                if box is None or _layout(box) != self._typing_layouts.get(key):
+                    # gone, or same-named siblings came or went: never moved to another box
                     del self._typing[key]
+                    self._typing_layouts.pop(key, None)
                 elif box.lineEdit() is not None and box.lineEdit().text() != text:
                     box.lineEdit().setText(text)
         finally:
