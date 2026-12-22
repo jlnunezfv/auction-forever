@@ -99,10 +99,10 @@ jobs:
   # when asked for (Run workflow > ui_captures) and never on main. The jobs
   # above are not changed by it; it builds no exe and its artifact is not
   # the exe the updater looks for (the updater only takes main's builds).
-  # Retention: clean-artifacts.yml (daily, 03:17 UTC) deletes every artifact
-  # that is not one of main's 3 newest per name, so ui-captures is kept only
-  # until the next daily clean (under 24 h), whatever retention-days says:
-  # download it at once. The results are also printed in the job log and on
+  # Retention: clean-artifacts.yml (daily, 03:17 UTC, and after every build of
+  # main) deletes every artifact that is not one of main's 3 newest per name,
+  # so ui-captures is kept only until the next clean (under 24 h, possibly
+  # minutes), whatever retention-days says: download it at once. The results are also printed in the job log and on
   # the run's page (SUMMARY.md). Cost: see docs/audit/desktop-ux-n00/CAPTURES.md.
   ui-captures:
     if: github.event_name == 'workflow_dispatch' && inputs.ui_captures && github.ref != 'refs/heads/main'
