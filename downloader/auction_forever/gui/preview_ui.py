@@ -22,9 +22,12 @@ from PySide6.QtWidgets import (QAbstractButton, QFileDialog, QLabel, QLineEdit, 
                                QMessageBox, QVBoxLayout, QWidget)
 
 from .. import preview
+from .theme import LIGHT
 
-BAND_STYLE = ("QLabel#PreviewBand { background: #b00020; color: white; font-weight: 600;"
-              " padding: 6px 12px; }")
+# The band is the same strong red in both themes (white text, contrast > 6:1);
+# the colour comes from the theme tokens (N-02), never a literal here.
+BAND_STYLE = ("QLabel#PreviewBand { background: " + LIGHT["red"] + "; color: white;"
+              " font-weight: 600; padding: 6px 12px; }")
 
 # shared.actions that write outside the data of the copy, or move / delete
 # data, or change folders: off in preview (name -> what the message says)
