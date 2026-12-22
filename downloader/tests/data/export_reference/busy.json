@@ -1,0 +1,363 @@
+{
+ "case": "busy",
+ "steps": [
+  {
+   "addon_folder_files": null,
+   "broker_status": [
+    "The app is still preparing the database (see the status bar): the selling statistics are being computed. The prices are sent to the addon by themselves when it finishes."
+   ],
+   "data_dir_files": [
+    "_forever_",
+    "addon.db",
+    "history.db",
+    "stats.db"
+   ],
+   "data_lua_sha256": null,
+   "listsync": {
+    "lists_rev": 0,
+    "settings_rev": 0,
+    "stats_rev": 0,
+    "written_at": 0,
+    "written_gen": 0,
+    "written_lists_rev": 0,
+    "written_settings_rev": 0,
+    "written_stats_rev": 0
+   },
+   "on_done": [
+    [
+     false,
+     "the app is still preparing the database; the addon gets the data by itself when it finishes.",
+     "busy"
+    ]
+   ],
+   "prefs_file": null,
+   "publications": [],
+   "retries_waiting": 0,
+   "show_broker_calls": 0,
+   "status_bar": [],
+   "status_file": null,
+   "step": "Preparing the database: Send",
+   "tasks": [],
+   "toc_sha256": null
+  },
+  {
+   "addon_folder_files": null,
+   "broker_status": [
+    "The app is still preparing the database (see the status bar): the selling statistics are being computed. The prices are sent to the addon by themselves when it finishes."
+   ],
+   "data_dir_files": [
+    "_forever_",
+    "addon.db",
+    "history.db",
+    "stats.db"
+   ],
+   "data_lua_sha256": null,
+   "listsync": {
+    "lists_rev": 0,
+    "settings_rev": 0,
+    "stats_rev": 0,
+    "written_at": 0,
+    "written_gen": 0,
+    "written_lists_rev": 0,
+    "written_settings_rev": 0,
+    "written_stats_rev": 0
+   },
+   "prefs_file": null,
+   "publications": [],
+   "result": [
+    false,
+    "the app is still preparing the database; the addon gets the data by itself when it finishes.",
+    "busy"
+   ],
+   "retries_waiting": 0,
+   "show_broker_calls": 0,
+   "status_bar": [],
+   "status_file": null,
+   "step": "export_now",
+   "tasks": [],
+   "toc_sha256": null
+  },
+  {
+   "addon_folder_files": null,
+   "broker_status": [
+    "The app is still preparing the database (see the status bar): the selling statistics are being computed. The prices are sent to the addon by themselves when it finishes."
+   ],
+   "data_dir_files": [
+    "_forever_",
+    "addon.db",
+    "history.db",
+    "stats.db"
+   ],
+   "data_lua_sha256": null,
+   "listsync": {
+    "lists_rev": 1,
+    "settings_rev": 0,
+    "stats_rev": 0,
+    "written_at": 0,
+    "written_gen": 0,
+    "written_lists_rev": 0,
+    "written_settings_rev": 0,
+    "written_stats_rev": 0
+   },
+   "prefs_file": null,
+   "publications": [],
+   "retries_waiting": 1,
+   "show_broker_calls": 0,
+   "status_bar": [
+    "Saved in the app; NOT sent to the addon: the app is still preparing the database; the addon gets the data by itself when it finishes. Trying again in 30 s (or press Send to Price Broker now).",
+    "Added to the sell queue of PvE Horde, at Price Broker's live price. Saved; sending it to Price Broker Forever..."
+   ],
+   "status_file": null,
+   "step": "list change while preparing",
+   "tasks": [],
+   "toc_sha256": null
+  },
+  {
+   "addon_folder_files": [
+    "Data.lua",
+    "PriceBrokerForever_Data.toc"
+   ],
+   "broker_status": [
+    "Writing the prices..."
+   ],
+   "data_dir_files": [
+    "_forever_",
+    "addon.db",
+    "history.db",
+    "price-broker-export.json",
+    "stats.db"
+   ],
+   "data_lua_sha256": "5beb681898c0b275f9f06178156744d7e2942435811319a3d0864378837f6441",
+   "listsync": {
+    "lists_rev": 1,
+    "settings_rev": 0,
+    "stats_rev": 0,
+    "written_at": 1797700000,
+    "written_gen": 1,
+    "written_lists_rev": 1,
+    "written_settings_rev": 0,
+    "written_stats_rev": 0
+   },
+   "prefs_file": null,
+   "publications": [
+    [
+     1797700000,
+     1797700000,
+     "written",
+     null
+    ]
+   ],
+   "retries_waiting": 0,
+   "show_broker_calls": 1,
+   "status_bar": [
+    "Your lists are sent: Price Broker Forever's Data.lua was written at 17:06:40. Type /reload in the game to load them."
+   ],
+   "status_file": {
+    "at": 1797700000,
+    "constants": 275,
+    "error": "",
+    "folder": "<ROOT>/_forever_/Interface/AddOns/PriceBrokerForever_Data",
+    "generated_at": 1797700000,
+    "items": 3,
+    "markets": 2
+   },
+   "step": "retry after it ends",
+   "tasks": [
+    [
+     "Sending prices to Price Broker Forever",
+     "writing the prices"
+    ]
+   ],
+   "toc_sha256": "8c77cd12038f3ddf7434f0528db28a065fd2bd82cbf6849382fb5bef2ae715dd"
+  },
+  {
+   "addon_folder_files": [
+    "Data.lua",
+    "PriceBrokerForever_Data.toc"
+   ],
+   "data_dir_files": [
+    "_forever_",
+    "addon.db",
+    "history.db",
+    "price-broker-export.json",
+    "stats.db"
+   ],
+   "data_lua_sha256": "5beb681898c0b275f9f06178156744d7e2942435811319a3d0864378837f6441",
+   "listsync": {
+    "lists_rev": 1,
+    "settings_rev": 0,
+    "stats_rev": 0,
+    "written_at": 1797700000,
+    "written_gen": 1,
+    "written_lists_rev": 1,
+    "written_settings_rev": 0,
+    "written_stats_rev": 0
+   },
+   "on_done": [
+    [
+     false,
+     "the window is not ready yet.",
+     "busy"
+    ],
+    [
+     false,
+     "the window is not ready yet.",
+     "busy"
+    ]
+   ],
+   "prefs_file": null,
+   "publications": [
+    [
+     1797700000,
+     1797700000,
+     "written",
+     null
+    ]
+   ],
+   "status_file": {
+    "at": 1797700000,
+    "constants": 275,
+    "error": "",
+    "folder": "<ROOT>/_forever_/Interface/AddOns/PriceBrokerForever_Data",
+    "generated_at": 1797700000,
+    "items": 3,
+    "markets": 2
+   },
+   "step": "_send_lists without a window / page",
+   "toc_sha256": "8c77cd12038f3ddf7434f0528db28a065fd2bd82cbf6849382fb5bef2ae715dd"
+  },
+  {
+   "addon_folder_files": [
+    "Data.lua",
+    "PriceBrokerForever_Data.toc"
+   ],
+   "broker_status": [
+    "Writing the prices...",
+    "Not sent: database is locked"
+   ],
+   "data_dir_files": [
+    "_forever_",
+    "addon.db",
+    "history.db",
+    "price-broker-export.json",
+    "stats.db"
+   ],
+   "data_lua_sha256": "5beb681898c0b275f9f06178156744d7e2942435811319a3d0864378837f6441",
+   "listsync": {
+    "lists_rev": 1,
+    "settings_rev": 0,
+    "stats_rev": 0,
+    "written_at": 1797700000,
+    "written_gen": 1,
+    "written_lists_rev": 1,
+    "written_settings_rev": 0,
+    "written_stats_rev": 0
+   },
+   "on_done": [
+    [
+     false,
+     "database is locked",
+     "failed"
+    ]
+   ],
+   "prefs_file": null,
+   "publications": [
+    [
+     1797700000,
+     1797700000,
+     "written",
+     null
+    ]
+   ],
+   "retries_waiting": 0,
+   "show_broker_calls": 1,
+   "status_bar": [],
+   "status_file": {
+    "at": 1797700000,
+    "constants": 275,
+    "error": "database is locked",
+    "folder": "<ROOT>/_forever_/Interface/AddOns/PriceBrokerForever_Data",
+    "generated_at": 1797700000,
+    "items": 3,
+    "markets": 2
+   },
+   "step": "database locked",
+   "tasks": [
+    [
+     "Sending prices to Price Broker Forever",
+     "writing the prices"
+    ]
+   ],
+   "toc_sha256": "8c77cd12038f3ddf7434f0528db28a065fd2bd82cbf6849382fb5bef2ae715dd"
+  },
+  {
+   "addon_folder_files": [
+    "Data.lua",
+    "PriceBrokerForever_Data.toc"
+   ],
+   "broker_status": [
+    "Writing the prices..."
+   ],
+   "data_dir_files": [
+    "_forever_",
+    "addon.db",
+    "history.db",
+    "price-broker-export.json",
+    "stats.db"
+   ],
+   "data_lua_sha256": "5beb681898c0b275f9f06178156744d7e2942435811319a3d0864378837f6441",
+   "listsync": {
+    "lists_rev": 1,
+    "settings_rev": 0,
+    "stats_rev": 0,
+    "written_at": 1797700000,
+    "written_gen": 2,
+    "written_lists_rev": 1,
+    "written_settings_rev": 0,
+    "written_stats_rev": 0
+   },
+   "on_done": [
+    [
+     true,
+     "Prices sent at 2026-12-19 17:06: 3 item(s) in 2 market(s), to <ROOT>/_forever_/Interface/AddOns/PriceBrokerForever_Data. In the game type /reload to load them.",
+     "written"
+    ]
+   ],
+   "prefs_file": null,
+   "publications": [
+    [
+     1797700000,
+     1797700000,
+     "written",
+     null
+    ],
+    [
+     1797700000,
+     1797700000,
+     "written",
+     null
+    ]
+   ],
+   "retries_waiting": 0,
+   "show_broker_calls": 1,
+   "status_bar": [],
+   "status_file": {
+    "at": 1797700000,
+    "constants": 275,
+    "error": "",
+    "folder": "<ROOT>/_forever_/Interface/AddOns/PriceBrokerForever_Data",
+    "generated_at": 1797700000,
+    "items": 3,
+    "markets": 2
+   },
+   "step": "unlocked again",
+   "tasks": [
+    [
+     "Sending prices to Price Broker Forever",
+     "writing the prices"
+    ]
+   ],
+   "toc_sha256": "8c77cd12038f3ddf7434f0528db28a065fd2bd82cbf6849382fb5bef2ae715dd"
+  }
+ ]
+}

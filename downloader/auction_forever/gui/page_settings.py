@@ -18,7 +18,8 @@ from PySide6.QtWidgets import (QAbstractButton, QButtonGroup, QCheckBox, QComboB
                                QLabel, QLayout, QLineEdit, QMessageBox, QPushButton, QScrollArea,
                                QSpinBox, QStackedWidget, QTabWidget, QVBoxLayout, QWidget)
 
-from .. import addon_install, broker_export, datamove, dbfiles, ingame, listsync, tuning
+from .. import (addon_install, broker_export, datamove, ingame, listexport, listsync,
+               tuning)
 from ..config import FACTIONS, HELP, NESTED_HELP, REGIONS, RULESET_TYPES, WOWHEAD_MIN_SECONDS
 from .page import Page
 from .settings_analysis import DOT, AnalysisTab, matches
@@ -630,50 +631,16 @@ class SettingsPage(Page):
 
     def _export_job(self):
         """work(report) -> (ok, text, kind) for the current settings, or
-        (False, problem, kind) when it cannot start."""
-        folder = self._broker_folder()
-        problem = broker_export.check_folder(folder)
-        if problem:
-            self.broker_status.setText(problem)
-            return False, problem, listsync.SETUP
-        if self.shared.busy("Preparing the database"):
-            self.broker_status.setText(
-                "The app is still preparing the database (see the status bar): the selling"
-                " statistics are being computed. The prices are sent to the addon by"
-                " themselves when it finishes.")
-            return (False, "the app is still preparing the database; the addon gets the data by"
-                           " itself when it finishes.", listsync.BUSY)
-        get = self.shared.actions.get("config")
-        region = get().region if get else "eu"
-        home = self.prefs["home_market"]
-        try:   # report 45 F3: every export of the window keeps the budget
-            budget = int(self.prefs["flip_budget"] or 0)
-        except (KeyError, TypeError, ValueError):
-            budget = 0
-        sync = getattr(self.shared, "sync", None)
-        # read here, on the window's thread, before the export reads anything
-        settings_rev = sync.settings_rev if sync is not None else None
-        db_path = self.data.db_path
-
-        def work(_report):
-            import sqlite3
-            try:
-                conn = dbfiles.connect_ro(db_path, timeout=30)
-                try:
-                    result = broker_export.export(conn, region, folder, home, budget=budget,
-                                                  settings_rev=settings_rev)
-                finally:
-                    conn.close()
-            except listsync.StaleExport as exc:   # not a failure: a newer file is there
-                if exc.settings:
-                    return False, str(exc), listsync.STALE_SETTINGS
-                return False, str(exc), listsync.STALE
-            except (broker_export.ExportError, OSError, sqlite3.Error) as exc:
-                broker_export.save_status(db_path.parent, None, str(exc))
-                return False, str(exc), listsync.FAILED
-            broker_export.save_status(db_path.parent, result)
-            return True, result.text(), listsync.WRITTEN
-        return work
+        (False, problem, kind) when it cannot start (listexport.export_job,
+        UX N-06: the export itself lives outside the GUI)."""
+        job = listexport.export_job(self._broker_folder(), self.data.db_path, self.prefs,
+                                    busy=self.shared.busy,
+                                    config=self.shared.actions.get("config"),
+                                    sync=getattr(self.shared, "sync", None))
+        if isinstance(job, listexport.Refusal):
+            self.broker_status.setText(job.shown)
+            return job.result
+        return job
 
     def check_broker(self) -> None:
         """Like the scanner's button: installed version, newest version, update?"""

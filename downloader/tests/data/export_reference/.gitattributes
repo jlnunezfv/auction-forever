@@ -1,0 +1,3 @@
+# The reference is compared byte for byte (Data.lua goldens): no line-ending
+# conversion on checkout (Windows runners convert by default).
+* -text
