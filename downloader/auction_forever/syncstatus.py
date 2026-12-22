@@ -148,14 +148,10 @@ def read(snap: SyncSnapshot, db_path, region: str = "", full: bool = False,
     conn = None
     deadline = time.monotonic() + timeout
     try:
-        # dbfiles.connect_ro in two steps, so a locked history.db is seen by ONE
-        # statement before the split files are looked for (is_split takes a
-        # lock error for "not split" after waiting the whole limit).
-        conn = sqlite3.connect(dbfiles.uri(db_path, "ro"), uri=True, timeout=timeout)
-        _within(conn, deadline)
-        conn.execute("SELECT count(*) FROM main.sqlite_master").fetchone()
-        _within(conn, deadline)
-        dbfiles.attach_all(conn, db_path, readonly=True)
+        # check_first: a locked history.db is seen by ONE statement before the
+        # split files are looked for (is_split takes a lock error for "not
+        # split" after waiting the whole limit).
+        conn = dbfiles.connect_ro(db_path, timeout=timeout, check_first=True)
         # Every file readable now, or this poll is skipped at once (the readers
         # below take a lock error for "no record", which would look like news;
         # a split part missed because history.db was locked meanwhile has used
