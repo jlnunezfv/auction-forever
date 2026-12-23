@@ -644,13 +644,86 @@ def build(out: Path) -> Path:
     return path
 
 
+TOP_FLAGGED = 20       # captures listed under each warning of the job's summary
+
+
+def flagged(check: str, shell: str, data: dict) -> list[tuple[int, dict, str]]:
+    """The captures (or dialogs, or size × page pairs) a check flags, largest
+    first: (measure, capture, what was measured)."""
+    caps = [c for c in data["captures"] if c["shell"] == shell]
+    dialogs = [d for d in data["dialogs"] if d["shell"] == shell]
+    out: list[tuple[int, dict, str]] = []
+    for c in caps:
+        ov, det = c["overflow"], c["detail"]
+        if check == "window_overflow" and any(ov["window_px"]):
+            w, h = ov["window_px"]
+            out.append((w + h, c, f"{w} px wide, {h} px high beyond the available space"))
+        elif check == "page_overflow" and ov["page_px"] > 0:
+            out.append((ov["page_px"], c, f"{ov['page_px']} px sideways"))
+        elif check == "table_overflow" and ov["tables"]:
+            t = max(ov["tables"], key=lambda t: t["px"])
+            more = f" (and {len(ov['tables']) - 1} more tables)" if len(ov["tables"]) > 1 else ""
+            out.append((t["px"], c, f"{t['name']} {t['px']} px{more}"))
+        elif check == "inaccessible" and c["outside"] + c["clipped"] + c["covered"]:
+            items = (det["outside"] + det["clipped"] + det["covered"])[:3]
+            out.append((c["outside"] + c["clipped"] + c["covered"], c,
+                        f"{c['outside']} outside, {c['clipped']} cut, {c['covered']} covered: "
+                        + "; ".join(items)))
+        elif check == "truncated" and c["truncated"]:
+            out.append((c["truncated"], c, f"{c['truncated']}: " + "; ".join(det["truncated"][:3])))
+        elif check == "overlaps" and c["overlaps"]:
+            out.append((c["overlaps"], c, f"{c['overlaps']}: " + "; ".join(det["overlaps"][:2])))
+        elif check == "hidden_buttons" and c["hidden_buttons"]:
+            out.append((len(c["hidden_buttons"]), c, ", ".join(
+                f"{b['text']} ({b['why']})" for b in c["hidden_buttons"][:5])))
+        elif check == "destinations" and c["destinations"] is not None \
+                and c["destinations"][0] < c["destinations"][1]:
+            shown, every = c["destinations"]
+            out.append((every - shown, c, f"{shown} of {every} destinations visible"))
+        elif check == "pages_load" and (not c["loaded"] or c["errors"]):
+            out.append((c["errors"], c, "not loaded in 30 s" if not c["loaded"]
+                        else f"{c['errors']} app error(s)"))
+    for d in dialogs:
+        if check == "dialogs" and d["fits"] is False:
+            out.append((0, d, f"size {d['size_px']}, beyond the area {d['off_px']}"))
+        elif check == "dialog_buttons" and d.get("buttons_visible") is False:
+            out.append((0, d, "its buttons are not visible without scrolling"))
+    if check == "theme_diff":
+        for t in data["theme_diffs"]:
+            if t["shell"] == shell:
+                out.append((0, dict(t, theme="light / dark"), ", ".join(
+                    f"{k} {v[0]}→{v[1]}" for k, v in t["diff"].items())))
+    out.sort(key=lambda x: (-x[0], x[1]["size"], x[1].get("theme", ""), x[1]["page"]))
+    return out
+
+
+def _cell(text: Any) -> str:
+    return html.escape(str(text), quote=False).replace("|", "/").replace("\n", " ")
+
+
 def checks_markdown(out: Path) -> str:
-    """The checks as a Markdown table (for the job's summary)."""
+    """The checks as a Markdown table (for the job's summary), then, for every
+    warning, its TOP_FLAGGED largest captures: the summary says which pages
+    and sizes without downloading the ZIP."""
     data = build_data(Path(out))
     lines = ["| Source | Window | Status | Check | Result |", "|---|---|---|---|---|"]
     for r in data["checks"]:
         lines.append(f"| {r['source']} | {r['shell']} | {r['status']} |"
                      f" {r['title'].replace('|', '/')} | {r['result']} |")
+    for r in data["checks"]:
+        if r["status"] != "warn":
+            continue
+        found = flagged(r["check"], r["shell"], data)
+        if not found:
+            continue
+        lines += ["", f"**{_cell(r['source'])} · {_cell(r['shell'])} · {_cell(r['title'])}**:"
+                      f" {_cell(r['result'])}; the {min(TOP_FLAGGED, len(found))} largest:", "",
+                  "| Window | Size | Theme | Page | Measured |", "|---|---|---|---|---|"]
+        for _score, c, text in found[:TOP_FLAGGED]:
+            lines.append(f"| {_cell(r['shell'])} | {_cell(c['size'])} |"
+                         f" {_cell(c.get('theme', ''))} | {_cell(c['page'])} | {_cell(text)} |")
+        if len(found) > TOP_FLAGGED:
+            lines += ["", f"... and {len(found) - TOP_FLAGGED} more (index.html of the ZIP)."]
     return "\n".join(lines) + "\n"
 
 

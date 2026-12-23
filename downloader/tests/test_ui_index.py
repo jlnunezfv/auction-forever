@@ -161,6 +161,31 @@ def test_index_of_both_windows_is_self_contained_and_tagged(tmp_path):
     assert md.startswith("| Source | Window |") and "| manual | both | manual |" in md
 
 
+def test_markdown_lists_the_largest_flagged_captures_of_every_warning(tmp_path):
+    """The job's summary names the captures of each warning (window, size,
+    theme, page and the measure), the largest first, at most TOP_FLAGGED,
+    so the warnings can be read without downloading the ZIP."""
+    caps = [_capture(f"p/{i:02d}", shell={"page_hscroll_px": i, "destinations": 10,
+                                          "destinations_visible": 10 - (i == 3)})
+            for i in range(1, 26)]
+    caps.append(_capture("p/evil", label=EVIL, shell={"page_hscroll_px": 0},
+                         truncated=[{"class": "QLabel", "text": EVIL}]))
+    out = tmp_path / "out"
+    _write(out, _report("new", "windows", caps, scaling="qt"))
+    md = ui_index.checks_markdown(out)
+    head, _, rest = md.partition("\n\n")
+    assert head.startswith("| Source | Window |")
+    block = rest.split("**Windows real · new · Page overflow")[1].split("\n\n**")[0]
+    rows = [r for r in block.splitlines() if r.startswith("| new |")]
+    assert len(rows) == ui_index.TOP_FLAGGED
+    assert rows[0] == "| new | 1280x720@150 | light | p/25 | 25 px sideways |"
+    assert rows[-1].startswith("| new | 1280x720@150 | light | p/06 |")
+    assert "... and 5 more" in block
+    assert "| new | 1280x720@150 | light | p/03 | 9 of 10 destinations visible |" in md
+    assert "&lt;/script&gt;" in md and EVIL not in md       # report texts are escaped
+    assert "Dialogs" not in rest                             # only the warnings
+
+
 def test_index_of_one_classic_run_of_the_n00_tool(tmp_path):
     """A report without "shell" (tools/ui_matrix.py of N-00), offscreen."""
     out = tmp_path / "one"
