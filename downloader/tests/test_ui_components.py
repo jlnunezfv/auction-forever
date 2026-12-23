@@ -1176,8 +1176,10 @@ def test_empty_state_says_what_why_and_what_to_do(app):
 # -- not used by the classic interface ---------------------------------------------------
 # N-04 (UX-015) is the first PR that uses the library in the classic pages: only
 # DraftGuard (refreshes keep what is typed) and, on Settings, the Notice that says
-# a value changed outside. Any other use comes with its own PR.
-CLASSIC_USES = {"page_settings.py": "from .ui.draft import FIELD_TYPES, DraftGuard\n"
+# a value changed outside. Any other use comes with its own PR: N-10 (PO
+# decision of 23-12) the Notice of the D-04 band, shown by both windows (d04.py).
+CLASSIC_USES = {"d04.py": "from .ui.notice import Notice",
+                "page_settings.py": "from .ui.draft import FIELD_TYPES, DraftGuard\n"
                                     "from .ui.notice import Notice",
                 "page_item.py": "from .ui.draft import DraftGuard"}
 
