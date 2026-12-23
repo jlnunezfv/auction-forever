@@ -188,6 +188,22 @@ def _pump(app, seconds: float = 0.0) -> None:
         time.sleep(0.005)
 
 
+def _finish_text_layout(window) -> None:
+    """Qt lays out a long rich text (Formulas & methodology, 45 000 px) in
+    chunks while idle; until the last chunk its width can be the one before
+    the vertical scroll bar appeared, and the text scrolls sideways by the
+    bar's width (14 px) for a moment. Lay the visible texts out completely,
+    so the capture measures the text as the player sees it."""
+    from PySide6.QtWidgets import QApplication, QTextEdit
+
+    texts = [t for t in window.findChildren(QTextEdit) if t.isVisible()]
+    for text in texts:
+        text.document().idealWidth()      # ends the incremental layout
+    if texts:
+        for _ in range(2):
+            QApplication.processEvents()
+
+
 def _settle(app, window, pages=None, timeout: float = 30.0) -> bool:
     """Wait until the pages (default: all) have shown their data. False on timeout."""
     pages = list(window.pages.values()) if pages is None else pages
@@ -197,6 +213,7 @@ def _settle(app, window, pages=None, timeout: float = 30.0) -> bool:
         if all(p.loading.isHidden() for p in pages):
             for _ in range(3):
                 app.processEvents()
+            _finish_text_layout(window)
             return True
         time.sleep(0.005)
     return False

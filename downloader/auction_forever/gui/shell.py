@@ -51,6 +51,7 @@ list, a budget or the automatic-flip lock.
 from __future__ import annotations
 
 import html
+import logging
 import time
 
 from PySide6.QtCore import QEvent, QRect, QStringListModel, Qt, QTimer
@@ -69,6 +70,8 @@ from .page_status import StatusPage, SyncTracker, TopSyncChip, simulation_availa
 from .syncbuttons import SyncButton
 from .ui.style import Themed, qss
 
+log = logging.getLogger(__name__)
+
 # Window widths (logical px) of plan 25 §1.2: the sidebar is a rail of icons
 # below RAIL_BELOW and an overlay opened with ☰ below OVERLAY_BELOW.
 RAIL_BELOW = 1440
@@ -79,6 +82,12 @@ SEARCH_MIN = 150
 SEARCH_MIN_NARROW = 80
 SIDEBAR_WIDTH = 200
 RAIL_WIDTH = 60
+# The page keeps at least this height under the "What moved" card: in a lower
+# window (853x432, a sub page with its band) the card is one line (P2-1 of the
+# phase 1 integration review).
+PAGE_MIN_HEIGHT = 150
+WHAT_MOVED_SHORT = ("<b>What moved</b>: the new layout has its own keys (Ctrl+1 … Ctrl+3 as"
+                    " before). The list: More ☰ › Keyboard shortcuts.")
 
 LAB_HIDDEN = ("{label} is in Lab, shown with Show developer tools (Settings › Preferences, or"
               " the ☰ menu).")
@@ -180,6 +189,7 @@ class ShellWindow(MainWindow):
         self.panels: dict[str, QWidget] = {}
         # (available space, frame) used instead of the screen's (tools/ui_matrix.py)
         self.area_override: tuple[QRect, tuple[int, int]] | None = None
+        self.top_bar_over = 0                  # px the top bar lacks (_fit_top_bar)
         # N-11: the shortcut scheme (gui/shortcuts.py) and its QShortcut objects.
         self.scheme, retired = sc.retire(shared.prefs[sc.SCHEME_PREF])
         self._keys: dict[str, QShortcut] = {}
@@ -276,6 +286,7 @@ class ShellWindow(MainWindow):
         # Each page in a scroll area (UX N-13): it never forces the window's size.
         self.stack = fit.PageStack()
         right.addWidget(self.stack, 1)
+        self.stack.installEventFilter(self)
         body.addLayout(right, 1)
         outer.addWidget(self.body, 1)
         self.body.installEventFilter(self)
@@ -340,6 +351,9 @@ class ShellWindow(MainWindow):
         self.more_button = QToolButton(text="More \u2630")
         self.more_button.setPopupMode(QToolButton.InstantPopup)
         menu = QMenu(self.more_button)
+        # the market chip, when the top bar has no room for it (_fit_top_bar)
+        self.market_action = menu.addAction("", self.show_market_setting)
+        self.market_action.setVisible(False)
         menu.addAction("Switch to classic interface", lambda: self.switch_layout(host.CLASSIC))
         self.dev_action = menu.addAction("Show developer tools (Lab)")
         self.dev_action.setCheckable(True)
@@ -724,6 +738,12 @@ class ShellWindow(MainWindow):
         self.what_moved_text.setTextFormat(Qt.RichText)
         self.what_moved_text.setWordWrap(True)
         layout.addWidget(self.what_moved_text, 1)
+        # the same card in one line, when the page would be too low below it
+        self.what_moved_short = QLabel(WHAT_MOVED_SHORT)
+        self.what_moved_short.setTextFormat(Qt.RichText)
+        self.what_moved_short.setWordWrap(True)
+        self.what_moved_short.hide()
+        layout.addWidget(self.what_moved_short, 1)
         got = QPushButton("Got it")
         got.setDefault(True)
         got.clicked.connect(lambda: self.close_what_moved(keep_classic=False))
@@ -734,6 +754,42 @@ class ShellWindow(MainWindow):
             layout.addWidget(b, 0, Qt.AlignTop)
         frame.hide()
         return frame
+
+    def _what_moved_full_height(self) -> int:
+        """The card's height with its whole list, at its width now."""
+        card = self.what_moved
+        layout = card.layout()
+        m = layout.contentsMargins()
+        buttons = list(self.what_moved_buttons)
+        text_w = (card.width() - m.left() - m.right()
+                  - sum(b.sizeHint().width() + layout.spacing() for b in buttons))
+        text_h = self.what_moved_text.heightForWidth(max(1, text_w))
+        tallest = max([text_h] + [b.sizeHint().height() for b in buttons])
+        return tallest + m.top() + m.bottom()
+
+    def _fit_what_moved_soon(self) -> None:
+        """After the layout pass under way: the card's own height is set after
+        the page's, and a change of the card lays the window out again."""
+        if not getattr(self, "_what_moved_due", False):
+            self._what_moved_due = True
+            QTimer.singleShot(0, self, self._fit_what_moved)
+
+    def _fit_what_moved(self) -> None:
+        """The card shows its whole list while the page keeps PAGE_MIN_HEIGHT
+        below it; otherwise it is one line (the list is in Help › Keyboard
+        shortcuts). The space of the card and the page together does not
+        depend on which is shown, so the choice is stable."""
+        self._what_moved_due = False
+        card = self.what_moved
+        if card.isHidden() or not self.isVisible():
+            return
+        room = self.stack.height() + card.height()
+        short = room - self._what_moved_full_height() < PAGE_MIN_HEIGHT
+        if self.what_moved_short.isHidden() == short:
+            shown, hidden = ((self.what_moved_short, self.what_moved_text) if short
+                             else (self.what_moved_text, self.what_moved_short))
+            hidden.hide()
+            shown.show()
 
     def close_what_moved(self, keep_classic: bool) -> None:
         self.shared.prefs[sc.WHAT_MOVED_PREF] = __version__
@@ -1196,18 +1252,20 @@ class ShellWindow(MainWindow):
             if layout.indexOf(self.sidebar) >= 0:
                 layout.removeWidget(self.sidebar)
             self._side_mode = mode
+            # the rows' texts first: the rail hides the "APP" header, so the
+            # height of the destinations is measured with the rows of this mode
+            self._fill_sidebar_texts()
             self._set_sidebar_width(expanded=True)
             if not self._overlay_open:
                 self.sidebar.hide()
-            self._fill_sidebar_texts()
             return
         self._overlay_open = False
         if layout.indexOf(self.sidebar) < 0:
             layout.insertWidget(0, self.sidebar)
         self._side_mode = mode
+        self._fill_sidebar_texts()
         self._set_sidebar_width(expanded=mode == "expanded")
         self.sidebar.show()
-        self._fill_sidebar_texts()
 
     def _set_sidebar_width(self, expanded: bool) -> None:
         self.sidebar.setFixedWidth(SIDEBAR_WIDTH if expanded else RAIL_WIDTH)
@@ -1232,9 +1290,12 @@ class ShellWindow(MainWindow):
             self.tiles.setVisible(expanded)
             self.app_title.setVisible(expanded)
             return
-        height = self.body.height() - 8
-        title = self.app_title.sizeHint().height() if expanded else 0
-        tiles = self.tiles.sizeHint().height() + 16 if expanded else 0
+        side = self.sidebar.layout()
+        margins, gap = side.contentsMargins(), max(0, side.spacing())
+        height = self.body.height() - margins.top() - margins.bottom()
+        # each part above or below the list also takes the layout's spacing
+        title = self.app_title.sizeHint().height() + gap if expanded else 0
+        tiles = self.tiles.sizeHint().height() + max(16, gap) if expanded else 0
         nav = self.nav_height()
         self.tiles.setVisible(expanded and title + nav + tiles <= height)
         self.app_title.setVisible(expanded and title + nav <= height)
@@ -1270,31 +1331,74 @@ class ShellWindow(MainWindow):
         its whole text (plan 25 §3.4: the same text as Data › Status): the in-game
         signal goes, then the switch's text is shortened, then the data age goes
         (both are in Data › Status, one click on the chip), then the search box
-        narrows (down to SEARCH_MIN_NARROW; its placeholder is elided). The
-        switch itself stays: the classic interface is one click away (plan §0)."""
+        narrows (down to SEARCH_MIN_NARROW; its placeholder is elided), and last
+        the market chip moves into the More ☰ menu (the first entry, which opens
+        the same setting). The switch itself stays: the classic interface is one
+        click away (plan §0). The state is computed first and only what differs
+        is changed (no show / hide / text events on every refresh of the
+        signals); if the bar still does not fit, it is logged."""
         if not hasattr(self, "signal_sync") or not self.isVisible():
             return     # still being built, or not shown (its resizeEvent comes at show)
-        narrow = self.width() < OVERLAY_BELOW
-        self.signal_ingame.setVisible(not narrow)
-        self.shell_switch.setText("Classic layout" if narrow
-                                  else host.SWITCH_TEXT[host.CLASSIC])
-        self.signal_data.setVisible(True)
-        self.search.setMinimumWidth(SEARCH_MIN)
         layout = self.top_bar.layout()
+        gap = max(0, layout.spacing())
+        switch, chip = self.shell_switch, self.market_chip
+        long_text, short_text = host.SWITCH_TEXT[host.CLASSIC], "Classic layout"
 
-        def over() -> int:
+        def text_w(text: str) -> int:
+            return switch.fontMetrics().size(Qt.TextShowMnemonic, text).width()
+
+        def part(w: QWidget) -> int:          # what a widget takes in the bar, shown
+            return max(w.minimumSizeHint().width(), w.minimumWidth()) + gap
+
+        optional = (self.signal_ingame, self.signal_data, chip)
+        # the bar's minimum with everything shown, from its minimum now
+        need = (layout.minimumSize().width()
+                + sum(part(w) for w in optional if w.isHidden())
+                + text_w(long_text) - text_w(switch.text())
+                + SEARCH_MIN - self.search.minimumWidth())
+        over = need - self.width()
+        narrow = self.width() < OVERLAY_BELOW
+        ingame = data = market = True
+        text, search = long_text, SEARCH_MIN
+        if narrow or over > 0:
+            ingame = False
+            over -= part(self.signal_ingame)
+        if narrow or over > 0:
+            text = short_text
+            over -= text_w(long_text) - text_w(short_text)
+        if over > 0:
+            data = False
+            over -= part(self.signal_data)
+        if over > 0:
+            cut = min(over, SEARCH_MIN - SEARCH_MIN_NARROW)
+            search -= cut
+            over -= cut
+        if over > 0:
+            market = False
+            over -= part(chip)
+        changed = False
+        for w, shown in ((self.signal_ingame, ingame), (self.signal_data, data),
+                         (chip, market)):
+            if w.isHidden() == shown:
+                w.setVisible(shown)
+                changed = True
+        if switch.text() != text:
+            switch.setText(text)
+            changed = True
+        if self.search.minimumWidth() != search:
+            self.search.setMinimumWidth(search)
+            changed = True
+        if self.market_action.isVisible() == market:
+            self.market_action.setVisible(not market)
+        if not market:
+            self.market_action.setText(f"Auction house shown: {chip.text()}")
+        if changed:
             layout.invalidate()
-            return layout.minimumSize().width() - self.width()
-
-        steps = (lambda: self.signal_ingame.setVisible(False),
-                 lambda: self.shell_switch.setText("Classic layout"),
-                 lambda: self.signal_data.setVisible(False),
-                 lambda: self.search.setMinimumWidth(
-                     max(SEARCH_MIN_NARROW, SEARCH_MIN - over())))
-        for step in steps:
-            if over() <= 0:
-                break
-            step()
+        over = layout.minimumSize().width() - self.width()
+        if over > 0 and over != self.top_bar_over:
+            log.warning("The top bar needs %d px more than the window (%d px): the sync"
+                        " chip may be cut", over, self.width())
+        self.top_bar_over = over
 
     def eventFilter(self, obj, event) -> bool:  # noqa: N802 - Qt name
         if obj is getattr(self, "body", None) and event.type() == QEvent.Resize:
@@ -1304,6 +1408,8 @@ class ShellWindow(MainWindow):
         elif event.type() == QEvent.Resize and obj in (getattr(self, "subnav_holder", None),
                                                        getattr(self, "hostbar_holder", None)):
             self._fit_tabs()
+        elif obj is getattr(self, "stack", None) and event.type() == QEvent.Resize:
+            self._fit_what_moved_soon()  # the window, or the band above the page, changed
         return super().eventFilter(obj, event)
 
     # -- the window's size (UX N-13, plan 25 §3.2) ----------------------------------------

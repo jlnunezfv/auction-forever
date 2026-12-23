@@ -209,6 +209,41 @@ def test_3_help_settings_and_what_moved_show_the_registry(window):
     assert window.shared.prefs[sc.WHAT_MOVED_PREF]
 
 
+def test_3c_what_moved_is_one_line_when_the_page_would_be_too_low(window, monkeypatch):
+    """P2-1 of the phase 1 integration review: the card and the D-04 band
+    above the page left 68 px of Results › Trades at 853x432. The card keeps
+    its list only while the page keeps shell.PAGE_MIN_HEIGHT below it."""
+    from auction_forever.gui import shell
+
+    window.show()
+    window.go("results/trades")
+    settled(window)
+    QApplication.processEvents()
+    card, full, short = window.what_moved, window.what_moved_text, window.what_moved_short
+    assert card.isVisibleTo(window)
+    room = window.stack.height() + card.height()
+    assert full.isVisibleTo(window) == (room - window._what_moved_full_height()
+                                        >= shell.PAGE_MIN_HEIGHT)
+    monkeypatch.setattr(shell, "PAGE_MIN_HEIGHT", 100000)     # a page that never fits
+    window.resize(window.width(), window.height() + 1)
+    for _ in range(5):
+        QApplication.processEvents()
+    assert short.isVisibleTo(window) and not full.isVisibleTo(window)
+    room = window.stack.height() + card.height()             # the same with either form
+    window._fit_what_moved()
+    assert window.stack.height() + card.height() == room and short.isVisibleTo(window)
+    assert "Keyboard shortcuts" in short.text()
+    assert all(b.isVisibleTo(window) for b in window.what_moved_buttons)
+    assert card.height() < window._what_moved_full_height()
+    monkeypatch.setattr(shell, "PAGE_MIN_HEIGHT", 0)
+    window.resize(window.width(), window.height() + 1)
+    for _ in range(5):
+        QApplication.processEvents()
+    assert full.isVisibleTo(window) and not short.isVisibleTo(window)
+    window.what_moved_buttons[0].click()                    # Got it, from either form
+    assert not card.isVisibleTo(window)
+
+
 def test_3b_keep_classic_from_what_moved(window):
     window.what_moved_buttons[1].click()
     assert window.scheme == sc.CLASSIC == window.shared.prefs[sc.SCHEME_PREF]

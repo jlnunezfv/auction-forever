@@ -28,7 +28,7 @@ from PySide6.QtCore import QPoint, QRect, QSize, Qt  # noqa: E402
 from PySide6.QtWidgets import (QAbstractButton, QApplication, QDialog,  # noqa: E402
                                QDialogButtonBox, QHBoxLayout, QLabel, QMessageBox,
                                QPushButton, QScrollArea, QStackedWidget, QTabBar,
-                               QVBoxLayout, QWidget)
+                               QTextEdit, QVBoxLayout, QWidget)
 
 from auction_forever.gui import fit, host, nav, shell  # noqa: E402
 from auction_forever.gui.main_window import MainWindow  # noqa: E402
@@ -170,6 +170,144 @@ def test_top_bar_sync_chip_keeps_its_whole_text_at_the_nine_sizes(window):
     assert chip.width() >= chip.sizeHint().width()
 
 
+def chip_variants(window, monkeypatch):
+    """Every text the sync chip can show: each stage, plain and simulated
+    ("Simulated · " in front). Yields after setting each one."""
+    from auction_forever.gui.ui.sync import STAGES
+
+    monkeypatch.setattr(shell, "simulation_available", lambda _prefs: True)
+    tracker = window.sync_tracker
+    model = tracker.model
+    for simulated in ("", "Saved, not written"):
+        for stage in STAGES:
+            model.stage = stage
+            model.prices_only = False
+            tracker.simulation = simulated
+            window._sync_changed()
+            for _ in range(10):
+                QApplication.processEvents()     # the top bar laid out again
+            yield stage, simulated
+    tracker.simulation = ""
+    window._sync_changed()
+
+
+def test_top_bar_fits_with_the_widest_chip_text_of_every_stage(window, monkeypatch):
+    """P3-1 of the integration review: the widest text depends on the font
+    (SAVED or UNKNOWN), so every stage is measured, plain and simulated."""
+    chip = window.signal_sync
+    widths = {}
+    for stage, simulated in chip_variants(window, monkeypatch):
+        widths[(stage, simulated)] = chip.sizeHint().width()
+    widest = max(widths, key=lambda k: widths[k])
+    assert widest[1], widths                       # a simulated text is the widest
+    for size, available in sorted(SIZES.items(), key=lambda kv: kv[1]):
+        want = at_size(window, available)
+        for stage, simulated in chip_variants(window, monkeypatch):
+            label = (size, stage, simulated)
+            assert window.top_bar.layout().minimumSize().width() <= want[0], label
+            assert window.top_bar_over <= 0, label
+            assert chip.isVisible() and chip.width() >= chip.sizeHint().width(), label
+
+
+def test_top_bar_with_a_wider_font_keeps_the_chip_whole(window, monkeypatch, caplog):
+    """P2-2 of the integration review: past the search box the market chip
+    moves into More ☰ (its first entry opens the same setting); the sync chip
+    keeps its whole text. Wider fonts are simulated by a larger top bar font
+    and by a wider chip."""
+    chip, market = window.signal_sync, window.market_chip
+    variants = chip_variants(window, monkeypatch)
+    next(variants)                                  # the first stage, plain
+    want = at_size(window, SIZES["1280x720@150"])
+    font = window.top_bar.font()
+    font.setPointSizeF(font.pointSizeF() * 1.25)    # about Segoe UI at a real 150 %
+    for w in [window.top_bar] + window.top_bar.findChildren(QWidget):
+        w.setFont(font)
+    window._fit_top_bar()
+    assert window.top_bar_over <= 0
+    assert chip.width() >= chip.sizeHint().width()
+    assert window.shell_switch.isVisible()
+    # wider still: the search box is not enough, the market chip goes to More ☰
+    layout = window.top_bar.layout()
+    over_now = layout.minimumSize().width() - want[0]
+    room = (window.search.minimumWidth() - shell.SEARCH_MIN_NARROW) - over_now
+    chip.setMinimumWidth(chip.sizeHint().width() + room + 10)
+    window._fit_top_bar()
+    assert window.top_bar_over <= 0
+    assert window.search.minimumWidth() == shell.SEARCH_MIN_NARROW
+    assert not market.isVisible() and window.market_action.isVisible()
+    assert window.market_action.text() == f"Auction house shown: {market.text()}"
+    assert window.more_button.menu().actions()[0] is window.market_action
+    assert chip.width() >= chip.minimumWidth()
+    # nothing left to give way: logged once (the CI log shows it)
+    caplog.clear()
+    chip.setMinimumWidth(want[0])
+    window._fit_top_bar()
+    window._fit_top_bar()
+    assert window.top_bar_over > 0
+    assert [r.levelname for r in caplog.records if "top bar" in r.getMessage()] == ["WARNING"]
+    # the widest window: everything is back
+    chip.setMinimumWidth(0)
+    at_size(window, SIZES["1920x1080@100"])
+    assert market.isVisible() and not window.market_action.isVisible()
+    assert window.signal_data.isVisible() and window.signal_ingame.isVisible()
+    assert window.search.minimumWidth() == shell.SEARCH_MIN
+    for _ in variants:
+        pass
+
+
+def test_top_bar_refresh_changes_nothing_that_did_not_change(window):
+    """P3-4 of the integration review: a refresh of the signals at the same
+    size shows, hides and renames nothing."""
+    from PySide6.QtCore import QEvent, QObject
+
+    at_size(window, SIZES["1280x720@150"])
+    events: list[tuple[str, int]] = []
+
+    class Spy(QObject):
+        def eventFilter(self, obj, event):  # noqa: N802 - Qt name
+            if event.type() in (QEvent.Type.Show, QEvent.Type.Hide):
+                events.append((obj.objectName() or type(obj).__name__, int(event.type())))
+            return False
+
+    spy = Spy()
+    watched = (window.signal_data, window.signal_ingame, window.market_chip,
+               window.shell_switch, window.signal_sync)
+    for w in watched:
+        w.installEventFilter(spy)
+    texts = [w.text() for w in watched]
+    minimum = window.search.minimumWidth()
+    for _ in range(3):
+        window._update_signals()
+        window._sync_changed()
+        QApplication.processEvents()
+    assert events == []
+    assert [w.text() for w in watched] == texts and window.search.minimumWidth() == minimum
+    for w in watched:
+        w.removeEventFilter(spy)
+
+
+@pytest.mark.parametrize("route", ["results/trades", "results/profit", "sell/inventory",
+                                   "today/today", "buy/flips"])
+def test_page_keeps_its_height_under_what_moved_and_the_band(window, route):
+    """P2-1 of the integration review: at 853x432 the "What moved" card, the
+    D-04 band and the host bar left 68 px of Results › Trades. The page keeps
+    at least shell.PAGE_MIN_HEIGHT (150 px): the card is one line when needed."""
+    assert window.what_moved.isVisibleTo(window)          # the first use of the layout
+    at_size(window, SIZES["1280x720@150"])
+    window.go(route)
+    settled(window)
+    for _ in range(5):
+        QApplication.processEvents()
+    assert window.what_moved.isVisible()
+    assert window.stack.height() >= shell.PAGE_MIN_HEIGHT, (
+        route, window.stack.height(), window.what_moved.height(),
+        window.panel_area.height(), window.hostbar_holder.height())
+    # the whole list again in a taller window
+    at_size(window, SIZES["1920x1080@100"])
+    assert window.what_moved_text.isVisible() and not window.what_moved_short.isVisible()
+    assert window.stack.height() >= shell.PAGE_MIN_HEIGHT
+
+
 def test_every_page_is_in_a_vertical_scroll_area(window):
     stack = window.stack
     assert isinstance(stack, fit.PageStack)
@@ -308,6 +446,148 @@ def test_hosted_settings_page_folds_its_buttons_at_the_smallest_size(window):
     window.go("settings/essentials")
     QApplication.processEvents()
     assert scroll.fold.folded == []
+
+
+def themed(qapp, mode: str = "light"):
+    """The app's theme on (its paddings change the sidebar's rows), then off."""
+    import contextlib
+
+    from auction_forever.gui.theme import apply_theme
+
+    @contextlib.contextmanager
+    def on():
+        sheet, palette, style = qapp.styleSheet(), qapp.palette(), qapp.style().name()
+        apply_theme(qapp, mode)
+        try:
+            yield
+        finally:
+            qapp.setStyleSheet(sheet)
+            qapp.setPalette(palette)
+            qapp.setStyle(style)
+    return on()
+
+
+def test_every_destination_is_visible_after_the_rail_with_the_theme(qapp, tmp_path):
+    """Run 51316051186 (Windows, 1920x1080 at 125 %): 9 of 10 destinations in
+    the sidebar after the rail of the smaller sizes. The rail hides the "APP"
+    header, and the sidebar's height was measured before the header came
+    back: the sync tiles stayed and cut the last row."""
+    with themed(qapp):
+        w = build(tmp_path)
+        try:
+            w.show()
+            settled(w)
+            w.set_dev_tools(True)
+            for size in ("1280x720@125", "1366x768@125", "1920x1080@125", "1366x768@100",
+                         "1920x1080@125", "1920x1080@100", "1280x720@150", "1920x1080@125"):
+                at_size(w, SIZES[size])
+                assert destinations_visible(w) == (10, 10), (size, w._side_mode)
+                nav_list = w.nav
+                rows = [nav_list.item(i) for i in range(nav_list.count())
+                        if not nav_list.item(i).isHidden()]
+                assert nav_list.verticalScrollBar().maximum() == 0 or not w.sidebar.isVisible(), size
+                assert all(nav_list.viewport().rect().contains(nav_list.visualItemRect(i))
+                           for i in rows) or not w.sidebar.isVisible(), size
+        finally:
+            dispose(w)
+
+
+# Pages that scrolled sideways at 853x432 ... 1093x566 (run 51316051186): their
+# filter rows (Crafting, Gold ledger, Maintenance) and the formulas of the Help texts.
+WIDE_ROUTES = ("craft/list", "craft/recipes", "craft/shuffle", "results/gold",
+               "data/maintenance", "help/formulas", "help/start", "help/workflow",
+               "help/releases", "help/shortcuts")
+
+
+def sideways(page) -> list[tuple[str, int]]:
+    """The scroll areas of a page (texts and areas, not tables) that scroll sideways."""
+    from PySide6.QtWidgets import QAbstractItemView, QAbstractScrollArea
+    return [(type(a).__name__, a.horizontalScrollBar().maximum())
+            for a in page.findChildren(QAbstractScrollArea)
+            if a.isVisible() and not isinstance(a, QAbstractItemView)
+            and a.horizontalScrollBar().maximum() > 0]
+
+
+@pytest.mark.parametrize("size", ["1280x720@150", "1366x768@150", "1280x720@125",
+                                  "1366x768@125"])
+def test_wide_pages_wrap_their_rows_instead_of_scrolling_sideways(qapp, tmp_path, size):
+    with themed(qapp):
+        w = build(tmp_path)
+        try:
+            w.show()
+            settled(w)
+            w.set_dev_tools(True)
+            at_size(w, SIZES[size])
+            for route in WIDE_ROUTES:
+                w.go(route)
+                settled(w)
+                for _ in range(10):
+                    QApplication.processEvents()
+                page = w.current_page()
+                for text in page.findChildren(QTextEdit):   # as tools/ui_matrix.py
+                    text.document().idealWidth()            # its layout finished
+                QApplication.processEvents()
+                scroll = w.stack.scroll_of(page)
+                assert page.minimumSizeHint().width() <= scroll.viewport().width(), (size, route)
+                assert scroll.horizontalScrollBar().maximum() == 0, (size, route)
+                assert sideways(page) == [], (size, route)
+        finally:
+            dispose(w)
+
+
+def test_flow_row_keeps_a_label_with_its_field_and_wraps(qapp):
+    host_widget = QWidget()
+    outer = QVBoxLayout(host_widget)
+    row = QHBoxLayout()
+    labels, fields = [], []
+    for i in range(6):
+        label = QLabel(f"Filter {i}:")
+        field = QPushButton(f"A rather long choice number {i}")
+        row.addWidget(label)
+        row.addWidget(field)
+        labels.append(label)
+        fields.append(field)
+    row.addStretch(1)
+    outer.addLayout(row)
+    assert fit.flow_rows(host_widget) == 1
+    flow = host_widget.findChild(QWidget, "FlowRow")
+    assert isinstance(flow.layout(), fit.FlowLayout)
+    assert outer.itemAt(0).widget() is flow
+    for label, field in zip(labels, fields):
+        assert label.parentWidget() is field.parentWidget()        # one FlowPair
+        assert label.parentWidget().objectName() == "FlowPair"
+    widest = max(p.minimumSizeHint().width() for p in flow.findChildren(QWidget, "FlowPair"))
+    assert flow.minimumSizeHint().width() == widest
+    host_widget.resize(widest + 30, 400)
+    host_widget.show()
+    QApplication.processEvents()
+    tops = sorted({p.y() for p in flow.findChildren(QWidget, "FlowPair")})
+    assert len(tops) == 6                                         # one pair per line
+    assert flow.height() >= flow.layout().heightForWidth(flow.width()) > 5 * fields[0].height()
+    host_widget.resize(3000, 400)
+    QApplication.processEvents()
+    assert len({p.y() for p in flow.findChildren(QWidget, "FlowPair")}) == 1
+    assert fit.flow_rows(host_widget) == 0                        # once
+    host_widget.close()
+
+
+def test_classic_pages_keep_their_rows(qapp, tmp_path):
+    """Only the instances hosted by the new window wrap their rows."""
+    w = build(tmp_path, MainWindow)
+    try:
+        assert not w.findChildren(QWidget, "FlowRow")
+        doc = w.pages["methodology"].text.document()
+        assert fit.PRE_WRAP not in doc.defaultStyleSheet()
+    finally:
+        dispose(w)
+    s = build(tmp_path / "new")
+    try:
+        assert s.pages["crafting"].findChildren(QWidget, "FlowRow")
+        assert fit.PRE_WRAP in s.pages["methodology"].text.document().defaultStyleSheet()
+        for key in fit.NO_HSCROLL:                    # Today, Flips, Sell queue: N-20 / N-23
+            assert not s.pages[key].findChildren(QWidget, "FlowRow"), key
+    finally:
+        dispose(s)
 
 
 # == dialogs ===================================================================================
