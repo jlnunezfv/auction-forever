@@ -384,6 +384,10 @@ def wrap_preformatted(page: QWidget) -> None:
         # A token longer than the line (a long formula without spaces) wraps
         # too, instead of leaving the text a pixel or two wider than its view.
         text.setWordWrapMode(QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)
+        # Wrapped this way the text is never wider than its view, except by the
+        # rounding of a table's border (1 px, seen with the Windows fonts at
+        # 911 px): no sideways scroll bar for that pixel.
+        text.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         doc = text.document()
         if PRE_WRAP not in doc.defaultStyleSheet():
             doc.setDefaultStyleSheet(doc.defaultStyleSheet() + PRE_WRAP)
