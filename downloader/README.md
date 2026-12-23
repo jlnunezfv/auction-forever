@@ -192,9 +192,10 @@ gold after the cut: items in your bags to **$ Sell** and flips to
 **+ Buy**. Each row says why, the price to post at (or to pay at most) and
 the gold to expect; double-click acts on it (My auctions, the posting
 assistant or the item sheet). Above it, five cards: **To fix**, **Worth
-selling**, **Flips to buy**, **Made in 7 days** and **In game** (the latest
-in-game scan; orange when it is more than 6 hours old); click one to open its
-page. Old data, new or vanished auction houses and settings problems are
+selling**, **Flips to buy**, **Cash flow, 7 d** (gold in minus gold out; it
+was "Made in 7 days", renamed while the accounting fix of the costs is not
+finished) and **In game** (the latest in-game scan; orange when it is more than
+6 hours old); click one to open its page. Old data, new or vanished auction houses and settings problems are
 shown at the top. The market totals and best sellers are in Explore, Market.
 
 ### Sell queue
