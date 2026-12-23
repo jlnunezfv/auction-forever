@@ -660,19 +660,29 @@ class ShellWindow(MainWindow):
         tallest = max([text_h] + [b.sizeHint().height() for b in buttons])
         return tallest + m.top() + m.bottom()
 
+    def _fit_what_moved_soon(self) -> None:
+        """After the layout pass under way: the card's own height is set after
+        the page's, and a change of the card lays the window out again."""
+        if not getattr(self, "_what_moved_due", False):
+            self._what_moved_due = True
+            QTimer.singleShot(0, self, self._fit_what_moved)
+
     def _fit_what_moved(self) -> None:
         """The card shows its whole list while the page keeps PAGE_MIN_HEIGHT
         below it; otherwise it is one line (the list is in Help › Keyboard
         shortcuts). The space of the card and the page together does not
         depend on which is shown, so the choice is stable."""
+        self._what_moved_due = False
         card = self.what_moved
         if card.isHidden() or not self.isVisible():
             return
         room = self.stack.height() + card.height()
         short = room - self._what_moved_full_height() < PAGE_MIN_HEIGHT
-        if self.what_moved_short.isHidden() != (not short):
-            self.what_moved_text.setVisible(not short)
-            self.what_moved_short.setVisible(short)
+        if self.what_moved_short.isHidden() == short:
+            shown, hidden = ((self.what_moved_short, self.what_moved_text) if short
+                             else (self.what_moved_text, self.what_moved_short))
+            hidden.hide()
+            shown.show()
 
     def close_what_moved(self, keep_classic: bool) -> None:
         self.shared.prefs[sc.WHAT_MOVED_PREF] = __version__
@@ -1108,7 +1118,7 @@ class ShellWindow(MainWindow):
                 and self._overlay_open:
             self.sidebar.setGeometry(0, 0, SIDEBAR_WIDTH, self.body.height())
         elif obj is getattr(self, "stack", None) and event.type() == QEvent.Resize:
-            self._fit_what_moved()       # the window, or the band above the page, changed
+            self._fit_what_moved_soon()  # the window, or the band above the page, changed
         return super().eventFilter(obj, event)
 
     # -- B1 ----------------------------------------------------------------------------

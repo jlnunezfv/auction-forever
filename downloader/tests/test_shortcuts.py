@@ -229,6 +229,9 @@ def test_3c_what_moved_is_one_line_when_the_page_would_be_too_low(window, monkey
     for _ in range(5):
         QApplication.processEvents()
     assert short.isVisibleTo(window) and not full.isVisibleTo(window)
+    room = window.stack.height() + card.height()             # the same with either form
+    window._fit_what_moved()
+    assert window.stack.height() + card.height() == room and short.isVisibleTo(window)
     assert "Keyboard shortcuts" in short.text()
     assert all(b.isVisibleTo(window) for b in window.what_moved_buttons)
     assert card.height() < window._what_moved_full_height()
