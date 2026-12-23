@@ -106,3 +106,19 @@ Se implementa en N-12 y N-20, sin otra iteración del prototipo. **Pendiente de 
 - comprobaciones de la convivencia de interfaces;
 - informe al final de la fase 0;
 - demostración y guion de 15 minutos al final de la fase 1, antes de la fase 2.
+
+## Decisiones del 23-12 (revisión de la fase 1 con un segundo asesor)
+
+Valoración favorable, con observaciones. Efecto en el plan: [25](25_PLAN_IMPLEMENTACION.md) §13.
+
+1. **Desplazamiento horizontal.** La reorganización de las tablas de Today y Flips se aplaza a N-20/N-23, con un criterio de aceptación **obligatorio**: las columnas para decidir y ejecutar la acción principal, visibles sin desplazamiento horizontal en los 9 tamaños aprobados, sin reducir la letra, midiendo por separado ventana, página y tabla interior.
+2. **Selector de interfaz:** aprobados la fila «Interface» y la entrada de la bandeja. La clásica sigue siendo la predeterminada hasta que el PO acepte expresamente el MVP.
+3. **generatedAt no es un recibo inequívoco.** Se mantiene D-06; el ack-load solo permite «carga sin confirmar»; prueba con dos exportaciones en el mismo segundo.
+4. **PR económico independiente autorizado** (borrador, sin merge) para el fallo preexistente de «Add selected» / «Add all» tras un cambio de mercado: reproducir antes de corregir, filas del contexto mostrado y coincidente con el mercado y la región activos, acciones desactivadas durante una recarga incompatible, 12 pruebas mínimas, auditoría del mismo patrón en otras pantallas sin ampliar el alcance, revisión independiente específica.
+5. **Capturas `ui-captures`:** conservadas 14 días; el resto de artefactos, sin cambios; estimar el almacenamiento.
+6. **Workflow:** opciones `classic`/`new`/`both`, nunca automático en `main`; ejecución completa sobre el SHA final de integración en Windows real; informe automático; ZIP con índice HTML; origen de cada comprobación (offscreen, Windows real, manual).
+7. **D-04 también en la clásica**, con aviso comprensible y pruebas de equivalencia.
+
+**Demo:** en preview, «Preview · Game sync disabled», sin falsas alarmas; escenarios simulados disponibles; guion actualizado. **Demo en el ordenador del PO:** autorizada solo con instalación ficticia nueva en una carpeta temporal independiente, `--preview`, sin datos, credenciales, configuración ni instalación reales, sin tocar World of Warcraft, sin descargas de mercados ni API de Blizzard, sin cerrar su aplicación ni el juego, sin instalaciones globales; comprobar antes que no interfiere; entorno virtual aislado; si no se puede garantizar el aislamiento, detenerse y explicarlo. La aceptación personal del PO no se da por hecha.
+
+**Fase 2:** diseño detallado permitido ([30](30_DISENO_FASE2.md)); implementación **no** autorizada. Ningún merge, publicación ni actualización de la instalación habitual. Se mantienen el bloqueo de flips automáticos y las protecciones económicas.

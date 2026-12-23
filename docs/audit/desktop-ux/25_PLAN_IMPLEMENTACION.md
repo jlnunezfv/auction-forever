@@ -720,7 +720,7 @@ Lo que **no** autoriza:
 
 **N-04 (D-04).** «Net realised profit» y «Capital at cost» se ocultan en los indicadores principales de Today y Results hasta que ECO-01 esté fusionado y verificado.
 - «Cash flow 7 d» se mantiene, con su explicación: oro que entró menos oro que salió en 7 días, sin valorar el stock.
-- Las pantallas históricas con cálculos FIFO llevan una advertencia visible. Esto se hace en las páginas nuevas (fase 2) y, en la clásica, con la banda de §2.1 desde N-10.
+- Las pantallas históricas con cálculos FIFO llevan una advertencia visible. Esto se hace en las páginas nuevas (fase 2) y, en la clásica, con la banda de §2.1 desde N-10 (no se hizo en N-10; corregido el 23-12, ver §13).
 
 **N-06 (D-11, condición 2 del asesor):**
 1. **Inventario previo de todas las vías de exportación** y de quién las llama. Incluye `broker_export.export_after_download()`, señalado por el asesor, además de `SettingsPage.send_broker_prices`/`_export_job` y `listsync`.
@@ -772,3 +772,22 @@ Cada punto tiene una prueba.
 - El PR incluye la estimación de minutos y de almacenamiento de artefactos.
 
 **Ramas.** Cada PR tiene su rama (base `main`, o el PR del que depende) y una rama de integración `claude/ux-phase0-integration` en borrador. La integración solo sirve para comprobar el conjunto, igual que se hizo en la fase 1 de integridad.
+
+## 13. Decisiones del 23-12 (revisión de la fase 1)
+
+Detalle en [20](20_DECISIONES_PO.md) §23-12. Efecto en el plan:
+
+1. **Desplazamiento horizontal de Today y Flips.** La reorganización definitiva de estas tablas se aplaza a **N-20 y N-23**, con un **criterio de aceptación obligatorio**: las columnas necesarias para decidir y ejecutar la acción principal se ven **sin desplazamiento horizontal** en los 9 tamaños aprobados (1280×720, 1366×768 y 1920×1080 a 100, 125 y 150 %).
+   - No se reduce el tamaño de letra.
+   - Se estudian prioridades de columna, ocultación progresiva, paneles de detalle y vistas compactas (propuesta en [30](30_DISENO_FASE2.md)).
+   - Se miden por separado el desbordamiento de la ventana, de la página y de la tabla interior. El trabajo de capturas ya informa de los tres.
+2. **Selector de interfaz.** Se aprueban la fila «Interface» en Settings de la clásica y la entrada de la bandeja. La clásica sigue siendo la predeterminada hasta que el PO acepte expresamente el MVP.
+3. **generatedAt no es un recibo.** Tiene precisión de segundos y dos exportaciones pueden compartirlo. Se mantiene D-06: un ack-load solo lleva a «carga sin confirmar»; «Loaded» en verde exige un recibo inequívoco de la revisión exportada. Hay una prueba con dos exportaciones en el mismo segundo (N-12).
+4. **Fallo de «Add selected» / «Add all» tras un cambio de mercado.** Se corrige en un **PR económico independiente** en borrador (#180), con su revisión económica específica y una auditoría del mismo patrón en otras pantallas (documentada, sin ampliar el alcance).
+5. **Conservación de capturas.** Los artefactos `ui-captures` se guardan 14 días. Ejecutables y demás paquetes mantienen la política anterior.
+6. **Trabajo de capturas.** Opciones `classic`, `new` y `both`; nunca se ejecuta automáticamente en `main`; plataforma Qt `windows` real; informe automático; ZIP con índice HTML navegable; cada comprobación indica si procede de Qt offscreen, de Windows real o si requiere prueba manual.
+7. **D-04 en las dos interfaces.** Se corrige el olvido de §12 (la banda en la clásica no estaba hecha). En ambas: se ocultan los indicadores principales de beneficio realizado y capital al coste; «Cash flow, 7 d» se mantiene con explicación; las pantallas históricas afectadas llevan un aviso en lenguaje claro («Costs and profit may be wrong until an accounting fix is finished. Gold in and out (cash flow) is correct.»). Pruebas de equivalencia en las dos interfaces (`tests/test_d04.py`).
+
+**Demo.** En preview, la sincronización aparece como «Preview · Game sync disabled», sin alarma ni botón de reintento. Los estados de sincronización se pueden ver como escenarios simulados (Data › Status › Simulate).
+
+**Fase 2.** Solo diseño detallado ([30](30_DISENO_FASE2.md)); su implementación no está autorizada.
