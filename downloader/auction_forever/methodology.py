@@ -2574,7 +2574,7 @@ or review a test, and a missing or malformed verdict part never stops the prices
 one place only. Data &amp; health &gt; Sync &amp; health (and, in the game, the Sync &amp;
 health section of the Auction Forever window, <code>/af sync</code>) shows each step with the
 time it was observed, or says that it was not observed. Nothing is real time.</p>
-<table border="1" cellspacing="0" cellpadding="3">
+<table border="1" cellspacing="0" cellpadding="3" width="100%">
 <tr><th>#</th><th>State</th><th>Seen by</th><th>How</th></tr>
 <tr><td>1</td><td>Recorded, not saved yet</td><td>game</td><td>records of the current
 session</td></tr>
@@ -2877,7 +2877,7 @@ def html() -> str:
     parts.append("</p>")
     for anchor, title, body in secs:
         parts.append(f"<h2><a name='{anchor}'></a>{_html.escape(title)}</h2>{body}")
-    parts.append("<h2>Settings in use</h2><table cellpadding='3'>")
+    parts.append("<h2>Settings in use</h2><table cellpadding='3' width='100%'>")
     cur = tuning.current()
     for key, name, _text in tuning.GROUPS:
         parts.append(f"<tr><td colspan='3'><b>{_html.escape(name)}</b></td></tr>")
