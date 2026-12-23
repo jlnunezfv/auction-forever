@@ -79,6 +79,12 @@ SEARCH_MIN = 150
 SEARCH_MIN_NARROW = 80
 SIDEBAR_WIDTH = 200
 RAIL_WIDTH = 60
+# The page keeps at least this height under the "What moved" card: in a lower
+# window (853x432, a sub page with its band) the card is one line (P2-1 of the
+# phase 1 integration review).
+PAGE_MIN_HEIGHT = 150
+WHAT_MOVED_SHORT = ("<b>What moved</b>: the new layout has its own keys (Ctrl+1 … Ctrl+3 as"
+                    " before). The list: More ☰ › Keyboard shortcuts.")
 
 LAB_HIDDEN = ("{label} is in Lab, shown with Show developer tools (Settings › Preferences, or"
               " the ☰ menu).")
@@ -276,6 +282,7 @@ class ShellWindow(MainWindow):
         # Each page in a scroll area (UX N-13): it never forces the window's size.
         self.stack = fit.PageStack()
         right.addWidget(self.stack, 1)
+        self.stack.installEventFilter(self)
         body.addLayout(right, 1)
         outer.addWidget(self.body, 1)
         self.body.installEventFilter(self)
@@ -724,6 +731,12 @@ class ShellWindow(MainWindow):
         self.what_moved_text.setTextFormat(Qt.RichText)
         self.what_moved_text.setWordWrap(True)
         layout.addWidget(self.what_moved_text, 1)
+        # the same card in one line, when the page would be too low below it
+        self.what_moved_short = QLabel(WHAT_MOVED_SHORT)
+        self.what_moved_short.setTextFormat(Qt.RichText)
+        self.what_moved_short.setWordWrap(True)
+        self.what_moved_short.hide()
+        layout.addWidget(self.what_moved_short, 1)
         got = QPushButton("Got it")
         got.setDefault(True)
         got.clicked.connect(lambda: self.close_what_moved(keep_classic=False))
@@ -734,6 +747,32 @@ class ShellWindow(MainWindow):
             layout.addWidget(b, 0, Qt.AlignTop)
         frame.hide()
         return frame
+
+    def _what_moved_full_height(self) -> int:
+        """The card's height with its whole list, at its width now."""
+        card = self.what_moved
+        layout = card.layout()
+        m = layout.contentsMargins()
+        buttons = list(self.what_moved_buttons)
+        text_w = (card.width() - m.left() - m.right()
+                  - sum(b.sizeHint().width() + layout.spacing() for b in buttons))
+        text_h = self.what_moved_text.heightForWidth(max(1, text_w))
+        tallest = max([text_h] + [b.sizeHint().height() for b in buttons])
+        return tallest + m.top() + m.bottom()
+
+    def _fit_what_moved(self) -> None:
+        """The card shows its whole list while the page keeps PAGE_MIN_HEIGHT
+        below it; otherwise it is one line (the list is in Help › Keyboard
+        shortcuts). The space of the card and the page together does not
+        depend on which is shown, so the choice is stable."""
+        card = self.what_moved
+        if card.isHidden() or not self.isVisible():
+            return
+        room = self.stack.height() + card.height()
+        short = room - self._what_moved_full_height() < PAGE_MIN_HEIGHT
+        if self.what_moved_short.isHidden() != (not short):
+            self.what_moved_text.setVisible(not short)
+            self.what_moved_short.setVisible(short)
 
     def close_what_moved(self, keep_classic: bool) -> None:
         self.shared.prefs[sc.WHAT_MOVED_PREF] = __version__
@@ -1304,6 +1343,8 @@ class ShellWindow(MainWindow):
         elif event.type() == QEvent.Resize and obj in (getattr(self, "subnav_holder", None),
                                                        getattr(self, "hostbar_holder", None)):
             self._fit_tabs()
+        elif obj is getattr(self, "stack", None) and event.type() == QEvent.Resize:
+            self._fit_what_moved()       # the window, or the band above the page, changed
         return super().eventFilter(obj, event)
 
     # -- the window's size (UX N-13, plan 25 §3.2) ----------------------------------------
