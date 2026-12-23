@@ -1094,13 +1094,30 @@ def test_a_switch_the_quit_check_stops_changes_nothing(qapp, tmp_path, monkeypat
         env.db.close()
 
 
-def test_the_new_window_changes_no_economic_decision(qapp, tmp_path, fixed_clock):
+def test_the_new_window_changes_no_economic_decision(qapp, tmp_path, fixed_clock, monkeypatch):
     """Every route of the new window visited, the developer tools on and off:
     the budget, the auction houses, the lists and the lock are as before, and
-    nothing was exported."""
+    nothing was exported (nor asked to be: an export the list sync would only
+    start after its delay counts too)."""
     env, shared, prefs = export_env(tmp_path / "env")
-    shared.store.add_shopping("eu", HOME, 2449, "", 3, 120, note="mine")
+    # The player's list, saved before this window opens. Saved through the
+    # store it would ask the list sync for its own export DELAY_SECONDS later
+    # (listsync.py): not a navigation, but it landed in the middle of the walk
+    # whenever the walk took longer than that (a slower run, other tests first).
+    shared.store.on_lists_saved, saved = (lambda: None), shared.store.on_lists_saved
+    try:
+        shared.store.add_shopping("eu", HOME, 2449, "", 3, 120, note="mine")
+    finally:
+        shared.store.on_lists_saved = saved
+    asked: list[str] = []
+    request = shared.sync.request
+    monkeypatch.setattr(shared.sync, "request", lambda: (asked.append("request"), request())[1])
+    from auction_forever import broker_export
+    export = broker_export.export
+    monkeypatch.setattr(broker_export, "export",
+                        lambda *a, **k: (asked.append("export"), export(*a, **k))[1])
     before = decisions(prefs, env), lists(env)["publications"]
+    assert shared.sync.pending() == []
     win = ShellWindow(shared)
     try:
         win.set_dev_tools(True)
@@ -1112,6 +1129,7 @@ def test_the_new_window_changes_no_economic_decision(qapp, tmp_path, fixed_clock
         assert win.route == "settings/preferences"
         assert (decisions(prefs, env), lists(env)["publications"]) == before
         assert lua(env) is None and autoflip_lock.LOCKED is True
+        assert asked == [] and shared.sync.pending() == []
     finally:
         dispose(win)
         env.db.close()
