@@ -51,6 +51,7 @@ list, a budget or the automatic-flip lock.
 from __future__ import annotations
 
 import html
+import logging
 import time
 
 from PySide6.QtCore import QEvent, QRect, QStringListModel, Qt, QTimer
@@ -68,6 +69,8 @@ from .main_window import MainWindow
 from .page_status import StatusPage, SyncTracker, TopSyncChip, simulation_available
 from .syncbuttons import SyncButton
 from .ui.style import Themed, qss
+
+log = logging.getLogger(__name__)
 
 # Window widths (logical px) of plan 25 §1.2: the sidebar is a rail of icons
 # below RAIL_BELOW and an overlay opened with ☰ below OVERLAY_BELOW.
@@ -186,6 +189,7 @@ class ShellWindow(MainWindow):
         self.panels: dict[str, QWidget] = {}
         # (available space, frame) used instead of the screen's (tools/ui_matrix.py)
         self.area_override: tuple[QRect, tuple[int, int]] | None = None
+        self.top_bar_over = 0                  # px the top bar lacks (_fit_top_bar)
         # N-11: the shortcut scheme (gui/shortcuts.py) and its QShortcut objects.
         self.scheme, retired = sc.retire(shared.prefs[sc.SCHEME_PREF])
         self._keys: dict[str, QShortcut] = {}
@@ -347,6 +351,9 @@ class ShellWindow(MainWindow):
         self.more_button = QToolButton(text="More \u2630")
         self.more_button.setPopupMode(QToolButton.InstantPopup)
         menu = QMenu(self.more_button)
+        # the market chip, when the top bar has no room for it (_fit_top_bar)
+        self.market_action = menu.addAction("", self.show_market_setting)
+        self.market_action.setVisible(False)
         menu.addAction("Switch to classic interface", lambda: self.switch_layout(host.CLASSIC))
         self.dev_action = menu.addAction("Show developer tools (Lab)")
         self.dev_action.setCheckable(True)
@@ -1324,31 +1331,74 @@ class ShellWindow(MainWindow):
         its whole text (plan 25 §3.4: the same text as Data › Status): the in-game
         signal goes, then the switch's text is shortened, then the data age goes
         (both are in Data › Status, one click on the chip), then the search box
-        narrows (down to SEARCH_MIN_NARROW; its placeholder is elided). The
-        switch itself stays: the classic interface is one click away (plan §0)."""
+        narrows (down to SEARCH_MIN_NARROW; its placeholder is elided), and last
+        the market chip moves into the More ☰ menu (the first entry, which opens
+        the same setting). The switch itself stays: the classic interface is one
+        click away (plan §0). The state is computed first and only what differs
+        is changed (no show / hide / text events on every refresh of the
+        signals); if the bar still does not fit, it is logged."""
         if not hasattr(self, "signal_sync") or not self.isVisible():
             return     # still being built, or not shown (its resizeEvent comes at show)
-        narrow = self.width() < OVERLAY_BELOW
-        self.signal_ingame.setVisible(not narrow)
-        self.shell_switch.setText("Classic layout" if narrow
-                                  else host.SWITCH_TEXT[host.CLASSIC])
-        self.signal_data.setVisible(True)
-        self.search.setMinimumWidth(SEARCH_MIN)
         layout = self.top_bar.layout()
+        gap = max(0, layout.spacing())
+        switch, chip = self.shell_switch, self.market_chip
+        long_text, short_text = host.SWITCH_TEXT[host.CLASSIC], "Classic layout"
 
-        def over() -> int:
+        def text_w(text: str) -> int:
+            return switch.fontMetrics().size(Qt.TextShowMnemonic, text).width()
+
+        def part(w: QWidget) -> int:          # what a widget takes in the bar, shown
+            return max(w.minimumSizeHint().width(), w.minimumWidth()) + gap
+
+        optional = (self.signal_ingame, self.signal_data, chip)
+        # the bar's minimum with everything shown, from its minimum now
+        need = (layout.minimumSize().width()
+                + sum(part(w) for w in optional if w.isHidden())
+                + text_w(long_text) - text_w(switch.text())
+                + SEARCH_MIN - self.search.minimumWidth())
+        over = need - self.width()
+        narrow = self.width() < OVERLAY_BELOW
+        ingame = data = market = True
+        text, search = long_text, SEARCH_MIN
+        if narrow or over > 0:
+            ingame = False
+            over -= part(self.signal_ingame)
+        if narrow or over > 0:
+            text = short_text
+            over -= text_w(long_text) - text_w(short_text)
+        if over > 0:
+            data = False
+            over -= part(self.signal_data)
+        if over > 0:
+            cut = min(over, SEARCH_MIN - SEARCH_MIN_NARROW)
+            search -= cut
+            over -= cut
+        if over > 0:
+            market = False
+            over -= part(chip)
+        changed = False
+        for w, shown in ((self.signal_ingame, ingame), (self.signal_data, data),
+                         (chip, market)):
+            if w.isHidden() == shown:
+                w.setVisible(shown)
+                changed = True
+        if switch.text() != text:
+            switch.setText(text)
+            changed = True
+        if self.search.minimumWidth() != search:
+            self.search.setMinimumWidth(search)
+            changed = True
+        if self.market_action.isVisible() == market:
+            self.market_action.setVisible(not market)
+        if not market:
+            self.market_action.setText(f"Auction house shown: {chip.text()}")
+        if changed:
             layout.invalidate()
-            return layout.minimumSize().width() - self.width()
-
-        steps = (lambda: self.signal_ingame.setVisible(False),
-                 lambda: self.shell_switch.setText("Classic layout"),
-                 lambda: self.signal_data.setVisible(False),
-                 lambda: self.search.setMinimumWidth(
-                     max(SEARCH_MIN_NARROW, SEARCH_MIN - over())))
-        for step in steps:
-            if over() <= 0:
-                break
-            step()
+        over = layout.minimumSize().width() - self.width()
+        if over > 0 and over != self.top_bar_over:
+            log.warning("The top bar needs %d px more than the window (%d px): the sync"
+                        " chip may be cut", over, self.width())
+        self.top_bar_over = over
 
     def eventFilter(self, obj, event) -> bool:  # noqa: N802 - Qt name
         if obj is getattr(self, "body", None) and event.type() == QEvent.Resize:

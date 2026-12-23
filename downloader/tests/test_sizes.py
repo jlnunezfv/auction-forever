@@ -170,6 +170,144 @@ def test_top_bar_sync_chip_keeps_its_whole_text_at_the_nine_sizes(window):
     assert chip.width() >= chip.sizeHint().width()
 
 
+def chip_variants(window, monkeypatch):
+    """Every text the sync chip can show: each stage, plain and simulated
+    ("Simulated · " in front). Yields after setting each one."""
+    from auction_forever.gui.ui.sync import STAGES
+
+    monkeypatch.setattr(shell, "simulation_available", lambda _prefs: True)
+    tracker = window.sync_tracker
+    model = tracker.model
+    for simulated in ("", "Saved, not written"):
+        for stage in STAGES:
+            model.stage = stage
+            model.prices_only = False
+            tracker.simulation = simulated
+            window._sync_changed()
+            for _ in range(10):
+                QApplication.processEvents()     # the top bar laid out again
+            yield stage, simulated
+    tracker.simulation = ""
+    window._sync_changed()
+
+
+def test_top_bar_fits_with_the_widest_chip_text_of_every_stage(window, monkeypatch):
+    """P3-1 of the integration review: the widest text depends on the font
+    (SAVED or UNKNOWN), so every stage is measured, plain and simulated."""
+    chip = window.signal_sync
+    widths = {}
+    for stage, simulated in chip_variants(window, monkeypatch):
+        widths[(stage, simulated)] = chip.sizeHint().width()
+    widest = max(widths, key=lambda k: widths[k])
+    assert widest[1], widths                       # a simulated text is the widest
+    for size, available in sorted(SIZES.items(), key=lambda kv: kv[1]):
+        want = at_size(window, available)
+        for stage, simulated in chip_variants(window, monkeypatch):
+            label = (size, stage, simulated)
+            assert window.top_bar.layout().minimumSize().width() <= want[0], label
+            assert window.top_bar_over <= 0, label
+            assert chip.isVisible() and chip.width() >= chip.sizeHint().width(), label
+
+
+def test_top_bar_with_a_wider_font_keeps_the_chip_whole(window, monkeypatch, caplog):
+    """P2-2 of the integration review: past the search box the market chip
+    moves into More ☰ (its first entry opens the same setting); the sync chip
+    keeps its whole text. Wider fonts are simulated by a larger top bar font
+    and by a wider chip."""
+    chip, market = window.signal_sync, window.market_chip
+    variants = chip_variants(window, monkeypatch)
+    next(variants)                                  # the first stage, plain
+    want = at_size(window, SIZES["1280x720@150"])
+    font = window.top_bar.font()
+    font.setPointSizeF(font.pointSizeF() * 1.25)    # about Segoe UI at a real 150 %
+    for w in [window.top_bar] + window.top_bar.findChildren(QWidget):
+        w.setFont(font)
+    window._fit_top_bar()
+    assert window.top_bar_over <= 0
+    assert chip.width() >= chip.sizeHint().width()
+    assert window.shell_switch.isVisible()
+    # wider still: the search box is not enough, the market chip goes to More ☰
+    layout = window.top_bar.layout()
+    over_now = layout.minimumSize().width() - want[0]
+    room = (window.search.minimumWidth() - shell.SEARCH_MIN_NARROW) - over_now
+    chip.setMinimumWidth(chip.sizeHint().width() + room + 10)
+    window._fit_top_bar()
+    assert window.top_bar_over <= 0
+    assert window.search.minimumWidth() == shell.SEARCH_MIN_NARROW
+    assert not market.isVisible() and window.market_action.isVisible()
+    assert window.market_action.text() == f"Auction house shown: {market.text()}"
+    assert window.more_button.menu().actions()[0] is window.market_action
+    assert chip.width() >= chip.minimumWidth()
+    # nothing left to give way: logged once (the CI log shows it)
+    caplog.clear()
+    chip.setMinimumWidth(want[0])
+    window._fit_top_bar()
+    window._fit_top_bar()
+    assert window.top_bar_over > 0
+    assert [r.levelname for r in caplog.records if "top bar" in r.getMessage()] == ["WARNING"]
+    # the widest window: everything is back
+    chip.setMinimumWidth(0)
+    at_size(window, SIZES["1920x1080@100"])
+    assert market.isVisible() and not window.market_action.isVisible()
+    assert window.signal_data.isVisible() and window.signal_ingame.isVisible()
+    assert window.search.minimumWidth() == shell.SEARCH_MIN
+    for _ in variants:
+        pass
+
+
+def test_top_bar_refresh_changes_nothing_that_did_not_change(window):
+    """P3-4 of the integration review: a refresh of the signals at the same
+    size shows, hides and renames nothing."""
+    from PySide6.QtCore import QEvent, QObject
+
+    at_size(window, SIZES["1280x720@150"])
+    events: list[tuple[str, int]] = []
+
+    class Spy(QObject):
+        def eventFilter(self, obj, event):  # noqa: N802 - Qt name
+            if event.type() in (QEvent.Type.Show, QEvent.Type.Hide):
+                events.append((obj.objectName() or type(obj).__name__, int(event.type())))
+            return False
+
+    spy = Spy()
+    watched = (window.signal_data, window.signal_ingame, window.market_chip,
+               window.shell_switch, window.signal_sync)
+    for w in watched:
+        w.installEventFilter(spy)
+    texts = [w.text() for w in watched]
+    minimum = window.search.minimumWidth()
+    for _ in range(3):
+        window._update_signals()
+        window._sync_changed()
+        QApplication.processEvents()
+    assert events == []
+    assert [w.text() for w in watched] == texts and window.search.minimumWidth() == minimum
+    for w in watched:
+        w.removeEventFilter(spy)
+
+
+@pytest.mark.parametrize("route", ["results/trades", "results/profit", "sell/inventory",
+                                   "today/today", "buy/flips"])
+def test_page_keeps_its_height_under_what_moved_and_the_band(window, route):
+    """P2-1 of the integration review: at 853x432 the "What moved" card, the
+    D-04 band and the host bar left 68 px of Results › Trades. The page keeps
+    at least shell.PAGE_MIN_HEIGHT (150 px): the card is one line when needed."""
+    assert window.what_moved.isVisibleTo(window)          # the first use of the layout
+    at_size(window, SIZES["1280x720@150"])
+    window.go(route)
+    settled(window)
+    for _ in range(5):
+        QApplication.processEvents()
+    assert window.what_moved.isVisible()
+    assert window.stack.height() >= shell.PAGE_MIN_HEIGHT, (
+        route, window.stack.height(), window.what_moved.height(),
+        window.panel_area.height(), window.hostbar_holder.height())
+    # the whole list again in a taller window
+    at_size(window, SIZES["1920x1080@100"])
+    assert window.what_moved_text.isVisible() and not window.what_moved_short.isVisible()
+    assert window.stack.height() >= shell.PAGE_MIN_HEIGHT
+
+
 def test_every_page_is_in_a_vertical_scroll_area(window):
     stack = window.stack
     assert isinstance(stack, fit.PageStack)
