@@ -107,44 +107,163 @@ if: github.event_name == 'workflow_dispatch' && inputs.ui_captures && github.ref
   `workflow_dispatch`).
 - The updater is not touched. It only takes builds of `main`, and this job builds no exe:
   its artifact is called `ui-captures`.
-- No publishing, no release. The artifact holds the PNGs, JSON, `SUMMARY.md` and `report.json`.
+- No publishing, no release. The artifact holds the PNGs, JSON, `SUMMARY.md`, `report.json`,
+  `checks.json`, `windows_screen.json` and `index.html`; its download is a ZIP of all of it.
 - The job runs with `permissions: contents: read` (it needs no write access).
 - **The summary is printed in the job log and on the run's page** (`$GITHUB_STEP_SUMMARY`), so the
   results can be read without downloading the artifact.
 
-### Retention: under 24 hours (corrected)
+### Which window: input `ui_shell` (PO decision 6, 23-12)
 
-The job sets `retention-days: 7`, but **the artifact is kept only until the next clean, that is
-less than 24 hours and possibly only minutes**. `.github/workflows/clean-artifacts.yml` runs every
-day at 03:17 UTC (`cron: "17 3 * * *"`) **and also after every completed "Build downloader" or
-"Build addon" run on `main`** (`workflow_run`, job condition `head_branch == 'main'`). Each run
-keeps, for each artifact name, the 3 newest artifacts **of `main`** and deletes every other
-artifact that has not expired. `ui-captures` never runs on `main`, so every copy is deleted at the
-next 03:17 UTC **or at the next completed build of `main`, whichever comes first**: a push to
-`main` a few minutes after the captures run deletes the artifact at once. (A build of another
-branch does not start the clean: its `workflow_run` job is skipped.)
+The manual run has a second input, `ui_shell` (choice `classic` | `new` | `both`, default
+`classic`). The job passes `--shell <value>` to `tools/ui_matrix.py` **only when that
+branch's tool has it** (it reads `ui_matrix.py --help`): on this branch (N-00) the tool has
+no `--shell` and captures the classic window, as before; `new` or `both` on a branch whose
+tool lacks them stops the job with an error instead of capturing the wrong window. The
+`--shell new` / `--shell both` tool is the one of N-13 (`claude/ux-n13-sizes`, PR #175):
+`both` writes `ui-captures/classic/`, `ui-captures/new/`, and `SIZES.md`, `SUMMARY.md`,
+`index.html` at the top. The job still never runs on `main` nor by itself.
 
-So:
-- **Download the artifact at once** after the run (or read the summary in the log / run page).
-- **The N-00 Windows baseline is not the artifact.** Once a run is accepted, its `SUMMARY.md`,
-  `report.json` and the PNGs are kept in the project files (like the offscreen baseline,
-  `BASELINE_OFFSCREEN.md`), and later PRs compare against that copy.
-- **Option for the PO (not done in this PR; it changes another workflow and needs explicit
-  approval):** give `ui-captures` its own keep rule in `clean-artifacts.yml`, for example
-  keep the newest 2 `ui-captures` artifacts whatever the branch (they still expire after their
-  7 days). The `$kept` part of the jq filter would become:
+### Real Windows platform and the screen of each run
 
-  ```jq
-  (map(select(.expired | not)) | group_by(.name)
-   | map(if .[0].name == "ui-captures"
-         then sort_by(.created_at) | reverse | .[:2]
-         else map(select(.workflow_run.head_branch == "main"))
-              | sort_by(.created_at) | reverse | .[:$keep] end
-         | map(.id)) | add // []) as $kept
+- The job sets `QT_QPA_PLATFORM=windows`: Qt's real Windows platform plugin (native frame,
+  Segoe UI, the runner's real screen), never `offscreen`. A step after the captures
+  **fails the job if any capture process reports another platform** (`runs[].platform` of
+  every `report.json`).
+- Each capture process records its screen in `report.json` (`runs[].screen`): geometry and
+  available geometry (logical px), devicePixelRatio, logical DPI (N-13 also: physical DPI,
+  screen name, number of screens). Each capture records the window's inside
+  (`actual_window`), the frame (measured on the real screen), the window's frame geometry,
+  the screen's geometry and available space.
+- A PowerShell step writes `ui-captures/windows_screen.json`: the runner's display as
+  Windows itself reports it (`System.Windows.Forms.Screen`: bounds, working area, the
+  taskbar's px on each edge, AppliedDPI and its scaling %, the video mode).
+- `index.html` (Screen tab) shows per process: physical px (logical × devicePixelRatio),
+  logical px, available space, taskbar (side and px), devicePixelRatio, logical DPI,
+  effective scaling, frame, first / minimum window and the window's inside per size.
+
+### Report and HTML index (PO decisions 1 and 6, 23-12)
+
+`downloader/tools/ui_index.py` (pure Python, no Qt; run by the job after the captures, and by
+the N-13 tool itself) reads the `report.json` (one run, or `classic/` + `new/`) and writes
+`index.html` and `checks.json`. The job also puts the checks table on the run's page.
+
+`index.html` is static and self-contained: inline CSS, script and data, **no external URL**
+(no CDN, font or link out); the captures are the PNG files next to it (relative paths), so it
+works from the unzipped artifact. Texts from the reports are set with `textContent` only.
+
+- Filters: window (classic, new, or **classic and new side by side** for the same page:
+  classic routes are paired with their new route through `gui/nav.py ROUTE_ALIASES`),
+  pages / dialogs, resolution, scaling, theme, page, "only with problems".
+- Click a capture to see it at **full size** (its real pixels; Esc or click to close).
+- Tabs: Captures, Checks, Screen, Performance, Themes.
+
+Overflow is reported in three kinds (PO decision 1): **window** overflow (the window is larger
+than the available space: px beyond it, wide / high), **page** overflow (the page itself, or a
+scroll area that is not a table, scrolls sideways; for the new window its page scroll area),
+**inner table** overflow (a table's columns are wider than the table: px over, per table).
+
+The automatic checks (one row per window), each tagged with its source:
+
+| Check | Source on the job | Source locally | Version |
+|---|---|---|---|
+| Window overflow (px beyond the available space) | Windows real | offscreen | N-00 tool |
+| Page overflow (page / non-table scroll area h-scroll) | Windows real | offscreen | N-00 tool (new window's page scroll: N-13) |
+| Inner table overflow (px) | Windows real | offscreen | N-00 tool |
+| Inaccessible controls (outside, cut, covered) | Windows real | offscreen | N-00 tool |
+| Truncated texts | Windows real | offscreen | N-00 tool |
+| Overlaps (two visible controls / texts drawn over each other, ≥ 3×3 px of their visible parts) | Windows real | offscreen | N-13 tool ("not measured" with the N-00 tool) |
+| Hidden buttons (a button outside, cut or covered) | Windows real | offscreen | N-00 tool |
+| Dialogs that exceed the available space (size or position); dialog buttons visible | Windows real | offscreen | N-00 tool; buttons: N-13 |
+| Every destination visible (sidebar / ☰ overlay) | Windows real | offscreen | N-13 tool (new window) |
+| Every page opens and loads with no app error | Windows real | offscreen | N-00 tool |
+| Differences between themes (layout light vs dark, same size and page) | Windows real | offscreen | both |
+| Performance (start-up, first visit, cached switch; per size; classic vs new) | Windows real | offscreen | both |
+| Screen: physical / logical size, available space, taskbar, devicePixelRatio, DPI, window inside | Windows real (`windows_screen.json` + `runs[].screen`) | offscreen (the offscreen platform's own screen: not meaningful) | both |
+
+**Still manual** (tagged `manual` in every report, whatever the platform): real Windows
+display scaling 125 / 150 % (the runner is at 100 % and the job emulates it with
+`QT_SCALE_FACTOR`, whose native frame is not scaled); physical 1280×720 and 1366×768
+monitors; taskbar on another edge / auto-hidden / taller, and several monitors with mixed
+scaling; Windows "Make text bigger" and high contrast; keyboard only (focus order, every
+destination and dialog reachable); screen reader (Narrator); visual judgement of both
+themes and of the flagged captures; maximise / snap / a saved geometry from another screen.
+
+### Retention: 14 days (PO decision 5, 23-12)
+
+Before 23-12 the artifact was kept only until the next clean (under 24 h). Now:
+
+- the job uploads `ui-captures` with `retention-days: 14`;
+- `.github/workflows/clean-artifacts.yml` keeps every `ui-captures` artifact created in the
+  last 14 days, whatever its branch. **Every other artifact keeps exactly the rule of
+  before** (per name, the 3 newest of `main`; everything else is deleted). Only the `$kept`
+  part of the jq filter changes:
+
+  ```diff
+   (map(select(.expired | not)) | group_by(.name)
+  - | map(map(select(.workflow_run.head_branch == "main"))
+  -       | sort_by(.created_at) | reverse | .[:$keep] | map(.id)) | add // []) as $kept
+  + | map(if .[0].name == $ui_name
+  +       then map(select(.created_at >= $ui_since))
+  +       else map(select(.workflow_run.head_branch == "main"))
+  +            | sort_by(.created_at) | reverse | .[:$keep] end
+  +       | map(.id)) | add // []) as $kept
+   | map(select(.expired | not) | select(.id as $id | $kept | index($id) | not) | .id) | .[]
   ```
 
-  Cost: at most 2 × ≈ 120 MB ≈ 0.24 GB stored at a time (≈ 0.24 GB-months per month if runs
-  are frequent; less if they expire), against ≈ 134 MB of live artifacts today.
+  with `--arg ui_name ui-captures --arg ui_since "$(date -u -d "-14 days" +%Y-%m-%dT%H:%M:%SZ)"`.
+
+- Dry run (jq 1.7, no network, nothing deleted) on 13 sample artifacts, "now" = 23-12-2026
+  09:00 UTC (`ui_since` 2026-12-09T09:00:00Z); `tests/test_clean_artifacts.py` runs the
+  filter **read from the workflow file** on the same sample in every CI run:
+
+  | id | name | created | branch | before: deleted | after: deleted |
+  |---|---|---|---|---|---|
+  | 1–3 | AuctionForever-windows | 20–22-12 | main | no | no |
+  | 4 | AuctionForever-windows | 19-12 | main (4th) | **yes** | **yes** |
+  | 5 | AuctionForever-windows | 23-12 | claude/x | **yes** | **yes** |
+  | 6 | addon | 23-12 | main | no | no |
+  | 7 | addon | 01-12 | feature | **yes** | **yes** |
+  | 8 | ui-captures | 23-12 (2 h) | claude/ux-n13-sizes | **yes** | no |
+  | 9 | ui-captures | 14-12 (9 days) | claude/ux-n00-captures | **yes** | no |
+  | 10 | ui-captures | 05-12 (18 days) | claude/ux-n00-captures | **yes** | **yes** |
+  | 11, 12 | (expired) | | | no | no |
+  | 13 | ui-captures | 20-12 | main | no | no |
+
+  Deleted before: `4 5 7 8 9 10`; after: `4 5 7 10`. Without the `ui-captures` rows the two
+  lists are identical (`4 5 7`): the other artifacts are not affected.
+
+### Storage estimate (PO decision 5)
+
+Measured locally on 23-12 (Linux offscreen, scale 1, every size × page × theme, dialogs):
+classic **82 MB** (428 PNGs), new **94 MB** (756 PNGs: its dialogs are captured at each
+size), `index.html` 1.1 MB. On the job the 125 % and 150 % processes write physical pixels
+(1.56× and 2.25× the pixels): × ≈ 1.6. PNGs barely compress further in the artifact's ZIP.
+
+| `ui_shell` | Artifact (estimate) | GB-months per run (× 14 / 30 days) |
+|---|---|---|
+| classic | ≈ 130 MB (82 × 1.6) | ≈ 0.06 |
+| new | ≈ 150 MB (94 × 1.6) | ≈ 0.07 |
+| both | ≈ 285 MB (176 × 1.6 + index) | ≈ 0.13 |
+
+Stored at a time = artifact × runs in the last 14 days:
+
+| Runs in 14 days | classic | both |
+|---|---|---|
+| 1 | 0.13 GB | 0.29 GB |
+| 3 | 0.39 GB | 0.86 GB |
+| 5 | 0.65 GB | 1.4 GB |
+| 10 | 1.3 GB | 2.9 GB |
+
+Against ≈ 134 MB of live artifacts on 22-12 (the 3 newest exes of `main` and the addon).
+Additional storage = the table above (before 23-12 the `ui-captures` artifacts were deleted
+within 24 h, ≈ 0.004 GB-months per run). If the account's included Actions storage is small,
+a few `both` runs fill a large part of it: delete an artifact by hand once it is downloaded
+and its results are kept in the project files, or run fewer sizes / pages / themes
+(`--sizes`, `--pages`, `--themes`, by hand). Wall time on the runner: ≈ 5–8 min for one
+window, ≈ 10–16 min for `both` (offscreen locally: 84 s classic + 121 s new); the job's
+timeout is 75 min.
+
 - The job tries to set the runner's screen to 1920×1080 (`Set-DisplayResolution`; the default
   is 1024×768). If that fails, it carries on. The window is still captured at its fixed
   logical size, and the JSON records the screen and whether Windows clamped the window
@@ -152,19 +271,12 @@ So:
 
 ### Estimated cost per run with `ui_captures`
 
-Measured locally (Linux offscreen, 4 shared CPUs): the full matrix takes **≈ 1.5 min**
-(414 page captures + 14 dialogs). The ZIP is **75 MB** at scale 1.
-
 | Item | Estimate |
 |---|---|
-| `ui-captures` job, wall time | 5–8 min: checkout + Python + PySide6 ≈ 1–2 min; 3 processes (one per scaling) × 2 themes ≈ 2–5 min, since the real Windows QPA and the larger PNGs at 125/150 % are slower than offscreen; upload ≈ 1 min |
-| Billed minutes (Windows counts 2×) | **≈ 10–16 min** per run (each job is rounded up to the whole minute) |
-| Jobs a manual run already started before this PR | `test` ≈ 4 min Linux, plus `windows-exe` ≈ 10 min wall = 20 billed (last manual run, 20-12). These do not change, but they run too, so a run with captures costs ≈ 34–40 billed minutes in total |
-| Artifact size | ≈ 100–150 MB. 75 MB at scale 1; at 125 % and 150 % the PNGs have 1.56× and 2.25× the pixels: (1 + 1.56 + 2.25) / 3 ≈ 1.6 × 75 MB ≈ 120 MB |
-| Artifact storage | ≈ 120 MB for **less than 24 h** (deleted by the next daily clean or the next build of `main`, see above) ≈ 0.12 GB-days ≈ **0.004 GB-months per run**. While it is kept, it roughly doubles the repository's live artifacts (≈ 134 MB on 22-12). With the optional keep rule (2 newest): ≈ 240 MB for as long as they are the newest |
-
-To make it cheaper, run the tool by hand with fewer sizes, pages or themes (`--sizes`,
-`--pages`, `--themes`), or delete the artifact after downloading it.
+| `ui-captures` job, wall time | classic or new 5–8 min (checkout + Python + PySide6 ≈ 1–2 min; 3 processes × 2 themes ≈ 2–5 min; upload ≈ 1 min); both ≈ 10–16 min |
+| Billed minutes (Windows counts 2×) | ≈ 10–16 min per run for one window, ≈ 20–32 for `both` |
+| Jobs a manual run already started before this PR | `test` ≈ 4 min Linux, plus `windows-exe` ≈ 10 min wall = 20 billed. These do not change, but they run too |
+| Artifact size and storage | see the storage estimate above |
 
 ### Limits of the checks
 
@@ -182,5 +294,8 @@ To make it cheaper, run the tool by hand with fewer sizes, pages or themes (`--s
   `make_fake_db.py`).
 - `downloader/tests/test_ui_matrix.py`: the 9 sizes, determinism of the data, the
   prototype's numbers, and a run on 1 size × 2 pages.
+- `downloader/tools/ui_index.py`: `index.html` and the source-tagged checks;
+  `downloader/tests/test_ui_index.py` (synthetic reports, no Qt).
+- `downloader/tests/test_clean_artifacts.py`: the dry run of the clean filter (needs `jq`).
 - `docs/audit/desktop-ux-n00/BASELINE_OFFSCREEN.md`: the summary of the local offscreen run
   (no PNGs in the repository).
