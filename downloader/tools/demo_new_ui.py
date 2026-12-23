@@ -19,8 +19,18 @@ read or written:
   (no download, import, export, backup or addon install: "Disabled in
   preview").
 
+What preview shows of the game sync (UX N-12, PO 23-12): Data.lua is never
+written in preview, so the top bar and Data › Status show the neutral
+"Preview · Game sync disabled" (no error, no Retry). The sync stages can be
+seen as simulated scenarios: Data › Status › Simulate, shown with Settings ›
+Show developer tools on, or with ``--sync-scenarios`` (it sets
+AF_DEMO_SYNC_SCENARIOS=1 for the app); each is labelled "Simulated" and writes
+nothing. PO decision D-04 applies to both windows: ``--classic`` shows the same
+ECO-01 band and hides the same realised-profit cards as the new layout.
+
     python tools/demo_new_ui.py                 # new interface
     python tools/demo_new_ui.py --classic       # the classic window, same data
+    python tools/demo_new_ui.py --sync-scenarios   # Data › Status › Simulate shown
     python tools/demo_new_ui.py --prepare-only  # only build the folder and print
                                                 # the commands (also for AuctionForever.exe)
     python tools/demo_new_ui.py --folder <demo folder>   # start again on a folder
@@ -57,6 +67,10 @@ MARKER_TEXT = (
     "every number, name and auction in it is invented. Nothing here comes from\n"
     "or goes to a real installation or the game. Delete the folder when done.\n")
 FICTITIOUS_KEY = "fictitious-demo-key"
+# What preview shows of the game sync, and the variable that shows the simulated
+# scenarios (gui/ui/sync.py PREVIEW_SHORT, gui/page_status.py DEMO_ENV).
+PREVIEW_SYNC = "Preview \u00b7 Game sync disabled"
+SCENARIOS_ENV = "AF_DEMO_SYNC_SCENARIOS"
 
 
 class DemoError(RuntimeError):
@@ -130,18 +144,24 @@ def exe_command(folder: Path, classic: bool = False, exe: str = "AuctionForever.
     return f'"{exe}" --preview "{folder}"' + (" --classic" if classic else "")
 
 
-def app_env() -> dict:
+def app_env(sync_scenarios: bool = False) -> dict:
     """The environment of the app: the package found from any folder (preview
     works from the demo folder, and a restart of the app, e.g. the switch of
-    interface, starts ``python -m auction_forever`` again from there)."""
+    interface, starts ``python -m auction_forever`` again from there). With
+    ``sync_scenarios`` the simulated sync scenarios are shown (Data › Status ›
+    Simulate, preview only)."""
     env = dict(os.environ)
+    if sync_scenarios:
+        env[SCENARIOS_ENV] = "1"
     paths = [str(DOWNLOADER)] + [p for p in env.get("PYTHONPATH", "").split(os.pathsep) if p]
     env["PYTHONPATH"] = os.pathsep.join(paths)
     return env
 
 
-def launch(folder: Path, classic: bool = False, wait: bool = True) -> subprocess.Popen:
-    process = subprocess.Popen(app_command(folder, classic), cwd=str(DOWNLOADER), env=app_env())
+def launch(folder: Path, classic: bool = False, wait: bool = True,
+           sync_scenarios: bool = False) -> subprocess.Popen:
+    process = subprocess.Popen(app_command(folder, classic), cwd=str(DOWNLOADER),
+                               env=app_env(sync_scenarios))
     if wait:
         process.wait()
     return process
@@ -158,7 +178,14 @@ def describe(folder: Path, classic: bool) -> str:
         f"  {python}",
         "Or with a built AuctionForever.exe (kept in ANOTHER folder than this one):",
         f"  {exe_command(folder, classic)}",
-        "Add --classic to either to open the classic window on the same data.",
+        "Add --classic to either to open the classic window on the same data (PO decision",
+        "D-04 applies there too: the ECO-01 band, no realised-profit cards).",
+        "",
+        "Game sync in preview: Data.lua is never written, so the top bar and Data › Status",
+        f"show \"{PREVIEW_SYNC}\" (no error, no Retry). To see the sync stages, open",
+        "Data › Status › Simulate: shown with Settings › Show developer tools on, or with",
+        f"{SCENARIOS_ENV}=1 set for the app (this tool's --sync-scenarios). Each scenario is",
+        "labelled \"Simulated\" and writes nothing.",
         "Delete the folder when you are done.",
     ])
 
@@ -167,6 +194,8 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--classic", action="store_true",
                         help="open the classic window (same data) to compare")
+    parser.add_argument("--sync-scenarios", action="store_true",
+                        help=f"show Data › Status › Simulate (sets {SCENARIOS_ENV}=1 for the app)")
     parser.add_argument("--prepare-only", action="store_true",
                         help="build the folder, print the commands (Python and .exe), start nothing")
     parser.add_argument("--folder", type=Path,
@@ -199,7 +228,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     print("\nStarting Auction Forever in preview... (close it from the tray icon or with"
           " Ctrl+Q; switching the layout restarts it by itself)", flush=True)
-    return launch(folder, args.classic).returncode
+    return launch(folder, args.classic, sync_scenarios=args.sync_scenarios).returncode
 
 
 if __name__ == "__main__":

@@ -8,11 +8,16 @@ the left, new on the right) with a caption, one PNG per screen and size, plus
 INDEX.md.
 
 Screens: Today, the "What moved" card, Sell queue, Flips, Results › Overview
-(with the ECO-01 band), Data › Status at three sync stages (Loaded with a
-receipt, loaded: unknown, error) and Help › Shortcuts. The classic window has
-no Data › Status: its Data & health › Sync & health is shown beside it. The
-sync stages are set by giving the window invented reads of the app's records
-(the same way tests/test_status_n12.py does): nothing is exported.
+(PO decision D-04 in both windows: the ECO-01 band, no realised-profit cards),
+Data › Status as the demo shows it in preview ("Preview · Game sync disabled":
+Data.lua is never written there), Data › Status at three sync stages outside
+preview (Loaded with a receipt, loaded: unknown, error) and Help › Shortcuts.
+The classic window has no Data › Status: its Data & health › Sync & health is
+shown beside it. The capture processes are not in preview; the preview screen
+only switches the window's sync display to its preview mode, and the three
+stages are set by giving the window invented reads of the app's records (the
+same way tests/test_status_n12.py does): nothing is exported. In the demo
+itself the stages are seen with Data › Status › Simulate (DEMO.md).
 
     QT_QPA_PLATFORM=offscreen python tools/demo_captures.py --out <folder>
         [--sizes 1920x1032,1366x720,853x432] [--theme dark|light]
@@ -45,17 +50,21 @@ SCREENS = (
      "today/today", "today/today", "card"),
     ("03_sell_queue", "Sell queue", "sell/queue", "sell/queue", "no_card"),
     ("04_flips", "Flips", "buy/flips", "buy/flips", "no_card"),
-    ("05_results_overview", "Results › Overview (ECO-01 band, D-04 cards)",
-     "results/profit", "results/overview", "no_card"),
-    ("06_status_loaded", "Data › Status: Loaded ✓ with the addon's receipt",
+    ("05_results_overview", "Results › Overview (D-04 in both windows: ECO-01 band, no"
+     " realised-profit cards)", "results/profit", "results/overview", "no_card"),
+    ("06_status_preview", "Data › Status in preview (the demo): \"Preview · Game sync"
+     " disabled\", neutral, no Retry", "data/synchealth", "data/status", "preview"),
+    ("07_status_loaded", "Data › Status, outside preview: Loaded ✓ with the addon's receipt",
      "data/synchealth", "data/status", "loaded"),
-    ("07_status_unknown", "Data › Status: loaded: unknown (\"I typed /reload\", no receipt)",
+    ("08_status_unknown", "Data › Status, outside preview: loaded: unknown (\"I typed /reload\", no receipt)",
      "data/synchealth", "data/status", "unknown"),
-    ("08_status_error", "Data › Status: error (Data.lua not written)",
+    ("09_status_error", "Data › Status, outside preview: error (write failed)",
      "data/synchealth", "data/status", "error"),
-    ("09_help_shortcuts", "Help › Shortcuts (classic: Help › Formulas & methodology)",
+    ("10_help_shortcuts", "Help › Shortcuts (classic: Help › Formulas & methodology)",
      "help/methodology", "help/shortcuts", "no_card"),
 )
+
+STAGES = ("preview", "loaded", "unknown", "error")
 
 
 # -- one window, in its own process --------------------------------------------------------
@@ -67,6 +76,14 @@ def _set_stage(window, stage: str) -> None:
     from auction_forever.gui.ui import sync as S
 
     tracker = window.sync_tracker
+    if stage == "preview":
+        # Display only, as the app in preview shows it (page_status.SyncTracker:
+        # Data.lua is never written, nothing is read or kept).
+        tracker.preview = True
+        window._sync_changed()
+        QApplication.processEvents()
+        return
+    tracker.preview = False
     end = time.monotonic() + 10
     while tracker.busy and time.monotonic() < end:
         QApplication.processEvents()
@@ -139,11 +156,11 @@ def capture(shell: str, out: Path, sizes: str, theme: str, end: str, hours: int)
                 if shell == "new":
                     if setup == "card":
                         window.what_moved.setVisible(True)
-                    elif setup == "no_card" or setup in ("loaded", "unknown", "error"):
+                    elif setup == "no_card" or setup in STAGES:
                         window.what_moved.setVisible(False)
                 window.go(route)
                 _settle(app, window, [window.current_page()])
-                if shell == "new" and setup in ("loaded", "unknown", "error"):
+                if shell == "new" and setup in STAGES:
                     _set_stage(window, setup)
                 _pump(app, 0.2)
                 file = out / f"{shell}_{name}_{w}x{h}.png"
@@ -220,9 +237,13 @@ def write_index(out: Path, rows: list[dict], sizes: str, end: str) -> None:
     for r in rows:
         lines.append(f"| [{r['file']}]({r['file']}) | {r['title']} | {r['size']} | "
                      f"`{r['classic']}` | `{r['new']}` |")
-    lines += ["", "The Data › Status stages are set with invented reads of the app's records",
+    lines += ["", "In preview (the demo) Data › Status shows the neutral \"Preview · Game sync",
+              "disabled\": Data.lua is never written there, so there is no error and no Retry.",
+              "The stages outside preview are set with invented reads of the app's records",
               "(as tests/test_status_n12.py does); nothing was exported. Only the one with the",
-              "addon's receipt shows \"Loaded ✓\" in green (D-06).", ""]
+              "addon's receipt shows \"Loaded ✓\" in green (D-06). In the demo, the stages are",
+              "seen with Data › Status › Simulate (Show developer tools on, or",
+              "AF_DEMO_SYNC_SCENARIOS=1), labelled \"Simulated\".", ""]
     (out / "INDEX.md").write_text("\n".join(lines), encoding="utf-8")
 
 

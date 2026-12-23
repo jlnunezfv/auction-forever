@@ -17,6 +17,7 @@ Requirements: Python 3.12 or newer, and once, in `downloader/`:
 ```
 python tools/demo_new_ui.py                  # the new layout
 python tools/demo_new_ui.py --classic        # the classic window on the same data
+python tools/demo_new_ui.py --sync-scenarios # show Data › Status › Simulate
 python tools/demo_new_ui.py --prepare-only   # build the folder, print the commands
 python tools/demo_new_ui.py --folder <demo>  # start again on a folder it prepared
 ```
@@ -37,6 +38,29 @@ What it does:
    the red band "PREVIEW · nothing is written to the game").
 
 The folder stays after the app closes; delete it when done.
+
+### Game sync in preview, and the simulated scenarios
+
+Preview never writes Data.lua (PO decision 23-12, UX N-12), so the top bar
+and Data › Status show the neutral **"Preview · Game sync disabled"**: no
+red, no "Data.lua not written — Retry", nothing read or kept. To see the
+sync stages in the demo, open **Data › Status › Simulate** and pick one
+(Saved, not written · Writing · Error (write failed) · Pending /reload ·
+Loaded: unknown (no receipt) · Loaded (valid receipt)). The Simulate button
+appears only in preview, and only with **Settings › Show developer tools** on
+or with `AF_DEMO_SYNC_SCENARIOS=1` set for the app (`--sync-scenarios` sets it;
+on Windows: `set AF_DEMO_SYNC_SCENARIOS=1` before `demo_new_ui.bat`). Each
+scenario is a fake model fed by fake events, labelled "Simulated", and writes
+nothing; "Stop simulation" (or turning the developer tools off) shows the
+preview state again.
+
+### D-04 in the classic window
+
+PO decision D-04 (23-12) applies to both windows: with `--classic`, Results ›
+Profit, Holdings and My flips show the same ECO-01 warning band as the new
+layout, and the realised-profit / capital-at-cost cards ("Profit made", "Not
+yet made", "Money won / lost", "Profitability") are hidden; "Made in 7 days"
+is shown as "Cash flow, 7 d".
 
 ### With a built AuctionForever.exe
 
@@ -64,8 +88,10 @@ QT_QPA_PLATFORM=offscreen python tools/demo_captures.py --out <folder>
 
 Classic (left) vs new (right), one composed PNG per screen and size, plus
 `INDEX.md`: Today, the "What moved" card, Sell queue, Flips, Results ›
-Overview (ECO-01 band), Data › Status at three sync stages (Loaded with a
-receipt, loaded: unknown, error; set with invented reads of the app's
+Overview (D-04 in both windows: ECO-01 band, no realised-profit cards),
+Data › Status as the demo shows it in preview ("Preview · Game sync
+disabled"), Data › Status at three sync stages outside preview (Loaded with
+a receipt, loaded: unknown, error; set with invented reads of the app's
 records, as `tests/test_status_n12.py` does; nothing is exported) and Help ›
 Shortcuts. Each window is captured in its own process, on the fictitious
 database, with the network off. When the classic window cannot be as small
@@ -78,4 +104,8 @@ stamp, database, config with empty game folders, `ui_shell = new`, no
 preview refusal), a used folder or one inside the app folder is refused, and
 the real app started on the folder offscreen runs in preview with the new
 layout (it writes its route and its preview temp folder inside the copy;
-the sync stage is never "loaded"), then is stopped.
+the sync stage is never "loaded"), then is stopped. It also checks that the
+commands printed name "Preview · Game sync disabled", Data › Status ›
+Simulate, the developer tools / `AF_DEMO_SYNC_SCENARIOS=1` and D-04 in the
+classic window, that `--sync-scenarios` sets the variable, and that the
+captures show the preview state (no "Data.lua not written").

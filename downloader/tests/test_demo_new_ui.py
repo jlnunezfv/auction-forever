@@ -92,3 +92,32 @@ def test_the_app_starts_in_preview_with_the_new_layout(demo):
     assert (demo / "auction_forever.log").is_file()    # the log stays in the copy
     sync = prefs.get("sync_state") or {}
     assert sync.get("stage") != "loaded"                # never green without a receipt
+
+
+def test_the_demo_documents_the_preview_sync_state_and_the_simulated_scenarios(demo):
+    """UX N-12 (PO 23-12): in preview Data.lua is never written, so the demo says
+    "Preview · Game sync disabled" (not "Data.lua not written — Retry") and how to
+    open the simulated scenarios; D-04 is in the classic window too."""
+    from auction_forever.gui import page_status
+    from auction_forever.gui.ui import sync as S
+    assert demo_new_ui.PREVIEW_SYNC == S.PREVIEW_SHORT == "Preview \u00b7 Game sync disabled"
+    assert demo_new_ui.SCENARIOS_ENV == page_status.DEMO_ENV
+    for classic in (False, True):
+        text = demo_new_ui.describe(demo, classic)
+        assert S.PREVIEW_SHORT in text and "Data › Status › Simulate" in text
+        assert "Show developer tools" in text and f"{page_status.DEMO_ENV}=1" in text
+        assert "D-04" in text and "Retry" not in text.replace("no Retry", "")
+        assert "not written" not in text
+    assert demo_new_ui.app_env(sync_scenarios=True)[page_status.DEMO_ENV] == "1"
+    assert page_status.DEMO_ENV not in demo_new_ui.app_env() or \
+        os.environ.get(page_status.DEMO_ENV) == demo_new_ui.app_env()[page_status.DEMO_ENV]
+
+
+def test_the_comparison_captures_show_preview_as_the_demo_does():
+    import demo_captures
+    names = [s[0] for s in demo_captures.SCREENS]
+    assert len(set(names)) == len(names) and names == sorted(names)
+    preview_screen = next(s for s in demo_captures.SCREENS if s[4] == "preview")
+    assert "Preview · Game sync disabled" in preview_screen[1]
+    assert not [s for s in demo_captures.SCREENS if "not written" in s[1]]
+    assert set(demo_captures.STAGES) == {s[4] for s in demo_captures.SCREENS} - {"no_card", "card"}

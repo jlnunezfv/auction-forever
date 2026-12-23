@@ -9,6 +9,7 @@ rem launcher), then once, in the downloader folder:  pip install -r requirements
 rem
 rem Options (from a command prompt):  demo_new_ui.bat --classic
 rem                                   demo_new_ui.bat --prepare-only
+rem                                   demo_new_ui.bat --sync-scenarios
 rem                                   demo_new_ui.bat --folder "<demo folder>"
 setlocal
 cd /d "%~dp0.."
