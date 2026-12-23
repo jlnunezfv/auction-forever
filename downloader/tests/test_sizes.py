@@ -273,23 +273,13 @@ def test_hosted_settings_page_folds_its_buttons_at_the_smallest_size(window):
     assert scroll.fold.folded == []
 
 
-def themed(qapp, mode: str = "light"):
-    """The app's theme on (its paddings change the sidebar's rows), then off."""
-    import contextlib
+def themed(window, mode: str = "light") -> None:
+    """The theme's style sheet on the window (its paddings change the
+    sidebar's rows), not on the app: restyling every widget the earlier tests
+    left takes minutes."""
+    from auction_forever.gui import theme
 
-    from auction_forever.gui.theme import apply_theme
-
-    @contextlib.contextmanager
-    def on():
-        sheet, palette, style = qapp.styleSheet(), qapp.palette(), qapp.style().name()
-        apply_theme(qapp, mode)
-        try:
-            yield
-        finally:
-            qapp.setStyleSheet(sheet)
-            qapp.setPalette(palette)
-            qapp.setStyle(style)
-    return on()
+    window.setStyleSheet(theme.stylesheet(theme.DARK if theme.is_dark(mode) else theme.LIGHT))
 
 
 def test_every_destination_is_visible_after_the_rail_with_the_theme(qapp, tmp_path):
@@ -297,24 +287,24 @@ def test_every_destination_is_visible_after_the_rail_with_the_theme(qapp, tmp_pa
     the sidebar after the rail of the smaller sizes. The rail hides the "APP"
     header, and the sidebar's height was measured before the header came
     back: the sync tiles stayed and cut the last row."""
-    with themed(qapp):
-        w = build(tmp_path)
-        try:
-            w.show()
-            settled(w)
-            w.set_dev_tools(True)
-            for size in ("1280x720@125", "1366x768@125", "1920x1080@125", "1366x768@100",
-                         "1920x1080@125", "1920x1080@100", "1280x720@150", "1920x1080@125"):
-                at_size(w, SIZES[size])
-                assert destinations_visible(w) == (10, 10), (size, w._side_mode)
-                nav_list = w.nav
-                rows = [nav_list.item(i) for i in range(nav_list.count())
-                        if not nav_list.item(i).isHidden()]
-                assert nav_list.verticalScrollBar().maximum() == 0 or not w.sidebar.isVisible(), size
-                assert all(nav_list.viewport().rect().contains(nav_list.visualItemRect(i))
-                           for i in rows) or not w.sidebar.isVisible(), size
-        finally:
-            dispose(w)
+    w = build(tmp_path)
+    themed(w)
+    try:
+        w.show()
+        settled(w)
+        w.set_dev_tools(True)
+        for size in ("1280x720@125", "1366x768@125", "1920x1080@125", "1366x768@100",
+                     "1920x1080@125", "1920x1080@100", "1280x720@150", "1920x1080@125"):
+            at_size(w, SIZES[size])
+            assert destinations_visible(w) == (10, 10), (size, w._side_mode)
+            nav_list = w.nav
+            rows = [nav_list.item(i) for i in range(nav_list.count())
+                    if not nav_list.item(i).isHidden()]
+            assert nav_list.verticalScrollBar().maximum() == 0 or not w.sidebar.isVisible(), size
+            assert all(nav_list.viewport().rect().contains(nav_list.visualItemRect(i))
+                       for i in rows) or not w.sidebar.isVisible(), size
+    finally:
+        dispose(w)
 
 
 # Pages that scrolled sideways at 853x432 ... 1093x566 (run 51316051186): their
@@ -336,28 +326,28 @@ def sideways(page) -> list[tuple[str, int]]:
 @pytest.mark.parametrize("size", ["1280x720@150", "1366x768@150", "1280x720@125",
                                   "1366x768@125"])
 def test_wide_pages_wrap_their_rows_instead_of_scrolling_sideways(qapp, tmp_path, size):
-    with themed(qapp):
-        w = build(tmp_path)
-        try:
-            w.show()
+    w = build(tmp_path)
+    themed(w)
+    try:
+        w.show()
+        settled(w)
+        w.set_dev_tools(True)
+        at_size(w, SIZES[size])
+        for route in WIDE_ROUTES:
+            w.go(route)
             settled(w)
-            w.set_dev_tools(True)
-            at_size(w, SIZES[size])
-            for route in WIDE_ROUTES:
-                w.go(route)
-                settled(w)
-                for _ in range(10):
-                    QApplication.processEvents()
-                page = w.current_page()
-                for text in page.findChildren(QTextEdit):   # as tools/ui_matrix.py
-                    text.document().idealWidth()            # its layout finished
+            for _ in range(10):
                 QApplication.processEvents()
-                scroll = w.stack.scroll_of(page)
-                assert page.minimumSizeHint().width() <= scroll.viewport().width(), (size, route)
-                assert scroll.horizontalScrollBar().maximum() == 0, (size, route)
-                assert sideways(page) == [], (size, route)
-        finally:
-            dispose(w)
+            page = w.current_page()
+            for text in page.findChildren(QTextEdit):   # as tools/ui_matrix.py
+                text.document().idealWidth()            # its layout finished
+            QApplication.processEvents()
+            scroll = w.stack.scroll_of(page)
+            assert page.minimumSizeHint().width() <= scroll.viewport().width(), (size, route)
+            assert scroll.horizontalScrollBar().maximum() == 0, (size, route)
+            assert sideways(page) == [], (size, route)
+    finally:
+        dispose(w)
 
 
 def test_flow_row_keeps_a_label_with_its_field_and_wraps(qapp):
