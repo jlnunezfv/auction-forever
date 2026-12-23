@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (QComboBox, QProgressBar, QCompleter, QFrame, QHBo
                                QTabBar, QStackedWidget, QVBoxLayout, QWidget)
 
 from .. import __version__, fmt, markets
-from . import nav
+from . import d04, nav
 from .core import Shared
 from .page_auctions import AuctionsPage
 from .page_checks import ChecksPage
@@ -94,6 +94,7 @@ class MainWindow(QMainWindow):
             self.pages[cls.key] = page
             self.stack.addWidget(page)
         self.dirty = set(self.pages)
+        self._apply_d04()
 
         self._status_bar()
         self._shortcuts()
@@ -158,10 +159,32 @@ class MainWindow(QMainWindow):
         sub_layout.addWidget(self.subnav)
         sub_layout.addStretch(1)
         right.addWidget(self.subnav_holder)
+        # PO decision D-04: the band of the screens whose costs are provisional.
+        self.band_holder = QWidget()
+        band_layout = QVBoxLayout(self.band_holder)
+        band_layout.setContentsMargins(16, 8, 16, 0)
+        self.band = d04.make_band()
+        band_layout.addWidget(self.band)
+        self.band_holder.hide()
+        right.addWidget(self.band_holder)
         self.stack = QStackedWidget()
         right.addWidget(self.stack, 1)
         root.addLayout(right, 1)
         return central
+
+    def _apply_d04(self) -> None:
+        """PO decision D-04, in both windows (d04.py): no card of net realised
+        profit or of capital at cost until the accounting fix (ECO-01); the
+        cash flow says what it is."""
+        d04.apply(self.pages)
+
+    def _show_band(self, text: str) -> None:
+        """The D-04 band with `text`, or hidden when it is ""."""
+        if text:
+            self.band.text.setText(text)
+            self.band.setAccessibleDescription(text)
+        self.band.setVisible(bool(text))
+        self.band_holder.setVisible(bool(text))
 
     def _start_page(self) -> str:
         """The page shown first: the one of the last session (not the item sheet)."""
@@ -525,6 +548,7 @@ class MainWindow(QMainWindow):
             self.shared.prefs.values["page"] = sid  # saved with the next preference
         else:
             self.subnav_holder.hide()
+        self._show_band(d04.classic_band(sid))
         self._show_page(page)
         self.nav.blockSignals(True)
         row = self.nav_row(sid) if sid else -1
