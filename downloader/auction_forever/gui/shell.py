@@ -777,18 +777,20 @@ class ShellWindow(MainWindow):
             if layout.indexOf(self.sidebar) >= 0:
                 layout.removeWidget(self.sidebar)
             self._side_mode = mode
+            # the rows' texts first: the rail hides the "APP" header, so the
+            # height of the destinations is measured with the rows of this mode
+            self._fill_sidebar_texts()
             self._set_sidebar_width(expanded=True)
             if not self._overlay_open:
                 self.sidebar.hide()
-            self._fill_sidebar_texts()
             return
         self._overlay_open = False
         if layout.indexOf(self.sidebar) < 0:
             layout.insertWidget(0, self.sidebar)
         self._side_mode = mode
+        self._fill_sidebar_texts()
         self._set_sidebar_width(expanded=mode == "expanded")
         self.sidebar.show()
-        self._fill_sidebar_texts()
 
     def _set_sidebar_width(self, expanded: bool) -> None:
         self.sidebar.setFixedWidth(SIDEBAR_WIDTH if expanded else RAIL_WIDTH)
@@ -813,9 +815,12 @@ class ShellWindow(MainWindow):
             self.tiles.setVisible(expanded)
             self.app_title.setVisible(expanded)
             return
-        height = self.body.height() - 8
-        title = self.app_title.sizeHint().height() if expanded else 0
-        tiles = self.tiles.sizeHint().height() + 16 if expanded else 0
+        side = self.sidebar.layout()
+        margins, gap = side.contentsMargins(), max(0, side.spacing())
+        height = self.body.height() - margins.top() - margins.bottom()
+        # each part above or below the list also takes the layout's spacing
+        title = self.app_title.sizeHint().height() + gap if expanded else 0
+        tiles = self.tiles.sizeHint().height() + max(16, gap) if expanded else 0
         nav = self.nav_height()
         self.tiles.setVisible(expanded and title + nav + tiles <= height)
         self.app_title.setVisible(expanded and title + nav <= height)

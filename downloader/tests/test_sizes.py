@@ -28,7 +28,7 @@ from PySide6.QtCore import QPoint, QRect, QSize, Qt  # noqa: E402
 from PySide6.QtWidgets import (QAbstractButton, QApplication, QDialog,  # noqa: E402
                                QDialogButtonBox, QHBoxLayout, QLabel, QMessageBox,
                                QPushButton, QScrollArea, QStackedWidget, QTabBar,
-                               QVBoxLayout, QWidget)
+                               QTextEdit, QVBoxLayout, QWidget)
 
 from auction_forever.gui import fit, nav  # noqa: E402
 from auction_forever.gui.main_window import MainWindow  # noqa: E402
@@ -271,6 +271,148 @@ def test_hosted_settings_page_folds_its_buttons_at_the_smallest_size(window):
     window.go("settings/essentials")
     QApplication.processEvents()
     assert scroll.fold.folded == []
+
+
+def themed(qapp, mode: str = "light"):
+    """The app's theme on (its paddings change the sidebar's rows), then off."""
+    import contextlib
+
+    from auction_forever.gui.theme import apply_theme
+
+    @contextlib.contextmanager
+    def on():
+        sheet, palette, style = qapp.styleSheet(), qapp.palette(), qapp.style().name()
+        apply_theme(qapp, mode)
+        try:
+            yield
+        finally:
+            qapp.setStyleSheet(sheet)
+            qapp.setPalette(palette)
+            qapp.setStyle(style)
+    return on()
+
+
+def test_every_destination_is_visible_after_the_rail_with_the_theme(qapp, tmp_path):
+    """Run 51316051186 (Windows, 1920x1080 at 125 %): 9 of 10 destinations in
+    the sidebar after the rail of the smaller sizes. The rail hides the "APP"
+    header, and the sidebar's height was measured before the header came
+    back: the sync tiles stayed and cut the last row."""
+    with themed(qapp):
+        w = build(tmp_path)
+        try:
+            w.show()
+            settled(w)
+            w.set_dev_tools(True)
+            for size in ("1280x720@125", "1366x768@125", "1920x1080@125", "1366x768@100",
+                         "1920x1080@125", "1920x1080@100", "1280x720@150", "1920x1080@125"):
+                at_size(w, SIZES[size])
+                assert destinations_visible(w) == (10, 10), (size, w._side_mode)
+                nav_list = w.nav
+                rows = [nav_list.item(i) for i in range(nav_list.count())
+                        if not nav_list.item(i).isHidden()]
+                assert nav_list.verticalScrollBar().maximum() == 0 or not w.sidebar.isVisible(), size
+                assert all(nav_list.viewport().rect().contains(nav_list.visualItemRect(i))
+                           for i in rows) or not w.sidebar.isVisible(), size
+        finally:
+            dispose(w)
+
+
+# Pages that scrolled sideways at 853x432 ... 1093x566 (run 51316051186): their
+# filter rows (Crafting, Gold ledger, Maintenance) and the formulas of the Help texts.
+WIDE_ROUTES = ("craft/list", "craft/recipes", "craft/shuffle", "results/gold",
+               "data/maintenance", "help/formulas", "help/start", "help/workflow",
+               "help/releases", "help/shortcuts")
+
+
+def sideways(page) -> list[tuple[str, int]]:
+    """The scroll areas of a page (texts and areas, not tables) that scroll sideways."""
+    from PySide6.QtWidgets import QAbstractItemView, QAbstractScrollArea
+    return [(type(a).__name__, a.horizontalScrollBar().maximum())
+            for a in page.findChildren(QAbstractScrollArea)
+            if a.isVisible() and not isinstance(a, QAbstractItemView)
+            and a.horizontalScrollBar().maximum() > 0]
+
+
+@pytest.mark.parametrize("size", ["1280x720@150", "1366x768@150", "1280x720@125",
+                                  "1366x768@125"])
+def test_wide_pages_wrap_their_rows_instead_of_scrolling_sideways(qapp, tmp_path, size):
+    with themed(qapp):
+        w = build(tmp_path)
+        try:
+            w.show()
+            settled(w)
+            w.set_dev_tools(True)
+            at_size(w, SIZES[size])
+            for route in WIDE_ROUTES:
+                w.go(route)
+                settled(w)
+                for _ in range(10):
+                    QApplication.processEvents()
+                page = w.current_page()
+                for text in page.findChildren(QTextEdit):   # as tools/ui_matrix.py
+                    text.document().idealWidth()            # its layout finished
+                QApplication.processEvents()
+                scroll = w.stack.scroll_of(page)
+                assert page.minimumSizeHint().width() <= scroll.viewport().width(), (size, route)
+                assert scroll.horizontalScrollBar().maximum() == 0, (size, route)
+                assert sideways(page) == [], (size, route)
+        finally:
+            dispose(w)
+
+
+def test_flow_row_keeps_a_label_with_its_field_and_wraps(qapp):
+    host_widget = QWidget()
+    outer = QVBoxLayout(host_widget)
+    row = QHBoxLayout()
+    labels, fields = [], []
+    for i in range(6):
+        label = QLabel(f"Filter {i}:")
+        field = QPushButton(f"A rather long choice number {i}")
+        row.addWidget(label)
+        row.addWidget(field)
+        labels.append(label)
+        fields.append(field)
+    row.addStretch(1)
+    outer.addLayout(row)
+    assert fit.flow_rows(host_widget) == 1
+    flow = host_widget.findChild(QWidget, "FlowRow")
+    assert isinstance(flow.layout(), fit.FlowLayout)
+    assert outer.itemAt(0).widget() is flow
+    for label, field in zip(labels, fields):
+        assert label.parentWidget() is field.parentWidget()        # one FlowPair
+        assert label.parentWidget().objectName() == "FlowPair"
+    widest = max(p.minimumSizeHint().width() for p in flow.findChildren(QWidget, "FlowPair"))
+    assert flow.minimumSizeHint().width() == widest
+    host_widget.resize(widest + 30, 400)
+    host_widget.show()
+    QApplication.processEvents()
+    tops = sorted({p.y() for p in flow.findChildren(QWidget, "FlowPair")})
+    assert len(tops) == 6                                         # one pair per line
+    assert flow.height() >= flow.layout().heightForWidth(flow.width()) > 5 * fields[0].height()
+    host_widget.resize(3000, 400)
+    QApplication.processEvents()
+    assert len({p.y() for p in flow.findChildren(QWidget, "FlowPair")}) == 1
+    assert fit.flow_rows(host_widget) == 0                        # once
+    host_widget.close()
+
+
+def test_classic_pages_keep_their_rows(qapp, tmp_path):
+    """Only the instances hosted by the new window wrap their rows."""
+    w = build(tmp_path, MainWindow)
+    try:
+        assert not w.findChildren(QWidget, "FlowRow")
+        doc = w.pages["methodology"].text.document()
+        assert fit.PRE_WRAP not in doc.defaultStyleSheet()
+    finally:
+        dispose(w)
+    s = build(tmp_path / "new")
+    try:
+        assert s.pages["crafting"].findChildren(QWidget, "FlowRow")
+        assert fit.PRE_WRAP in s.pages["methodology"].text.document().defaultStyleSheet()
+        for key in fit.NO_HSCROLL:                    # Today, Flips, Sell queue: N-20 / N-23
+            assert not s.pages[key].findChildren(QWidget, "FlowRow"), key
+    finally:
+        dispose(s)
 
 
 # == dialogs ===================================================================================
