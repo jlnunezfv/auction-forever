@@ -151,6 +151,41 @@ def test_new_shell_at_the_smallest_size_and_the_comparison(tmp_path):
     assert "| 837×393 | yes |" in sizes and "## Dialogs" in sizes
 
 
+def test_both_windows_index_and_zip(tmp_path):
+    """PO decision 6 (23-12): --shell both runs the classic window in OUT/classic
+    and the new one in OUT/new, then writes SIZES.md, SUMMARY.md (checks tagged
+    with their source), index.html and the ZIP with everything in OUT."""
+    env = dict(os.environ, QT_QPA_PLATFORM="offscreen")
+    env.pop("QT_SCALE_FACTOR", None)
+    out = tmp_path / "both"
+    subprocess.run([sys.executable, str(TOOLS / "ui_matrix.py"), "--out", str(out),
+                    "--sizes", "1366x768@150", "--pages", "today/today,settings/settings",
+                    "--themes", "light", "--hours", "6", "--no-dialogs", "--shell", "both"],
+                   env=env, check=True, cwd=str(DOWNLOADER), timeout=600)
+    classic = json.loads((out / "classic" / "report.json").read_text(encoding="utf-8"))
+    new = json.loads((out / "new" / "report.json").read_text(encoding="utf-8"))
+    assert classic["meta"]["shell"] == "classic" and new["meta"]["shell"] == "new"
+    assert {c["page"] for c in classic["captures"]} == {"today/today", "settings/settings"}
+    assert {c["page"] for c in new["captures"]} == {"today/today"}   # settings/settings: classic
+    assert new["meta"]["pairs"]["settings/settings"] == "settings/essentials"
+    assert all("overlaps" in c for c in classic["captures"] + new["captures"])
+    screen = new["runs"][0]["screen"]
+    assert {"geometry", "available", "device_pixel_ratio", "logical_dpi",
+            "physical_dpi"} <= set(screen)
+    summary = (out / "SUMMARY.md").read_text(encoding="utf-8")
+    assert "| offscreen | classic |" in summary and "| offscreen | new |" in summary
+    assert "| manual | both | manual |" in summary
+    assert (out / "SIZES.md").is_file()
+    page = (out / "index.html").read_text(encoding="utf-8")
+    assert "new/captures/1366x768@150/light/today_today.png" in page
+    assert "classic/captures/1366x768@150/light/today_today.png" in page
+    with zipfile.ZipFile(out / "ui_matrix.zip") as z:
+        names = set(z.namelist())
+    assert {"index.html", "SUMMARY.md", "SIZES.md", "checks.json",
+            "classic/captures/1366x768@150/light/today_today.png",
+            "new/captures/1366x768@150/light/today_today.png"} <= names
+
+
 # -- analyse() on deliberately broken widgets (review P2-5) ----------------------
 @pytest.fixture
 def qt():
@@ -213,6 +248,9 @@ def test_analyse_reports_every_kind_of_fault(qt):
     assert out["scroll_needed"] == 1
     assert [h["kind"] for h in out["hscroll"]] == ["area"]
     assert out["vscroll_px"] > 0
+    # overlaps (PO decision 6): the lid is drawn over the button, nothing else
+    assert [sorted((o["a"]["text"], o["b"]["text"])) for o in out["overlaps"]] == [
+        ["Covered", "Lid"]]
     # nothing reported for the fine button
     every = out["outside"] + out["clipped"] + out["covered"]
     assert "Fine" not in _names(every)
