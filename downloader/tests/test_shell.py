@@ -5,10 +5,10 @@ rollback (plan 25 §1.3, §2.1, §5 and §12, advisor condition 4).
 * Inventory: every sub page of the new tree opens in the new window with the
   page and inner tabs of §2.1 (the classic window keeps its own tree:
   tests/test_nav_inventory.py).
-* PO decision D-04: the ECO-01 band on Results › Overview / Profit / Trades
-  and Sell › Inventory, no realised-profit or capital-at-cost card on any
-  hosted page of Today, Sell and Results in the new window, Cash flow
-  explained; the classic window unchanged.
+* PO decision D-04: the costs and profit band on Results › Overview / Profit
+  / Trades and Sell › Inventory, no realised-profit or capital-at-cost card
+  on any hosted page of Today, Sell and Results in the new window, Cash flow
+  explained; since 23-12 the classic window too (tests/test_d04.py).
 * "Auction house shown now" works in both windows and never writes
   home_market; the switch warns about unsaved Settings edits.
 * Advisor condition 4, one test each: switching does not duplicate timers,
@@ -48,7 +48,7 @@ from auction_forever import autoflip_lock, buylist, dbfiles, listsync, preview  
 from auction_forever import settings as settings_paths  # noqa: E402
 from auction_forever.config import Config  # noqa: E402
 from auction_forever.gui import app as gui_app  # noqa: E402
-from auction_forever.gui import host, nav, shell  # noqa: E402
+from auction_forever.gui import d04, host, nav, shell  # noqa: E402
 from auction_forever.gui.core import Shared  # noqa: E402
 from auction_forever.gui.main_window import MainWindow  # noqa: E402
 from auction_forever.gui.shell import ShellWindow  # noqa: E402
@@ -407,8 +407,7 @@ def test_band_and_hidden_cards_in_the_new_window(window):
     for route in ("results/overview", "results/profit", "results/trades", "sell/inventory"):
         window.go(route)
         assert window.band.isVisibleTo(window), route
-        assert "ECO-01" in window.band.text.text() and "not canonical yet" in \
-            window.band.text.text().lower()
+        assert window.band.text.text().startswith(d04.WARNING), route
     window.go("results/trades")
     assert "Money won / lost" in window.band.text.text()
     window.go("sell/inventory")
@@ -424,10 +423,10 @@ def test_band_and_hidden_cards_in_the_new_window(window):
     settled(window)
     assert portfolio.cards["realized"].isHidden() and portfolio.cards["unrealized"].isHidden()
     assert portfolio.cards["cash"].isVisibleTo(window)
-    assert "stock is not valued" in portfolio.cards["cash"].toolTip()
+    assert portfolio.cards["cash"].toolTip() == d04.CASH_FLOW_TIP
     home = window.pages["home"]
     assert home.cards["profit"].title.text() == "Cash flow, 7 d"
-    assert "stock is not valued" in home.cards["profit"].toolTip()
+    assert home.cards["profit"].toolTip() == d04.CASH_FLOW_7D_TIP
     texts = " ".join(c.title.text() for c in portfolio.cards.values() if not c.isHidden())
     assert "Profit made" not in texts and "Not yet made" not in texts
 
@@ -452,7 +451,7 @@ def _routes_of(dests: tuple[str, ...]):
 def test_d04_on_every_hosted_page_of_today_sell_and_results(qapp, window):
     """PO decision D-04 (review P1-2): no card of net realised profit or of
     capital at cost on any page of Today, Sell and Results; a table with a
-    FIFO cost column shows the ECO-01 band."""
+    FIFO cost column shows the costs and profit band."""
     from auction_forever.gui.widgets import Card, DataTable
     window.resize(1600, 1000)
     window.show()
@@ -463,11 +462,11 @@ def test_d04_on_every_hosted_page_of_today_sell_and_results(qapp, window):
         QApplication.processEvents()
         cards = [c.title.text() for c in window.findChildren(Card) if c.isVisible()]
         assert cards or route.startswith("sell/queue"), route   # not vacuous
-        for label in shell.D04_HIDDEN_LABELS:
+        for label in d04.HIDDEN_LABELS:
             assert label not in cards, (route, label)
         columns = [c.title for t in window.findChildren(DataTable) if t.isVisible()
                    for i, c in enumerate(t.cols) if not t.view.isColumnHidden(i)]
-        if set(columns) & set(shell.D04_BANDED_COLUMNS):
+        if set(columns) & set(d04.BANDED_COLUMNS):
             assert window.band.isVisible(), (route, columns)
             banded.append(route)
         seen_routes.append(route)
@@ -477,14 +476,18 @@ def test_d04_on_every_hosted_page_of_today_sell_and_results(qapp, window):
             "results/overview#profit-by-item"} <= set(banded)
 
 
-def test_classic_window_keeps_its_cards_and_has_no_band(classic):
+def test_classic_window_applies_d04_too(classic):
+    """PO decision 23-12: D-04 in the classic window as well (tests/test_d04.py
+    checks that both windows match route by route)."""
     classic.go("results/profit")
     settled(classic)
     portfolio = classic.pages["portfolio"]
-    assert not any(c.isHidden() for c in portfolio.cards.values())
-    assert not any(c.isHidden() for c in classic.pages["opportunities"].mine_cards.values())
-    assert classic.pages["home"].cards["profit"].title.text() == "Made in 7 days"
-    assert not hasattr(classic, "band")
+    assert portfolio.cards["realized"].isHidden() and portfolio.cards["unrealized"].isHidden()
+    assert not portfolio.cards["cash"].isHidden()
+    mine = classic.pages["opportunities"].mine_cards
+    assert mine["net"].isHidden() and mine["profitability"].isHidden()
+    assert classic.pages["home"].cards["profit"].title.text() == d04.CASH_FLOW_7D
+    assert classic.band.isVisibleTo(classic)
 
 
 def _settings_window_tab(win):
