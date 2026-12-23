@@ -39,6 +39,7 @@ by the new window: its subtitle wraps, its header buttons may fold).
 from __future__ import annotations
 
 from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QSize, Qt, QTimer
+from PySide6.QtGui import QTextOption
 from PySide6.QtWidgets import (QAbstractButton, QAbstractItemView, QAbstractScrollArea,
                                QApplication, QBoxLayout, QDialog, QDialogButtonBox, QFrame,
                                QGridLayout, QHBoxLayout, QLabel, QLayout, QLayoutItem, QMenu,
@@ -380,6 +381,9 @@ def wrap_preformatted(page: QWidget) -> None:
     for text in page.findChildren(QTextEdit):
         if text.lineWrapMode() != QTextEdit.LineWrapMode.WidgetWidth:
             continue
+        # A token longer than the line (a long formula without spaces) wraps
+        # too, instead of leaving the text a pixel or two wider than its view.
+        text.setWordWrapMode(QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)
         doc = text.document()
         if PRE_WRAP not in doc.defaultStyleSheet():
             doc.setDefaultStyleSheet(doc.defaultStyleSheet() + PRE_WRAP)
