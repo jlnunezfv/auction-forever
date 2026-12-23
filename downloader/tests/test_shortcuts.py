@@ -212,7 +212,8 @@ def test_3_help_settings_and_what_moved_show_the_registry(window):
 def test_3c_what_moved_is_one_line_when_the_page_would_be_too_low(window, monkeypatch):
     """P2-1 of the phase 1 integration review: the card and the D-04 band
     above the page left 68 px of Results › Trades at 853x432. The card keeps
-    its list only while the page keeps shell.PAGE_MIN_HEIGHT below it."""
+    its list only while the page keeps shell.PAGE_MIN_HEIGHT below it, then
+    is one line, then waits (shown again when there is room)."""
     from auction_forever.gui import shell
 
     window.show()
@@ -221,26 +222,34 @@ def test_3c_what_moved_is_one_line_when_the_page_would_be_too_low(window, monkey
     QApplication.processEvents()
     card, full, short = window.what_moved, window.what_moved_text, window.what_moved_short
     assert card.isVisibleTo(window)
-    room = window.stack.height() + card.height()
-    assert full.isVisibleTo(window) == (room - window._what_moved_full_height()
-                                        >= shell.PAGE_MIN_HEIGHT)
-    monkeypatch.setattr(shell, "PAGE_MIN_HEIGHT", 100000)     # a page that never fits
-    window.resize(window.width(), window.height() + 1)
-    for _ in range(5):
-        QApplication.processEvents()
-    assert short.isVisibleTo(window) and not full.isVisibleTo(window)
-    room = window.stack.height() + card.height()             # the same with either form
-    window._fit_what_moved()
-    assert window.stack.height() + card.height() == room and short.isVisibleTo(window)
+    top = window.notes.contentsMargins().top()
+    room = window.stack.height() + card.height() + top
+    full_h, short_h = window._what_moved_full_height(), window._what_moved_height(short)
+    assert full_h > short_h
+
+    def page_min(px: int) -> None:
+        monkeypatch.setattr(shell, "PAGE_MIN_HEIGHT", px)
+        window.resize(window.width(), window.height() + 1)    # a resize of the page area
+        window.resize(window.width(), window.height() - 1)
+        for _ in range(5):
+            QApplication.processEvents()
+
+    page_min(room - top - short_h)                  # room for the line, not the list
+    assert card.isVisibleTo(window) and short.isVisibleTo(window)
+    assert not full.isVisibleTo(window)
     assert "Keyboard shortcuts" in short.text()
     assert all(b.isVisibleTo(window) for b in window.what_moved_buttons)
-    assert card.height() < window._what_moved_full_height()
-    monkeypatch.setattr(shell, "PAGE_MIN_HEIGHT", 0)
-    window.resize(window.width(), window.height() + 1)
-    for _ in range(5):
-        QApplication.processEvents()
-    assert full.isVisibleTo(window) and not short.isVisibleTo(window)
-    window.what_moved_buttons[0].click()                    # Got it, from either form
+    assert window.stack.height() + card.height() + top == room      # the same total
+    window._fit_what_moved()
+    assert short.isVisibleTo(window)                                # stable
+    page_min(room - top - short_h + 1)              # not even the line: it waits
+    assert not card.isVisibleTo(window) and not window.shared.prefs[sc.WHAT_MOVED_PREF]
+    assert window.stack.height() + top == room
+    page_min(0)                                     # room again: the whole list
+    assert card.isVisibleTo(window) and full.isVisibleTo(window)
+    assert not short.isVisibleTo(window)
+    window.what_moved_buttons[0].click()            # Got it: never again
+    page_min(0)
     assert not card.isVisibleTo(window)
 
 
