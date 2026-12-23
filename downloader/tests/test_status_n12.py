@@ -809,3 +809,110 @@ def test_the_top_bar_chip_works_from_the_keyboard(window):
     QApplication.processEvents()
     assert window.route == "data/status"
     assert "Data › Status" in chip.accessibleDescription()
+
+
+# == PO decisions of 23-12 ===================================================================
+def test_two_exports_in_the_same_second_are_two_revisions(env, defaults):
+    """(a) generatedAt is not a receipt: two exports written within one second share
+    it (and the record's write time, whole seconds). The generation tells them
+    apart; a receipt or an addon load record of the first never confirms the
+    second, nor moves it past what D-06 allows."""
+    from auction_forever.gui.page_status import IDENTITY
+    t = env.tracker()
+    first = env.export(t, at=T0 + 0.2)
+    ident_first = dict(env.shared.prefs[PREF][IDENTITY])
+    second = env.export(t, at=T0 + 0.7)
+    ident_second = dict(env.shared.prefs[PREF][IDENTITY])
+    # the same second: the record's write time (and generatedAt, int(now)) are equal
+    assert int(T0 + 0.2) == int(T0 + 0.7)
+    assert ident_first["written_at"] == ident_second["written_at"] == int(T0)
+    assert ident_first["data_id"] == ident_second["data_id"]
+    # ... and the identity still differs: the generation
+    assert second == first + 1
+    assert (ident_first["generation"], ident_second["generation"]) == (first, second)
+    assert ident_first != ident_second
+    assert t.model.revision == second and stage(t) == S.PENDING
+    # an addon load record of the first file, in that same second, naming that second
+    # as its generatedAt: not after the second write, so it does not even move it
+    env.import_ack_load(T0, generated_at=int(T0))
+    t.poll(full=True)
+    assert stage(t) == S.PENDING and not t.model.confirmed
+    # the first file's receipts (loaded in that second, or reported later)
+    env.clock.now = T0 + 60
+    defaults.extend([S.LoadReceipt(first, T0), S.LoadReceipt(first, T0 + 60)])
+    t.poll(full=True)
+    assert stage(t) == S.PENDING and not t.model.confirmed and t.model.receipt is None
+    # a later load record moves it to "load not confirmed" (D-06), never to green
+    env.import_ack_load(T0 + 30, generated_at=int(T0))
+    t.poll(full=True)
+    v = t.model.view()
+    assert v.stage == S.UNKNOWN and t.model.unknown_reason == "ack_load"
+    assert v.tone == "unconfirmed" and not t.model.confirmed and "Loaded" not in v.short
+    for _ in range(3):
+        env.clock.now += 3600
+        t.user_typed_reload()
+        t.poll(full=True)
+    assert not t.model.confirmed and stage(t) == S.UNKNOWN
+    # a "Loaded" kept for the first file is never shown for the second after a restart
+    kept = {**S.SyncModel.from_dict(None).to_dict(), "stage": S.LOADED, "revision": first,
+            "written_at": float(int(T0)), "receipt": {"revision": first, "loaded_at": T0 + 1},
+            IDENTITY: ident_first}
+    env.shared.prefs[PREF] = kept
+    t2 = env.restart()
+    assert not t2.model.confirmed
+    t2.poll(full=True)
+    assert t2.model.revision == second and not t2.model.confirmed
+    assert t2.observer.record_at == int(T0) and t2.model.receipt is None
+    assert env.shared.prefs[PREF][IDENTITY]["generation"] == second
+    # only the second file's own receipt confirms it
+    defaults.append(S.LoadReceipt(second, env.clock.now))
+    t2.poll(full=True)
+    assert t2.model.confirmed and t2.model.receipt.revision == second
+
+
+def test_a_load_record_in_the_second_of_the_write_is_not_after_it():
+    """The model side of (a): whole seconds cannot order a load record and a write
+    of the same second, so it is not taken as after the write."""
+    clock = Clock()
+    m = S.SyncModel(30 * 60, clock)
+    m.written(1, T0)
+    m.ack_load_seen(T0)
+    assert m.stage == S.PENDING
+    m.receive_receipt(S.LoadReceipt(2, T0 + 5))     # not the exported revision
+    assert m.stage == S.PENDING and not m.confirmed
+    m.ack_load_seen(T0 + 1)
+    assert m.stage == S.UNKNOWN and not m.confirmed
+
+
+def test_simulated_scenarios_are_unavailable_outside_preview(env, monkeypatch, window):
+    """(b) The simulated sync scenarios exist only in preview: not with the demo
+    variable, not with the developer tools, and showing nothing changes."""
+    from auction_forever import preview
+    from auction_forever.gui import page_status
+    assert not preview.active()
+    monkeypatch.setenv(page_status.DEMO_ENV, "1")
+    env.shared.prefs["dev_tools"] = True
+    assert not page_status.simulation_available(env.shared.prefs)
+    t = env.tracker()
+    gen = env.export(t)
+    model = t.model
+    for name in page_status.SIM_SCENARIOS:
+        assert t.simulate(name) is False
+    assert t.model is model and not t.simulation and t.model.revision == gen
+    window.set_dev_tools(True)
+    page = window.pages["status"]
+    page.show_sync()
+    assert not page.sim_button.isVisibleTo(window) and not page.sim_note.isVisibleTo(window)
+    assert not window.sync_tracker.preview
+    assert window.sync_tracker.simulate("Loaded (valid receipt)") is False
+    assert S.PREVIEW_SHORT not in window.signal_sync.text()
+
+
+def test_the_preview_view_is_neutral():
+    v = S.preview_view()
+    assert v.short == "Preview \u00b7 Game sync disabled" and v.tone == "off"
+    assert v.stage == S.PREVIEW and v.stage not in S.STAGES and not v.next_action
+    assert "Retry" not in v.short + v.text and "not written" not in v.short + v.text
+    flow = syncstatus.app_flow(S.SyncModel(), v)
+    assert [r.label for r in flow.rows] == ["Data.lua", "Loaded in game"]
+    assert all(r.tone == syncstatus.MUTED for r in flow.rows)
