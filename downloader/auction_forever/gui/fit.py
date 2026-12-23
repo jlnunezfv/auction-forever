@@ -13,7 +13,11 @@ approved available space, 853x432 logical px (1280x720 at 150 %), so:
   (the pages whose filter or button rows are wider than the smallest window;
   their own phase-2 pages replace them);
 * the header buttons of a hosted page fold, from the right, into a "⋯" menu
-  when the page is narrower than them (``HeadFold``);
+  when the page is narrower than them (``HeadFold``); its filter and button
+  rows wider than ``FLOW_ABOVE`` wrap onto more lines instead of making the
+  page scroll sideways (``flow_rows``: a label stays with the field after
+  it), and a formula of a text (``<pre>``) wraps at the text's width
+  (``wrap_preformatted``). The fonts are never made smaller;
 * the tabs of the sub pages are never elided or scrolled: the ones that do
   not fit go to a "⋯" menu, the current one always stays (``fit_tabs``);
 * a dialog never exceeds the inner area: it is made smaller, and when its
@@ -34,11 +38,13 @@ by the new window: its subtitle wraps, its header buttons may fold).
 
 from __future__ import annotations
 
-from PySide6.QtCore import QEvent, QObject, QRect, QSize, Qt, QTimer
-from PySide6.QtWidgets import (QAbstractButton, QApplication, QBoxLayout, QDialog,
-                               QDialogButtonBox, QFrame, QGridLayout, QLabel, QLayout, QMenu,
-                               QMessageBox, QPushButton, QScrollArea, QStackedWidget, QTabBar,
-                               QTextEdit, QToolButton, QVBoxLayout, QWidget, QWizard)
+from PySide6.QtCore import QEvent, QObject, QPoint, QRect, QSize, Qt, QTimer
+from PySide6.QtWidgets import (QAbstractButton, QAbstractItemView, QAbstractScrollArea,
+                               QApplication, QBoxLayout, QDialog, QDialogButtonBox, QFrame,
+                               QGridLayout, QHBoxLayout, QLabel, QLayout, QLayoutItem, QMenu,
+                               QMessageBox, QPushButton, QScrollArea, QSizePolicy,
+                               QStackedWidget, QTabBar, QTextEdit, QToolButton, QVBoxLayout,
+                               QWidget, QWizard)
 
 # Logical px (plan 25 §3.2).
 SMALLEST_AVAILABLE = QSize(853, 432)   # 1280x720 at 150 %, minus the taskbar
@@ -51,6 +57,14 @@ INITIAL_SHARE = 0.9                    # the first window: 90 % of the available
 NO_HSCROLL = ("home", "opportunities", "sellqueue")
 MORE_TEXT = "\u22ef"                   # "⋯"
 PAGE_SIDE = 12                         # px left and right of a hosted page
+# A row of a hosted page (filters, buttons) whose controls need more than this
+# wraps (FlowRow): the narrowest page area (853x432, the ☰ overlay) is about
+# 800 px, less inside a group box or a tab.
+FLOW_ABOVE = 600
+# ... and, while the page is still wider than its scroll area (a label of a
+# row filled with a long text later), every row wider than this.
+FLOW_LATE = 300
+PRE_WRAP = "pre { white-space: pre-wrap; }"
 
 
 # -- pages -------------------------------------------------------------------------------
@@ -145,6 +159,232 @@ class HeadFold:
             self.more.hide()
 
 
+class FlowLayout(QLayout):
+    """The items of a row, left to right, on as many lines as the width
+    needs. An item that expands (a search box) takes what is left of its line."""
+
+    def __init__(self, parent: QWidget | None = None, hspacing: int = 6, vspacing: int = 4):
+        super().__init__(parent)
+        self.items: list[QLayoutItem] = []
+        self.hspacing, self.vspacing = hspacing, vspacing
+        self.setContentsMargins(0, 0, 0, 0)
+
+    def addItem(self, item: QLayoutItem) -> None:  # noqa: N802 - Qt name
+        self.items.append(item)
+
+    def count(self) -> int:
+        return len(self.items)
+
+    def itemAt(self, index: int) -> QLayoutItem | None:  # noqa: N802 - Qt name
+        return self.items[index] if 0 <= index < len(self.items) else None
+
+    def takeAt(self, index: int) -> QLayoutItem:  # noqa: N802 - Qt name
+        return self.items.pop(index) if 0 <= index < len(self.items) else None  # type: ignore[return-value]
+
+    def expandingDirections(self) -> Qt.Orientation:  # noqa: N802 - Qt name
+        return Qt.Orientation(0)
+
+    def hasHeightForWidth(self) -> bool:  # noqa: N802 - Qt name
+        return True
+
+    def heightForWidth(self, width: int) -> int:  # noqa: N802 - Qt name
+        return self._lay_out(QRect(0, 0, width, 0), apply=False)
+
+    def setGeometry(self, rect: QRect) -> None:  # noqa: N802 - Qt name
+        super().setGeometry(rect)
+        self._lay_out(rect, apply=True)
+
+    def _shown(self) -> list[QLayoutItem]:
+        return [i for i in self.items if not i.isEmpty()]
+
+    def sizeHint(self) -> QSize:  # noqa: N802 - Qt name
+        """One line (the row as it was)."""
+        shown = self._shown()
+        m = self.contentsMargins()
+        w = sum(i.sizeHint().width() for i in shown) + self.hspacing * max(0, len(shown) - 1)
+        h = max((i.sizeHint().height() for i in shown), default=0)
+        return QSize(w + m.left() + m.right(), h + m.top() + m.bottom())
+
+    def minimumSize(self) -> QSize:  # noqa: N802 - Qt name
+        """The widest item: the others go to the next lines."""
+        size = QSize()
+        for i in self._shown():
+            size = size.expandedTo(i.minimumSize())
+        m = self.contentsMargins()
+        return size + QSize(m.left() + m.right(), m.top() + m.bottom())
+
+    def _lay_out(self, rect: QRect, apply: bool) -> int:
+        m = self.contentsMargins()
+        area = rect.adjusted(m.left(), m.top(), -m.right(), -m.bottom())
+        lines: list[list[tuple[QLayoutItem, int]]] = [[]]
+        used = 0
+        for item in self._shown():
+            w = min(max(item.sizeHint().width(), item.minimumSize().width()),
+                    max(area.width(), item.minimumSize().width()))
+            if lines[-1] and used + self.hspacing + w > area.width():
+                lines.append([])
+                used = 0
+            used += (self.hspacing if lines[-1] else 0) + w
+            lines[-1].append((item, w))
+        if not lines[-1]:
+            return 0
+        y = area.y()
+        for line in lines:
+            height = max(i.sizeHint().height() for i, _ in line)
+            spare = area.width() - sum(w for _, w in line) - self.hspacing * (len(line) - 1)
+            grow = [i for i, _ in line
+                    if i.expandingDirections() & Qt.Orientation.Horizontal]
+            x = area.x()
+            for item, w in line:
+                if grow and item in grow and spare > 0:
+                    w += spare // len(grow)
+                if apply:
+                    h = min(height, max(item.sizeHint().height(), item.minimumSize().height()))
+                    item.setGeometry(QRect(QPoint(x, y + (height - h) // 2), QSize(w, h)))
+                x += w + self.hspacing
+            y += height + self.vspacing
+        return y - self.vspacing - area.y() + m.top() + m.bottom()
+
+
+def _row_width(row: QBoxLayout) -> int:
+    """What a row of controls needs on one line, its hidden widgets counted
+    (they may be shown later)."""
+    total, n = 0, 0
+    for i in range(row.count()):
+        item = row.itemAt(i)
+        w = item.widget()
+        if w is not None:
+            total += max(w.minimumSizeHint().width(), w.minimumWidth(), 0)
+            n += 1
+        elif item.layout() is not None:
+            total += item.layout().minimumSize().width()
+            n += 1
+    return total + max(0, row.spacing()) * max(0, n - 1)
+
+
+def _holds(layout: QLayout, inner: QLayout | None) -> bool:
+    """`inner` is `layout` or one of its layouts."""
+    if inner is None:
+        return False
+    if layout is inner:
+        return True
+    subs = (layout.itemAt(i) for i in range(layout.count()))
+    return any(_holds(sub, inner) for sub in (it.layout() for it in subs if it) if sub)
+
+
+def _flow_row(row: QBoxLayout) -> QWidget:
+    """A widget holding the items of `row` in a FlowLayout; a label stays
+    with the field after it. The row's spacers are left out."""
+    holder = QWidget()
+    holder.setObjectName("FlowRow")
+    flow = FlowLayout(holder, hspacing=max(6, row.spacing()))
+    taken: list[QLayoutItem] = []
+    while row.count():
+        item = row.takeAt(0)
+        if item is not None and (item.widget() is not None or item.layout() is not None):
+            taken.append(item)
+    i = 0
+    while i < len(taken):
+        item = taken[i]
+        w = item.widget()
+        nxt = taken[i + 1].widget() if i + 1 < len(taken) else None
+        if isinstance(w, QLabel) and nxt is not None and not isinstance(nxt, QLabel):
+            pair = QWidget()                  # "Profession:" and its list together
+            pair.setObjectName("FlowPair")
+            box = QHBoxLayout(pair)
+            box.setContentsMargins(0, 0, 0, 0)
+            box.setSpacing(max(0, row.spacing()))
+            box.addWidget(w)
+            box.addWidget(nxt, 1)
+            policy = nxt.sizePolicy().horizontalPolicy()
+            pair.setSizePolicy(policy, QSizePolicy.Policy.Preferred)
+            flow.addWidget(pair)
+            i += 2
+            continue
+        if w is not None:
+            flow.addWidget(w)
+        else:
+            inner = item.layout()
+            inner.setParent(None)
+            sub = QWidget()
+            sub.setLayout(inner)
+            flow.addWidget(sub)
+        i += 1
+    return holder
+
+
+def flow_rows(page: QWidget, above: int = FLOW_ABOVE) -> int:
+    """The left-to-right rows of controls of a hosted page wider than
+    `above` px become FlowRows (in a box layout; also inside group boxes,
+    tabs, splitters and scroll areas that are not tables or texts). A row
+    the page keeps as an attribute (it may add to it later) and the header
+    row (HeadFold) are left as they are. Returns how many rows wrap."""
+    keep = {id(v) for v in vars(page).values() if isinstance(v, QLayout)}
+    head = getattr(page, "head_right", None)
+    count = 0
+
+    def visit_layout(layout: QLayout) -> None:
+        nonlocal count
+        i = 0
+        while i < layout.count():
+            item = layout.itemAt(i)
+            if item is None:
+                i += 1
+                continue
+            sub, w = item.layout(), item.widget()
+            if sub is not None:
+                row = (isinstance(sub, QBoxLayout) and not isinstance(sub, FlowLayout)
+                       and sub.direction() == QBoxLayout.Direction.LeftToRight)
+                if (row and isinstance(sub, QBoxLayout) and isinstance(layout, QBoxLayout)
+                        and id(sub) not in keep
+                        and not _holds(sub, head) and _row_width(sub) > above):
+                    stretch = layout.stretch(i)
+                    layout.takeAt(i)
+                    layout.insertWidget(i, _flow_row(sub), stretch)
+                    sub.deleteLater()
+                    count += 1
+                else:
+                    visit_layout(sub)
+            elif w is not None:
+                visit_widget(w)
+            i += 1
+
+    def visit_widget(w: QWidget) -> None:
+        if isinstance(w, (QAbstractItemView, QTextEdit)):
+            return
+        if isinstance(w, QScrollArea):
+            inner = w.widget()
+            if inner is not None:
+                visit_widget(inner)
+            return
+        if isinstance(w, QAbstractScrollArea):
+            return
+        own = w.layout()
+        if own is not None:
+            visit_layout(own)
+            return
+        for child in w.children():          # tabs, splitters: widgets without a layout
+            if isinstance(child, QWidget) and not child.isWindow():
+                visit_widget(child)
+
+    top = page.layout()
+    if top is not None:
+        visit_layout(top)
+    return count
+
+
+def wrap_preformatted(page: QWidget) -> None:
+    """The texts of a hosted page wrap their preformatted lines (the formulas
+    of Formulas & methodology) at the text's width instead of scrolling
+    sideways. Set before the text is filled (the pages fill it on refresh)."""
+    for text in page.findChildren(QTextEdit):
+        if text.lineWrapMode() != QTextEdit.LineWrapMode.WidgetWidth:
+            continue
+        doc = text.document()
+        if PRE_WRAP not in doc.defaultStyleSheet():
+            doc.setDefaultStyleSheet(doc.defaultStyleSheet() + PRE_WRAP)
+
+
 class PageScroll(QScrollArea):
     """A hosted page in a scroll area: vertical scroll when it is taller than
     the window; horizontal only when allowed and still needed."""
@@ -166,10 +406,36 @@ class PageScroll(QScrollArea):
             m = layout.contentsMargins()
             layout.setContentsMargins(PAGE_SIDE, m.top(), PAGE_SIDE, m.bottom())
         self.fold = HeadFold(page)
+        # Today, Flips and Sell queue keep their own layout (N-20 / N-23)
+        self.flows = hscroll
+        self._flowing = False
+        if hscroll:
+            flow_rows(page)
+            wrap_preformatted(page)
         self.setWidget(page)
 
     def fit(self) -> None:
         self.fold.fit(self.viewport().width())
+        self._flow_if_wide()
+
+    def _flow_if_wide(self) -> None:
+        """A page still wider than the scroll area: its rows wider than
+        FLOW_LATE wrap too (once: a FlowRow is not changed again)."""
+        if not self.flows or self._flowing:
+            return
+        if self.page.minimumSizeHint().width() <= self.viewport().width():
+            return
+        self._flowing = True
+        try:
+            flow_rows(self.page, FLOW_LATE)
+        finally:
+            self._flowing = False
+
+    def event(self, event) -> bool:
+        # the page asks for a new layout (a text of a row changed): still fits?
+        if event.type() == QEvent.Type.LayoutRequest:
+            self._flow_if_wide()
+        return super().event(event)
 
     def resizeEvent(self, event) -> None:  # noqa: N802 - Qt name
         super().resizeEvent(event)
