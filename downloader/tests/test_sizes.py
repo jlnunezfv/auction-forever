@@ -286,24 +286,36 @@ def test_top_bar_refresh_changes_nothing_that_did_not_change(window):
         w.removeEventFilter(spy)
 
 
+@pytest.mark.parametrize("scale", [1.0, 1.15])
 @pytest.mark.parametrize("route", ["results/trades", "results/profit", "sell/inventory",
                                    "today/today", "buy/flips"])
-def test_page_keeps_its_height_under_what_moved_and_the_band(window, route):
+def test_page_keeps_its_height_under_what_moved_and_the_band(window, route, scale):
     """P2-1 of the integration review: at 853x432 the "What moved" card, the
     D-04 band and the host bar left 68 px of Results › Trades. The page keeps
-    at least shell.PAGE_MIN_HEIGHT (150 px): the card is one line when needed."""
+    at least shell.PAGE_MIN_HEIGHT (150 px): the card is one line, or waits
+    (not closed) when even the line leaves less; also with 15 % wider fonts."""
+    from auction_forever.gui import shortcuts as sc
+
     assert window.what_moved.isVisibleTo(window)          # the first use of the layout
+    if scale != 1.0:
+        font = window.font()
+        font.setPointSizeF(font.pointSizeF() * scale)
+        window.setFont(font)
     at_size(window, SIZES["1280x720@150"])
     window.go(route)
     settled(window)
     for _ in range(5):
         QApplication.processEvents()
-    assert window.what_moved.isVisible()
     assert window.stack.height() >= shell.PAGE_MIN_HEIGHT, (
-        route, window.stack.height(), window.what_moved.height(),
-        window.panel_area.height(), window.hostbar_holder.height())
+        route, window.stack.height(), window.what_moved.isVisible(),
+        window.what_moved.height(), window.panel_area.height(),
+        window.hostbar_holder.height())
+    assert not window.shared.prefs[sc.WHAT_MOVED_PREF]    # waiting is not closing
     # the whole list again in a taller window
     at_size(window, SIZES["1920x1080@100"])
+    for _ in range(5):
+        QApplication.processEvents()
+    assert window.what_moved.isVisible()
     assert window.what_moved_text.isVisible() and not window.what_moved_short.isVisible()
     assert window.stack.height() >= shell.PAGE_MIN_HEIGHT
 
