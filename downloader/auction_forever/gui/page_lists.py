@@ -354,10 +354,31 @@ class OpportunitiesPage(Page):
         if not self._picks_usable():
             self._invalidate_picks()
 
+    def _refused(self) -> bool:
+        """True when an action must not write from the rows shown, because
+        they are not of the active region and market. Then nothing is written,
+        the add buttons go off and the selection is dropped. A region change
+        made with no reload (Settings reloaded or imported) starts the reload
+        of the new region here: no other load would come."""
+        if self._picks_usable():
+            return False
+        self._invalidate_picks()
+        shown, active = self._shown_context, self._active_context()
+        if (self._loading_context is None and shown is not None
+                and shown[0] != active[0]):
+            self.refresh()
+            self.pick_done.setText("The region changed: the flips are loading again for the"
+                                   " new region. Pick again when they show.")
+        return True
+
     def _add_picks(self, rows: list[dict]) -> None:
+        if self._refused():
+            return   # never written for another market or region
         shown = self.picks.rows()
-        if not self._picks_usable() or any(not any(r is s for s in shown) for r in rows):
-            self._invalidate_picks()   # never written for another market or region
+        if any(not any(r is s for s in shown) for r in rows):
+            # rows that are not those of the picks table shown (only a
+            # programmatic caller can pass them): nothing is written
+            self.pick_done.setText("Pick rows of the table shown, then add them again.")
             return
         if not rows:
             self.pick_done.setText("Select one or more rows first.")
@@ -399,6 +420,12 @@ class OpportunitiesPage(Page):
                                                                         r.get("suffix") or ""))]
 
     def _trade(self, row, kind) -> None:
+        # the row menus of Flips, Vendor, Between and the budget picks: their
+        # rows come from the same load as the picks (_shown_context)
+        if self._refused():
+            self.count.setText("Showing the flips of another auction house or region:"
+                               " wait for the list to load, then try again.")
+            return
         if trade(self, row, kind):
             self.shared.mark_dirty("portfolio")
             self.count.setText({"shopping": "Added to the buy list (Buy, Buy list).",

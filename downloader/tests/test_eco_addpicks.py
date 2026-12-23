@@ -201,13 +201,12 @@ def test_add_during_a_market_switch_writes_nothing(env, button):
 def test_region_change_refuses_until_the_rows_of_the_new_region_show(env):
     opp = env.opp
     select_all(env)
+    env.loader.hold(A)
     env.shared.data.region = "us"    # Settings saved with another region (app.py)
     opp.add_selected.click()
     opp.add_all.click()
     assert bought(env) == []
     assert not opp.add_all.isEnabled() and opp.picked_rows() == []
-    env.loader.hold(A)
-    opp.refresh()
     opp.add_all.click()
     assert bought(env) == []
     env.loader.release(A)
@@ -371,3 +370,143 @@ def test_a_refused_action_makes_no_write_and_no_export(env):
     refused(env, rev)
     assert sent == []
 
+
+
+# -- review 1 of PR #180 ---------------------------------------------------------
+def bought_items(env) -> list[tuple]:
+    """Every purchase and paper trade saved, every region and market."""
+    conn = dbfiles.connect_ro(env.db)
+    try:
+        return sorted(tuple(r) for r in conn.execute(
+            "SELECT region, market, item_id, quantity, unit_price, paper FROM my_buys"
+        ).fetchall())
+    finally:
+        conn.close()
+
+
+@pytest.fixture
+def dialogs(monkeypatch):
+    """The trade dialog is accepted with its prefilled values; the list
+    counts the dialogs opened."""
+    from PySide6.QtWidgets import QDialog
+
+    from auction_forever.gui import page_portfolio
+    opened = []
+
+    def accept(dialog):
+        opened.append(dialog)
+        return QDialog.Accepted
+    monkeypatch.setattr(page_portfolio.TradeDialog, "exec", accept)
+    return opened
+
+
+def menu_action(opp, row, text):
+    return dict(opp._menu(row))[text]
+
+
+MENU = {"shopping": "Add to the buy list...", "paper": "Follow on paper...",
+        "buy": "Record a purchase..."}
+
+
+@pytest.mark.parametrize("table", ["picks", "table"])
+@pytest.mark.parametrize("kind", ["shopping", "paper", "buy"])
+def test_row_menu_during_a_market_switch_writes_nothing(env, dialogs, table, kind):
+    """Review 1 P2-1: the right-click actions of the budget picks (and of the
+    Flips list above it, the same load) wrote A's row to B during B's reload."""
+    opp = env.opp
+    rev = lists_rev(env)
+    silk = next(r for r in getattr(opp, table).rows() if r["item_id"] == 4306)
+    env.loader.hold(B)
+    env.shared.set_context(B)        # the reload of B is in flight
+    menu_action(opp, silk, MENU[kind])(silk)
+    assert dialogs == []             # refused before the dialog opens
+    refused(env, rev)
+    assert bought_items(env) == []
+    assert "wait" in opp.count.text().lower()
+    assert not opp.add_all.isEnabled()
+    env.loader.release(B)
+    loaded(env)
+    linen = getattr(opp, table).rows()[0]
+    menu_action(opp, linen, MENU[kind])(linen)
+    assert len(dialogs) == 1
+    if kind == "shopping":
+        assert [r[:5] for r in bought(env)] == [("eu", B, 2589, "", 7 * G)]
+    else:
+        assert [r[:3] for r in bought_items(env)] == [("eu", B, 2589)]
+
+
+def test_row_menu_after_a_region_change_refreshes(env, dialogs):
+    opp = env.opp
+    env.loader.hold(A)
+    env.shared.data.region = "us"    # reload_settings / import_settings: no reload
+    row = opp.picks.rows()[0]
+    menu_action(opp, row, MENU["shopping"])(row)
+    assert dialogs == [] and bought(env) == []
+    assert env.loader.calls[-1] == ("us", A)   # the reload of the new region started
+    env.loader.release(A)
+    loaded(env)
+    row = opp.picks.rows()[0]
+    menu_action(opp, row, MENU["shopping"])(row)
+    assert [r[:5] for r in bought(env)] == [("us", A, 2589, "", 6 * G)]
+
+
+@pytest.mark.parametrize("button", ["add_selected", "add_all"])
+def test_region_change_without_reload_starts_one_and_says_so(env, button):
+    """Review 1 P2-2: after reload_settings / import_settings (no page marked
+    dirty) the refusal promised a load that never came."""
+    opp = env.opp
+    rev = lists_rev(env)
+    select_all(env)
+    env.loader.hold(A)
+    env.shared.data.region = "us"
+    assert opp.add_all.isEnabled()   # no signal for the region: still on
+    calls = len(env.loader.calls)
+    getattr(opp, button).click()
+    refused(env, rev)
+    assert env.loader.calls[calls:] == [("us", A)]   # one reload, of the new region
+    assert not opp.loading.isHidden()
+    assert not opp.add_all.isEnabled() and not opp.add_selected.isEnabled()
+    assert opp.picked_rows() == []
+    assert "region changed" in opp.pick_done.text().lower()
+    opp._add_picks(list(opp.picks.rows()))
+    assert env.loader.calls[calls:] == [("us", A)]   # no second reload while it loads
+    refused(env, rev)
+    env.loader.release(A)
+    loaded(env)
+    assert opp.add_all.isEnabled()
+    opp.add_all.click()
+    assert bought(env) == [entry("us", A, FLIPS_US[A][0])]
+
+
+def test_value_equal_copies_of_the_rows_are_refused(env):
+    """Review 1 P3-1 (mutant M1): only the very rows of the picks table shown
+    are written, never value-equal copies."""
+    opp = env.opp
+    rev = lists_rev(env)
+    opp._add_picks([dict(r) for r in opp.picks.rows()])
+    refused(env, rev)
+    assert "table shown" in opp.pick_done.text()
+    assert opp.add_all.isEnabled()   # the rows shown are still usable
+    opp.add_all.click()
+    assert len(bought(env)) == 2
+
+
+def test_market_switch_while_another_page_is_shown(env):
+    """Review 1 P3-1 (mutant M6): the switch is seen while the page is hidden;
+    on return it reloads and writes for the new market only."""
+    opp = env.opp
+    rev = lists_rev(env)
+    select_all(env)
+    env.window.go("home")
+    env.loader.hold(B)
+    env.shared.set_context(B)
+    assert not opp.add_all.isEnabled() and not opp.add_selected.isEnabled()
+    assert opp.picked_rows() == []
+    opp._add_picks(list(opp.picks.rows()))
+    refused(env, rev)
+    env.loader.release(B)
+    env.window.go("opportunities")
+    loaded(env)
+    assert picks_of(env) == [(2589, 3, 7 * G)]
+    opp.add_all.click()
+    assert bought(env) == [entry("eu", B, FLIPS[B][0])]
