@@ -265,7 +265,7 @@ class ShellWindow(MainWindow):
         self.hostbar_holder.hide()
         right.addWidget(self.hostbar_holder)
         # N-11: the "What moved" card (once) and the hint after a key that changed.
-        notes = QVBoxLayout()
+        notes = self.notes = QVBoxLayout()
         notes.setContentsMargins(16, 6, 16, 0)
         self.what_moved = self._what_moved_card()
         notes.addWidget(self.what_moved)
@@ -755,17 +755,21 @@ class ShellWindow(MainWindow):
         frame.hide()
         return frame
 
-    def _what_moved_full_height(self) -> int:
-        """The card's height with its whole list, at its width now."""
+    def _what_moved_height(self, label: QLabel) -> int:
+        """The card's height with `label` (the whole list or the one line), at
+        its width now."""
         card = self.what_moved
         layout = card.layout()
         m = layout.contentsMargins()
         buttons = list(self.what_moved_buttons)
         text_w = (card.width() - m.left() - m.right()
                   - sum(b.sizeHint().width() + layout.spacing() for b in buttons))
-        text_h = self.what_moved_text.heightForWidth(max(1, text_w))
+        text_h = label.heightForWidth(max(1, text_w))
         tallest = max([text_h] + [b.sizeHint().height() for b in buttons])
         return tallest + m.top() + m.bottom()
+
+    def _what_moved_full_height(self) -> int:
+        return self._what_moved_height(self.what_moved_text)
 
     def _fit_what_moved_soon(self) -> None:
         """After the layout pass under way: the card's own height is set after
@@ -775,21 +779,32 @@ class ShellWindow(MainWindow):
             QTimer.singleShot(0, self, self._fit_what_moved)
 
     def _fit_what_moved(self) -> None:
-        """The card shows its whole list while the page keeps PAGE_MIN_HEIGHT
-        below it; otherwise it is one line (the list is in Help › Keyboard
-        shortcuts). The space of the card and the page together does not
-        depend on which is shown, so the choice is stable."""
+        """Until it is closed, the card shows its whole list while the page
+        keeps PAGE_MIN_HEIGHT below it; otherwise one line (the list is in
+        More ☰ › Keyboard shortcuts); and when even the line leaves less, the
+        card waits (it is shown again on a taller window or another route).
+        The space of the card and the page together is measured the same way
+        whatever is shown, so the choice is stable."""
         self._what_moved_due = False
         card = self.what_moved
-        if card.isHidden() or not self.isVisible():
+        if self.shared.prefs[sc.WHAT_MOVED_PREF] or not self.isVisible():
             return
-        room = self.stack.height() + card.height()
-        short = room - self._what_moved_full_height() < PAGE_MIN_HEIGHT
-        if self.what_moved_short.isHidden() == short:
+        top = self.notes.contentsMargins().top()     # kept while the card waits
+        room = self.stack.height() + top + (0 if card.isHidden() else card.height())
+        if room - self._what_moved_full_height() - top >= PAGE_MIN_HEIGHT:
+            form = "full"
+        elif room - self._what_moved_height(self.what_moved_short) - top >= PAGE_MIN_HEIGHT:
+            form = "short"
+        else:
+            form = "waits"
+        short = form == "short"
+        if form != "waits" and self.what_moved_short.isHidden() == short:
             shown, hidden = ((self.what_moved_short, self.what_moved_text) if short
                              else (self.what_moved_text, self.what_moved_short))
             hidden.hide()
             shown.show()
+        if card.isHidden() != (form == "waits"):
+            card.setVisible(form != "waits")
 
     def close_what_moved(self, keep_classic: bool) -> None:
         self.shared.prefs[sc.WHAT_MOVED_PREF] = __version__
