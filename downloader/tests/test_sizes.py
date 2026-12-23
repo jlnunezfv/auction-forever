@@ -533,9 +533,21 @@ def test_wide_pages_wrap_their_rows_instead_of_scrolling_sideways(qapp, tmp_path
             scroll = w.stack.scroll_of(page)
             assert page.minimumSizeHint().width() <= scroll.viewport().width(), (size, route)
             assert scroll.horizontalScrollBar().maximum() == 0, (size, route)
-            assert sideways(page) == [], (size, route)
+            assert sideways(page) == [], (size, route, text_widths(page))
+            # what the text hides on the right is at most a border's pixel
+            assert all(doc_w <= view_w + 1 for _, view_w, _, doc_w, _, _ in
+                       text_widths(page)), (size, route, text_widths(page))
     finally:
         dispose(w)
+
+
+def text_widths(page) -> list[tuple]:
+    """For a failure message: each visible text's view width, document text
+    width, document width and ideal width (sub-pixel overflow shows here)."""
+    return [(type(t).__name__, t.viewport().width(), t.document().textWidth(),
+             t.document().size().width(), t.document().idealWidth(),
+             t.horizontalScrollBar().maximum())
+            for t in page.findChildren(QTextEdit) if t.isVisible()]
 
 
 def test_flow_row_keeps_a_label_with_its_field_and_wraps(qapp):
