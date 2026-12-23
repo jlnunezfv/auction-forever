@@ -12,7 +12,10 @@ Evidence rules (D-06, 22-12), enforced here and unit-tested:
   "written, /reload pending" to "loaded: unknown"; they are NOT load evidence;
 * an in-game import with an addon load record newer than the write
   (ack-load) also moves pending -> unknown, and is not evidence of WHICH
-  revision was loaded either;
+  revision was loaded either. "Newer" is strictly later: the record of a
+  write and an addon load record both have whole seconds, and two exports
+  can be written within one second (with the same generatedAt), so a load
+  record of the same second as the write may be of the file before it;
 * the state (revision, stage, times, receipt) is serialisable, so it
   survives closing and opening the app;
 * there is no "Checked in game" option (D-06);
@@ -33,6 +36,11 @@ Evidence rules (D-06, 22-12), enforced here and unit-tested:
   finite or out of range, a receipt older than the write, a revision too
   close to ``MAX_REVISION`` to write again) is downgraded or reset, never
   shown green, and showing it never raises.
+
+In preview (preview.py) Data.lua is never written: the chip shows the neutral
+``preview_view()`` ("Preview · Game sync disabled"), not a failure; a
+simulated scenario (Data › Status, developers and demos only) is shown with
+"Simulated" in front of every text (``SyncChip.set_mode``).
 """
 
 from __future__ import annotations
@@ -54,6 +62,11 @@ ERROR = "error"
 UNKNOWN = "unknown"        # loaded: unknown (written, probably reloaded, no receipt)
 LOADED = "loaded"          # loaded (receipt for the exported revision)
 STAGES = (SAVED, WRITING, PENDING, ERROR, UNKNOWN, LOADED)
+# Not a stage of the model: what the chip shows in preview, where Data.lua is never
+# written (nothing failed, there is nothing to sync).
+PREVIEW = "preview"
+PREVIEW_SHORT = "Preview \u00b7 Game sync disabled"
+SIMULATED = "Simulated"
 
 # Why pending became unknown: none of them is evidence of the load.
 REASON_TIMEOUT = "timeout"
@@ -324,10 +337,13 @@ class SyncModel:
 
     def ack_load_seen(self, at: float) -> None:
         """An in-game import has an addon load record at ``at``. If it is after the
-        write, pending -> unknown; it does not say which revision was loaded."""
+        write (a later second), pending -> unknown; it does not say which revision
+        was loaded."""
         if at > self.clock() + CLOCK_SLACK_S:
             return     # dated later than now: recorded with a clock that was ahead
-        if self.written_at is not None and at >= self.written_at:
+        # strictly later: whole seconds on both sides, and a file written in the same
+        # second as an earlier one may be the one this record is not about
+        if self.written_at is not None and at > self.written_at:
             self._to_unknown(REASON_ACK_LOAD)
 
     def tick(self) -> None:
@@ -497,25 +513,53 @@ class SyncModel:
         return m
 
 
+def preview_view() -> SyncView:
+    """Preview: Data.lua is never written to the game. Informational, not an
+    error: no red, no Retry, no next action that cannot be done."""
+    return SyncView(PREVIEW, "off", PREVIEW_SHORT,
+                    "Preview: the app never writes Data.lua to the game here, so there is"
+                    " nothing to sync and nothing failed.", "",
+                    "Preview: game sync is disabled (nothing is written to the game).", False)
+
+
+def simulated_view(v: SyncView, scenario: str) -> SyncView:
+    """A stage of a simulated scenario: every text says it is simulated."""
+    note = f"{SIMULATED} scenario \u201c{scenario}\u201d: not real, nothing is read or written."
+    return SyncView(v.stage, v.tone, f"{SIMULATED} \u00b7 {v.short}",
+                    f"{SIMULATED}: {v.text}", v.next_action, f"{note}\n{v.tooltip}",
+                    v.posts_postponed)
+
+
 class SyncChip(Themed, QLabel):
     """The chip of the sync stage. It has no way to be set green directly: it only
-    renders ``SyncModel.view()``, which is green only when the model is confirmed."""
+    renders ``SyncModel.view()``, which is green only when the model is confirmed.
+    In preview it shows ``preview_view()``; a simulated model is shown as such."""
 
     def __init__(self, model: SyncModel | None = None, parent: QWidget | None = None):
         super().__init__(parent)
         self.setObjectName("SyncChip")
         self.model = model or SyncModel()
+        self.preview = False
+        self.simulated = ""      # the scenario's name while one is simulated
         self.refresh()
 
     def set_model(self, model: SyncModel) -> None:
         self.model = model
         self.refresh()
 
+    def set_mode(self, preview: bool, simulated: str = "") -> None:
+        """Preview (Data.lua never written) and the simulated scenario, if any."""
+        self.preview, self.simulated = bool(preview), str(simulated or "")
+
     def view(self) -> SyncView:
+        if self.preview and not self.simulated:
+            return preview_view()
         v = self.model.view()
         if v.tone == "ok" and not self.model.confirmed:   # defence in depth
             log.error("sync chip: green view without a receipt; shown as not confirmed")
             v = self.model.unconfirmed_view()
+        if self.simulated:
+            v = simulated_view(v, self.simulated)
         return v
 
     def refresh(self) -> None:

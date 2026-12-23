@@ -15,14 +15,12 @@ bar, the quit check, the B1 notice) is MainWindow's, inherited unchanged:
 both windows implement host.WindowHost, and only one of them exists in a
 process (switching restarts the app, plan 25 §5).
 
+PO decision D-04 (d04.py) is applied by MainWindow, so both windows hide
+the same cards and show the same costs and profit warning band on the same
+hosted pages; here the band sits above the provisional panels.
+
 What only this window shows:
 
-* the band "not canonical yet · costs wait for the accounting fix (ECO-01)"
-  on Results › Overview, Results › Profit, Results › Trades (My flips) and
-  Sell › Inventory (the cost per row), and (PO decision D-04) no "Profit
-  made" (net realised profit), "Not yet made" (it is valued at cost: capital
-  at cost), "Money won / lost" or "Profitability" (My flips) card; "Cash
-  flow" stays, with what it means. The classic window is unchanged;
 * Lab (App accuracy, Validation Center, Profiling) only with "Show
   developer tools" (Settings › Preferences or the ☰ menu);
 * provisional panels of Help (Getting started, workflow, shortcuts, release
@@ -64,12 +62,11 @@ from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QButtonGroup, QCh
                                QTabWidget, QTextEdit, QToolButton, QVBoxLayout, QWidget)
 
 from .. import __version__
-from . import fit, host, nav
+from . import d04, fit, host, nav
 from . import shortcuts as sc
 from .main_window import MainWindow
-from .page_status import StatusPage, SyncTracker, TopSyncChip
+from .page_status import StatusPage, SyncTracker, TopSyncChip, simulation_available
 from .syncbuttons import SyncButton
-from .ui.notice import Notice
 from .ui.style import Themed, qss
 
 # Window widths (logical px) of plan 25 §1.2: the sidebar is a rail of icons
@@ -83,39 +80,6 @@ SEARCH_MIN_NARROW = 80
 SIDEBAR_WIDTH = 200
 RAIL_WIDTH = 60
 
-# §2.1 and PO decision D-04 (22-12): the FIFO / historical screens. Their KPI
-# cards of realised profit and capital at cost are hidden (HIDDEN_CARDS); their
-# tables keep the columns, under this band.
-BAND_ROUTES = ("results/overview", "results/profit", "results/trades", "sell/inventory")
-BAND_TEXT = ("Not canonical yet · costs wait for the accounting fix (ECO-01). Figures that use"
-             " the FIFO cost of the units (Cost (FIFO), Profit, Return, Not yet made) are"
-             " provisional. \"Profit made\" and \"Not yet made\" are hidden until then;"
-             " Cash flow is gold in minus gold out, the stock is not valued.")
-BAND_TEXTS = {
-    "results/trades": (
-        "Not canonical yet · costs wait for the accounting fix (ECO-01). In My flips the"
-        " cost of each flip and the columns built on it (Profit / loss, Return, Stock value,"
-        " If stock sells) are provisional. \"Money won / lost\" and \"Profitability\" are"
-        " hidden until then."),
-    "sell/inventory": (
-        "Not canonical yet · costs wait for the accounting fix (ECO-01). The Cost of each"
-        " row and \"Not yet made\" (worth minus that cost) are provisional; \"Worth (after"
-        " cut)\" does not use the cost."),
-}
-# The labels D-04 hides (KPI cards) and the columns it bands, in Today, Sell
-# and Results (tests/test_shell.py walks every hosted page for them).
-D04_HIDDEN_LABELS = ("Profit made", "Not yet made", "Money won / lost", "Profitability",
-                     "Capital at cost", "Net realised profit")
-D04_BANDED_COLUMNS = ("Cost (FIFO)", "Profit", "Return", "Not yet made", "Profit / loss",
-                      "If stock sells", "Return if sells", "Cost")
-CASH_FLOW_TIP = ("Cash flow: gold that came in minus gold that went out in the period (sales"
-                 " after the cut minus lost deposits minus purchases). The stock is not valued:"
-                 " buying stock lowers it.")
-# D-04: the KPI cards hidden in the new window until ECO-01 is merged and checked
-# (page key -> its card dict attribute -> cards). My flips' cards live only in
-# its own tab, so Buy › Flips is not affected.
-HIDDEN_CARDS = {"portfolio": ("cards", ("realized", "unrealized")),
-                "opportunities": ("mine_cards", ("net", "profitability"))}
 LAB_HIDDEN = ("{label} is in Lab, shown with Show developer tools (Settings › Preferences, or"
               " the ☰ menu).")
 # Routes that show the whole Settings page (one page until N-33): one title.
@@ -227,7 +191,6 @@ class ShellWindow(MainWindow):
         super().__init__(shared)
         self.sync_tracker.setParent(self)
         self.setWindowTitle(f"Auction Forever {__version__} · new layout")
-        self._apply_d04()
         # UX N-13 (plan 25 §3.2): the smallest approved space, 853x432, fits.
         self.setMinimumSize(fit.MIN_WINDOW)
         self.place_window(bool(shared.prefs["window"]))
@@ -304,10 +267,7 @@ class ShellWindow(MainWindow):
         panel_layout = QVBoxLayout(self.panel_area)
         panel_layout.setContentsMargins(16, 8, 16, 0)
         panel_layout.setSpacing(6)
-        self.band = Notice("warning", BAND_TEXT)
-        self.band.setObjectName("FifoBand")
-        self.band.restyle()
-        self.band.setAccessibleName("ECO-01 band")
+        self.band = d04.make_band()
         panel_layout.addWidget(self.band)
         for route, panel in self._make_panels().items():
             self.panels[route] = panel
@@ -837,27 +797,6 @@ class ShellWindow(MainWindow):
             self.set_status(retired)
             self.show_toast(retired, offer_classic=False)
 
-    # -- D-04 ---------------------------------------------------------------------------
-    def _apply_d04(self) -> None:
-        """PO decision D-04: no net realised profit and no capital at cost in
-        the new window's KPI places until ECO-01; Cash flow says what it is."""
-        for key, (attr, cards) in HIDDEN_CARDS.items():
-            page = self.pages.get(key)
-            for name in cards:
-                card = getattr(page, attr, {}).get(name)
-                if card is not None:
-                    card.hide()
-        portfolio = self.pages.get("portfolio")
-        cash = getattr(portfolio, "cards", {}).get("cash")
-        if cash is not None:
-            cash.setToolTip(CASH_FLOW_TIP)
-        home = self.pages.get("home")
-        profit = getattr(home, "cards", {}).get("profit")
-        if profit is not None:
-            profit.title.setText("Cash flow, 7 d")
-            profit.setToolTip(CASH_FLOW_TIP.replace("in the period", "in the last 7 days")
-                              + " Click to open Results › Profit.")
-
     # -- navigation -----------------------------------------------------------------------
     def resolve_route(self, key: str) -> str | None:
         """A route of either tree, a destination or a page key -> the route
@@ -952,12 +891,14 @@ class ShellWindow(MainWindow):
         return page
 
     def _show_panels(self, base: str | None) -> None:
-        if base in BAND_ROUTES:
-            self.band.text.setText(BAND_TEXTS.get(base, BAND_TEXT))
-        self.band.setVisible(base in BAND_ROUTES)
+        text = d04.new_band(base)
+        if text:
+            self.band.text.setText(text)
+            self.band.setAccessibleDescription(text)
+        self.band.setVisible(bool(text))
         for route, panel in self.panels.items():
             panel.setVisible(route == base)
-        self.panel_area.setVisible(base in BAND_ROUTES or base in self.panels)
+        self.panel_area.setVisible(bool(text) or base in self.panels)
 
     def _scroll_methodology(self, route: str) -> None:
         anchors = {"help/workflow": WORKFLOW_SECTIONS[0][0]}
@@ -1164,7 +1105,11 @@ class ShellWindow(MainWindow):
     # -- N-12: the sync stage ---------------------------------------------------------
     def _sync_changed(self) -> None:
         """The model moved (or was replaced): the top bar and Data › Status."""
-        model = self.sync_tracker.model
+        tracker = self.sync_tracker
+        if tracker.simulation and not simulation_available(self.shared.prefs):
+            tracker.stop_simulation(emit=False)    # the developer tools were turned off
+        model = tracker.model
+        tracker.apply_mode(self.signal_sync)
         if self.signal_sync.model is not model:
             self.signal_sync.set_model(model)
         else:
@@ -1218,6 +1163,7 @@ class ShellWindow(MainWindow):
         self.shared.prefs[host.DEV_TOOLS_PREF] = on
         self._fill_sidebar_texts()
         self._fit_sidebar_height()
+        self._sync_changed()     # Data › Status: the simulated scenarios (preview only)
         if not on and self.route is not None and not nav.shown(self.route, False):
             self.history = [r for r in self.history if r == "item" or nav.shown(r, False)]
             self.forward_history = [r for r in self.forward_history

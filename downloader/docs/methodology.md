@@ -708,6 +708,16 @@ listing time (at most 48 h): counted as sold when the market really bought at le
 many units at the resale price or more in that time, else valued at the lowest price
 then.
 
+- **While the accounting fix is not finished** (ECO-01, both windows): the cost of the
+units, and everything built on it, may be wrong. The cards "Profit made" (net realised
+profit) and "Not yet made" (holdings worth minus their cost, capital at cost) are hidden, and
+so are "Money won / lost" and "Profitability" of My flips. Profit by item, Holdings (In your
+bags / Inventory) and My flips keep their Cost, Profit, Return and Not yet made columns
+under a warning band. The Cash flow card stays: gold in minus gold out, it does not use the
+cost (the stock you still hold is not valued, so buying lowers it). On Today the card
+"Made in 7 days" is shown as "Cash flow, 7 d" for the same reason. Nothing is computed
+differently: only what is shown changes.
+
 ## 12. Crafting
 
 **Where the data comes from.** The Price Broker Forever addon records, in the game,
@@ -3295,7 +3305,9 @@ new statistics wait), Writing Data.lua…, Written HH:MM · type
 /reload, Data.lua not written — Retry, Written HH:MM · load not confirmed and
 Loaded ✓ (receipt HH:MM). Every Data.lua written has a revision (the generation recorded
 with it, whoever wrote it); a new one cancels any earlier confirmation. "Type /reload" becomes
-"load not confirmed" with the first of: a load record of the addon imported after the write,
+"load not confirmed" with the first of: a load record of the addon imported after the write
+(in a later second: two Data.lua can be written in the same second, with the same
+generatedAt, and a record of that second may be of the earlier one),
 the button "I typed /reload", or a time limit after the write (30 minutes unless changed in
 Settings › Advanced of the new layout, "Type /reload" shown for up to).
 None of them is evidence that the game loaded that file, so "load not confirmed" says:
@@ -3306,6 +3318,12 @@ identity of the revision (its generation, the time it was written and the data f
 stored green is shown again only after the app has read that the same file is still the last
 one written. The time limit also counts on the app's own clock, so a computer clock set back
 does not make it longer, and a load record dated later than now is not taken.
+Two exports written in the same second are still two revisions: the generation tells them
+apart, and a receipt or load record of the first never confirms the second.
+
+**Preview.** Data.lua is never written in preview, so the stage is Preview · Game
+sync disabled: informational, not a failure (no red, no Retry), and nothing is read or
+kept for it.
 
 Not covered yet (later work): a receipt of the addon saying which Data.lua it loaded, and the
 state of each entry in the game; another installation with its own data folder writing the

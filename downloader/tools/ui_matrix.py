@@ -34,11 +34,20 @@ it, as on a real screen), the dialogs are opened again at each size, and each
 capture also reports the new window's own rules (``shell``: sidebar mode,
 destinations visible, page horizontal scroll, sub page tabs, folded header
 buttons). ``--compare CLASSIC_OUT,NEW_OUT`` writes SIZES.md (classic vs new vs
-the prototype v2.3.1) in --out from two finished runs.
+the prototype v2.3.1) in --out from two finished runs. ``--shell both`` runs
+the classic window into OUT/classic and the new one into OUT/new, then writes
+SIZES.md, SUMMARY.md, index.html (tools/ui_index.py: filters, classic and new
+side by side, full size on click, checks tagged offscreen / Windows real /
+manual) and ui_matrix.zip in OUT.
+
+Each capture also lists overlapping controls (``overlaps``); the screen of
+each process records its geometry, available space, devicePixelRatio,
+logical and physical DPI. With QT_QPA_PLATFORM=windows (the real platform,
+as in the ui-captures job) ``--scaling auto`` is ``qt``.
 
     python tools/ui_matrix.py --out <folder> [--sizes 1366x768@150,...]
         [--pages today/today,buy/flips] [--themes light,dark] [--no-dialogs]
-        [--no-zip] [--scaling auto|qt|logical] [--hours 120] [--shell classic|new]
+        [--no-zip] [--scaling auto|qt|logical] [--hours 120] [--shell classic|new|both]
     python tools/ui_matrix.py --out <folder> --compare <classic out>,<new out>
 """
 from __future__ import annotations
@@ -63,6 +72,8 @@ DOWNLOADER = HERE.parent
 for _path in (DOWNLOADER, HERE):   # auction_forever and ui_fake_data
     if str(_path) not in sys.path:
         sys.path.insert(0, str(_path))
+
+import ui_index  # noqa: E402  (tools/ui_index.py: index.html and the source-tagged checks)
 
 TASKBAR = 48            # logical px of the Windows taskbar (plan §3.2)
 FRAME = (16, 39)        # assumed Windows frame: 2 x 8 px borders; 31 px title + 8 px border
@@ -250,7 +261,8 @@ def analyse(root, area) -> dict:
     texts = (QLabel, QPushButton, QCheckBox, QRadioButton)
     out: dict = {"outside": [], "clipped": [], "scroll_needed": 0, "covered": [],
                  "truncated": [], "hscroll": [], "vscroll_px": 0, "min_font_px": None,
-                 "checked": 0}
+                 "checked": 0, "overlaps": []}
+    placed: list[tuple] = []   # (widget, rect) of the controls and texts with a visible part
     for w in root.findChildren(QAbstractScrollArea):
         if not w.isVisible():
             continue
@@ -302,6 +314,8 @@ def analyse(root, area) -> dict:
             item = dict(_describe(w), rect=_xywh(rect),
                         cut_by="window" if not area.contains(rect) else "parent")
             out["outside" if clip.intersected(rect).isEmpty() else "clipped"].append(item)
+        if not clip.intersected(rect).isEmpty():   # its visible part (scrolled: in view)
+            placed.append((w, clip.intersected(rect)))
         if isinstance(w, controls) and clip.contains(rect.center()):
             over = _covered_by(w)
             if over is not None:
@@ -316,7 +330,34 @@ def analyse(root, area) -> dict:
             hint = w.sizeHint().width()
             if hint > w.width() + 1:
                 out["truncated"].append(dict(_describe(w), hint=hint, width=w.width()))
+    out["overlaps"] = overlaps(placed)
     return out
+
+
+OVERLAP_MIN_PX = 3   # both sides of the common part, so that touching borders do not count
+
+
+def overlaps(placed: list[tuple]) -> list[dict]:
+    """Pairs of controls / texts drawn over each other: the visible parts of
+    their rectangles (in the root's coordinates, cut by their parents and
+    scroll viewports) share at least 3×3 px and neither contains the
+    other as a parent (a button's label, a scroll area's contents). Labels
+    that are a control's buddy are still counted: they should sit beside it."""
+    found = []
+    items = [(w, (r.left(), r.top(), r.right(), r.bottom())) for w, r in placed]
+    items.sort(key=lambda it: it[1][0])
+    for i, (a, ra) in enumerate(items):
+        for b, rb in items[i + 1:]:
+            if rb[0] > ra[2] - OVERLAP_MIN_PX + 1:
+                break      # sorted by left edge: nothing further right can overlap a
+            w = min(ra[2], rb[2]) - max(ra[0], rb[0]) + 1
+            h = min(ra[3], rb[3]) - max(ra[1], rb[1]) + 1
+            if w < OVERLAP_MIN_PX or h < OVERLAP_MIN_PX:
+                continue
+            if a.isAncestorOf(b) or b.isAncestorOf(a):
+                continue
+            found.append({"a": _describe(a), "b": _describe(b), "px": [w, h]})
+    return found
 
 
 def _covered_by(w):
@@ -671,7 +712,9 @@ def run_worker(args) -> None:
         "screen": {"geometry": _xywh(screen.geometry()),
                    "available": _xywh(screen.availableGeometry()),
                    "device_pixel_ratio": screen.devicePixelRatio(),
-                   "logical_dpi": screen.logicalDotsPerInch()},
+                   "logical_dpi": screen.logicalDotsPerInch(),
+                   "physical_dpi": screen.physicalDotsPerInch(), "name": screen.name(),
+                   "screens": len(app.screens())},
         "runs": [], "captures": [], "dialogs": []}
     real_screen = app.platformName() not in ("offscreen", "minimal")
     for theme in args.themes.split(","):
@@ -1185,9 +1228,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--no-zip", action="store_true")
     parser.add_argument("--prototype", help="the prototype's resultados folder (default: the"
                                             " numbers copied into this file)")
-    parser.add_argument("--shell", choices=("classic", "new"), default="classic",
-                        help="the classic window (N-00) or the new one (ShellWindow, N-13)")
+    parser.add_argument("--shell", choices=("classic", "new", "both"), default="classic",
+                        help="the classic window (N-00), the new one (ShellWindow, N-13), or"
+                             " both (OUT/classic and OUT/new, SIZES.md and index.html in OUT)")
     parser.add_argument("--compare", help="CLASSIC_OUT,NEW_OUT: write SIZES.md from two runs")
+    parser.add_argument("--index-later", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--db", help=argparse.SUPPRESS)
     parser.add_argument("--result", help=argparse.SUPPRESS)
@@ -1205,21 +1250,24 @@ def main(argv: list[str] | None = None) -> int:
                                                  encoding="utf-8")
         return 0
 
+    if args.shell == "both":
+        return run_both(args, argv or sys.argv[1:])
+
     import ui_fake_data
 
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     sizes = list(SIZES) if args.sizes == "all" else [SIZE_BY_ID[s] for s in args.sizes.split(",")]
     known = shell_pages(args.shell)   # checks the names before starting
-    if args.pages != "all":
+    if args.pages != "all" and args.shell != "both":
         unknown = [p for p in args.pages.split(",") if p not in known]
         if unknown:
             parser.error(f"unknown pages: {', '.join(unknown)} (known: {', '.join(known)})")
     platform = os.environ.get("QT_QPA_PLATFORM") or sys.platform
     scaling = args.scaling
     if scaling == "auto":
-        scaling = "qt" if sys.platform == "win32" and not os.environ.get("QT_QPA_PLATFORM") \
-            else "logical"
+        qpa = os.environ.get("QT_QPA_PLATFORM", "").split(":")[0]
+        scaling = "qt" if sys.platform == "win32" and qpa in ("", "windows") else "logical"
     groups: dict[float, list[Size]] = {}
     for size in sizes:
         groups.setdefault(size.scale if scaling == "qt" else 1.0, []).append(size)
@@ -1249,19 +1297,105 @@ def main(argv: list[str] | None = None) -> int:
     meta = {"generated": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
             "platform": results[0]["platform"] if results else platform, "scaling": scaling,
             "pages": len(known) if args.pages == "all" else len(args.pages.split(",")),
-            "shell": args.shell,
+            "shell": args.shell, "pairs": route_pairs() if args.shell == "new" else {},
             "themes": args.themes, "seconds": round(time.perf_counter() - started),
             "fake_data_end": end.isoformat(), "fake_data_hours": args.hours}
     summary, report = summarise(results, sizes, prototype, meta)
     summary += f"\nTotal run time: {meta['seconds']} s.\n"
-    (out / "SUMMARY.md").write_text(summary, encoding="utf-8")
     _save(out / "report.json", report)
+    if not args.index_later:
+        ui_index.build(out)
+        summary += ("\n## Checks (source of each one: offscreen, Windows real or manual)\n\n"
+                    + ui_index.checks_markdown(out)
+                    + "\nBrowse every capture: `index.html` (in the folder / the ZIP).\n")
+    (out / "SUMMARY.md").write_text(summary, encoding="utf-8")
     if not args.no_zip:
-        with zipfile.ZipFile(out / "ui_matrix.zip", "w", zipfile.ZIP_DEFLATED) as z:
-            for f in sorted(out.rglob("*")):
-                if f.is_file() and f.name != "ui_matrix.zip":
-                    z.write(f, f.relative_to(out))
+        write_zip(out)
     print(f"ui_matrix: {len(report['captures'])} captures in {meta['seconds']} s -> {out}")
+    return 0
+
+
+ZIP_NAME = "ui_matrix.zip"
+
+
+def write_zip(out: Path) -> Path:
+    """Every file of OUT (captures, JSON, SUMMARY.md, index.html) in OUT/ui_matrix.zip;
+    PNGs are stored as they are (already compressed)."""
+    path = out / ZIP_NAME
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+        for f in sorted(out.rglob("*")):
+            if f.is_file() and f.name != ZIP_NAME:
+                z.write(f, f.relative_to(out),
+                        zipfile.ZIP_STORED if f.suffix == ".png" else zipfile.ZIP_DEFLATED)
+    return path
+
+
+def route_pairs() -> dict[str, str]:
+    """Classic route -> the new route showing the same page (gui/nav.py
+    ROUTE_ALIASES; a classic route not listed there is a new route too)."""
+    from auction_forever.gui import nav
+
+    out = {}
+    for route in nav.CLASSIC_ROUTES:
+        new = nav.ROUTE_ALIASES.get(route, route).partition("#")[0]
+        if new in nav.NEW_ROUTES:
+            out[route] = new
+    return out
+
+
+def run_both(args, argv: list[str]) -> int:
+    """--shell both: the classic window in OUT/classic and the new one in
+    OUT/new (two runs of this tool, same options), then SIZES.md (compare),
+    index.html, SUMMARY.md and the ZIP in OUT."""
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    rest: list[str] = []
+    skip = False
+    for i, a in enumerate(argv):   # the same options, without --out / --shell / --no-zip
+        if skip:
+            skip = False
+            continue
+        if a in ("--out", "--shell", "--pages"):
+            skip = True
+            continue
+        if a.startswith(("--out=", "--shell=", "--pages=")) or a == "--no-zip":
+            continue
+        rest.append(a)
+    started = time.perf_counter()
+    for shell in ("classic", "new"):
+        pages = args.pages
+        if pages != "all":   # the pages of this window only (the two trees differ)
+            known = shell_pages(shell)
+            mine = [p for p in pages.split(",") if p in known]
+            if not mine:
+                print(f"ui_matrix: --shell both: no page of {pages} in the {shell} window",
+                      flush=True)
+                return 2
+            pages = ",".join(mine)
+        print(f"ui_matrix: --shell both: {shell} ({pages})", flush=True)
+        code = main(rest + ["--out", str(out / shell), "--shell", shell, "--no-zip",
+                            "--pages", pages, "--index-later"])
+        if code:
+            return code
+    reports = [json.loads((out / s / "report.json").read_text(encoding="utf-8"))
+               for s in ("classic", "new")]
+    prototype = read_prototype(Path(args.prototype)) if args.prototype else PROTOTYPE_V231
+    (out / "SIZES.md").write_text(compare(reports[0], reports[1], prototype), encoding="utf-8")
+    ui_index.build(out)
+    parts = ["# UI captures: classic and new window", "",
+             f"_{NOTE}_", "",
+             "Browse and compare every capture: `index.html` (in the folder / the ZIP);"
+             " classic vs new per size: `SIZES.md`.", "",
+             "## Checks (source of each one: offscreen, Windows real or manual)", "",
+             ui_index.checks_markdown(out)]
+    for shell in ("classic", "new"):
+        text = (out / shell / "SUMMARY.md").read_text(encoding="utf-8")
+        parts += ["", f"## {shell} window", "", text.split("\n## Per size", 1)[0]
+                  .split("## Key results", 1)[-1].strip()]
+    parts.append(f"\nTotal run time (both): {round(time.perf_counter() - started)} s.\n")
+    (out / "SUMMARY.md").write_text("\n".join(parts), encoding="utf-8")
+    if not args.no_zip:
+        write_zip(out)
     return 0
 
 

@@ -384,6 +384,8 @@ def game_flow(ingame: dict | None, ack_load_at: float | None, now: float) -> Flo
 
 def loaded_text(view: "SyncView") -> tuple[str, str]:
     """The "Loaded in game" row of App → game, from the same stage view as the chip."""
+    if view.stage == "preview":
+        return "game sync disabled in preview", MUTED
     if view.stage == "loaded":
         return view.short, OK
     if view.stage == "unknown":
@@ -395,6 +397,11 @@ def loaded_text(view: "SyncView") -> tuple[str, str]:
 
 def app_flow(model: "SyncModel", view: "SyncView") -> Flow:
     saved = model.saved_at
+    if view.stage == "preview":     # Data.lua is never written: nothing failed
+        loaded, tone = loaded_text(view)
+        return Flow("app", FLOW_TITLES["app"], (
+            Row("Data.lua", "never written in preview", MUTED),
+            Row("Loaded in game", loaded, tone)))
     if view.stage == "error":
         written = Row("Data.lua", "not written", BAD)
     elif view.stage in ("saved", "writing"):

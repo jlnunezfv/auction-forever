@@ -13,22 +13,32 @@ Data.lua again (the same request as any saved change of a list); "I typed
 /reload" only moves "/reload pending" to "loaded: unknown" (not evidence);
 "Open Sell queue" is always there: the queue is never hidden for lack of a
 receipt (D-06).
+
+Preview (PO decision of 23-12): Data.lua is never written, so the stage is
+the neutral "Preview · Game sync disabled" (no red, no Retry, nothing read
+or kept). For developers and demos, in preview only and with Show developer
+tools on (or AF_DEMO_SYNC_SCENARIOS=1), "Simulate" shows the stages with a
+fake model fed by fake events: labelled "Simulated", nothing read or written.
 """
 
 from __future__ import annotations
 
 import logging
+import os
 import time
+from typing import Callable
 
 import shiboken6
 from PySide6.QtCore import QObject, Qt, Signal
-from PySide6.QtWidgets import (QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton,
-                               QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QFrame, QGridLayout, QHBoxLayout, QLabel, QMenu, QPushButton,
+                               QToolButton, QVBoxLayout, QWidget)
 
-from .. import syncstatus
+from .. import preview, syncstatus
+from . import host
 from .page import Page
 from .ui.style import Themed, qss, tone
-from .ui.sync import ERROR, LOADED, PENDING, UNKNOWN, SyncChip, SyncModel
+from .ui.sync import (ERROR, LOADED, PENDING, SIMULATED, UNKNOWN, LoadReceipt, SyncChip,
+                      SyncModel)
 
 log = logging.getLogger(__name__)
 
@@ -39,6 +49,62 @@ RELOAD_TIP = ("Stops waiting for /reload: the stage becomes \"load not confirmed
 RETRY_TIP = "Write Data.lua again now (the same write as after any change of a list)."
 QUEUE_TIP = ("The sell queue is always shown. Without a receipt, check in AF-Sell that the"
              " queue shows what you expect, then post.")
+
+# -- simulated scenarios (preview only, developers and demos) ---------------------------
+DEMO_ENV = "AF_DEMO_SYNC_SCENARIOS"
+SIM_TIP = ("Developers and demos, preview only: show a simulated sync stage. A fake model fed"
+           " with fake events; nothing is read from or written to the game, the database or"
+           " the settings.")
+SIM_RETRY_TIP = "Simulated scenario: nothing is written."
+
+
+def _sim_saved(m: SyncModel, now: float) -> None:
+    m.mark_saved(3)
+
+
+def _sim_writing(m: SyncModel, now: float) -> None:
+    m.mark_saved(3)
+    m.start_write()
+
+
+def _sim_error(m: SyncModel, now: float) -> None:
+    m.mark_saved(2)
+    m.start_write()
+    m.write_failed("Simulated: the game holds the file.")
+
+
+def _sim_pending(m: SyncModel, now: float) -> None:
+    m.mark_saved(1)
+    m.written(m.start_write(), now - 120)
+
+
+def _sim_unknown(m: SyncModel, now: float) -> None:
+    _sim_pending(m, now)
+    m.ack_load_seen(now - 30)           # an addon load record: not a receipt (D-06)
+
+
+def _sim_loaded(m: SyncModel, now: float) -> None:
+    _sim_unknown(m, now)
+    m.receive_receipt(LoadReceipt(m.revision, now - 30))
+
+
+# name -> the fake events that bring a new model to it
+SIM_SCENARIOS: dict[str, Callable[[SyncModel, float], None]] = {
+    "Saved, not written": _sim_saved,
+    "Writing": _sim_writing,
+    "Error (write failed)": _sim_error,
+    "Pending /reload": _sim_pending,
+    "Loaded: unknown (no receipt)": _sim_unknown,
+    "Loaded (valid receipt)": _sim_loaded,
+}
+
+
+def simulation_available(prefs) -> bool:
+    """Simulated scenarios: only in preview, and only with Show developer tools on
+    or the demo variable set."""
+    if not preview.active():
+        return False
+    return bool(prefs[host.DEV_TOOLS_PREF]) or os.environ.get(DEMO_ENV) == "1"
 
 
 class SyncTracker(QObject):
@@ -61,6 +127,11 @@ class SyncTracker(QObject):
         super().__init__(parent)
         self.shared = shared
         self.clock = clock
+        # Preview: Data.lua is never written, nothing is read or kept (the stage shown
+        # is "Preview · Game sync disabled"); a simulated scenario replaces the model.
+        self.preview = preview.active()
+        self.simulation = ""
+        self._sim_model: SyncModel | None = None
         timeout = syncstatus.pending_timeout_s(shared.prefs[syncstatus.RELOAD_PREF])
         stored = shared.prefs[PREF]
         stored = stored if isinstance(stored, dict) else {}
@@ -90,7 +161,36 @@ class SyncTracker(QObject):
 
     @property
     def model(self) -> SyncModel:
+        if self._sim_model is not None:
+            return self._sim_model
         return self.observer.model
+
+    def apply_mode(self, chip: SyncChip) -> None:
+        """Show preview and the simulated scenario on a chip (refreshed by the caller)."""
+        chip.set_mode(self.preview, self.simulation)
+
+    # -- simulated scenarios ----------------------------------------------------------
+    def simulate(self, name: str) -> bool:
+        """Show the scenario ``name`` (SIM_SCENARIOS) with a fake model: only in
+        preview with the developer tools or the demo variable. Nothing is read or
+        written. False when not available."""
+        if not self.preview or not simulation_available(self.shared.prefs):
+            log.warning("sync: simulated scenarios are only available in preview")
+            return False
+        events = SIM_SCENARIOS[name]
+        now = self.clock()
+        model = SyncModel(self.observer.timeout_s, lambda: now)
+        events(model, now)
+        self._sim_model, self.simulation = model, name
+        self.changed.emit()
+        return True
+
+    def stop_simulation(self, emit: bool = True) -> None:
+        if self._sim_model is None:
+            return
+        self._sim_model, self.simulation = None, ""
+        if emit:
+            self.changed.emit()
 
     @property
     def busy(self) -> bool:
@@ -98,14 +198,17 @@ class SyncTracker(QObject):
         return self._busy
 
     def _state(self) -> dict:
-        m = self.model
+        m = self.observer.model      # the real one (never a simulated model)
         return {**m.to_dict(), IDENTITY: {"generation": m.revision,
                                           "written_at": self.observer.record_at,
                                           "data_id": self.data_id}}
 
     def _save(self) -> bool:
         """Keep the model in prefs.json when it changed since it was last kept
-        (also a change made by showing it: the time limit). True if it changed."""
+        (also a change made by showing it: the time limit). True if it changed.
+        Never in preview (a simulated scenario included)."""
+        if self.preview or self._sim_model is not None:
+            return False
         state = self._state()
         if state == self._saved:
             return False
@@ -124,7 +227,10 @@ class SyncTracker(QObject):
     def poll(self, full: bool = False) -> bool:
         """Read now, on this thread (the window's first read; tests), and move
         the model. Never raises; a database that cannot be read in
-        syncstatus.BUSY_TIMEOUT_S leaves the stage as it was."""
+        syncstatus.BUSY_TIMEOUT_S leaves the stage as it was. Nothing is read in
+        preview (Data.lua is never written there)."""
+        if self.preview:
+            return False
         try:
             reading = syncstatus.read(*self._request(full))
         except Exception:   # the status must never break the window
@@ -135,6 +241,8 @@ class SyncTracker(QObject):
     def poll_async(self, full: bool = False) -> bool:
         """Read in a thread, move the model here when the read ends. False when a
         poll is already running (this one then runs after it, once)."""
+        if self.preview:
+            return False
         if self._busy:
             self._again = bool(self._again) or full
             return False
@@ -206,8 +314,10 @@ class SyncTracker(QObject):
 
     def user_typed_reload(self) -> None:
         """"I typed /reload": pending -> loaded: unknown (not load evidence)."""
-        self.model.user_typed_reload()
-        if self._save():
+        model = self.model
+        before = model.to_dict()
+        model.user_typed_reload()
+        if self._save() or (self._sim_model is not None and model.to_dict() != before):
             self.changed.emit()
 
 
@@ -315,6 +425,20 @@ class StatusPage(Page):
         refresh = QPushButton("Refresh")
         refresh.setToolTip("Read the status again")
         refresh.clicked.connect(self.refresh)
+        # Developers and demos, preview only: the simulated scenarios.
+        self.sim_button = QToolButton(text="Simulate \u25be")
+        self.sim_button.setObjectName("StatusSimulate")
+        self.sim_button.setToolTip(SIM_TIP)
+        self.sim_button.setPopupMode(QToolButton.InstantPopup)
+        self.sim_menu = QMenu(self.sim_button)
+        for name in SIM_SCENARIOS:
+            self.sim_menu.addAction(f"{SIMULATED}: {name}",
+                                    lambda n=name: self.tracker.simulate(n))
+        self.sim_menu.addSeparator()
+        self.sim_stop = self.sim_menu.addAction("Stop simulation",
+                                                self.tracker.stop_simulation)
+        self.sim_button.setMenu(self.sim_menu)
+        self.head_right.addWidget(self.sim_button)
         self.head_right.addWidget(refresh)
         # The sync stage: chip, what it means, the next safe action, its buttons.
         self.sync_box = QFrame(objectName="StatusSync")
@@ -329,6 +453,9 @@ class StatusPage(Page):
         self.sync_text.setWordWrap(True)
         self.next_action = QLabel("", objectName="StatusNextAction")
         self.next_action.setWordWrap(True)
+        self.sim_note = QLabel("", objectName="StatusSimulated")
+        self.sim_note.setWordWrap(True)
+        texts.addWidget(self.sim_note)
         texts.addWidget(self.sync_text)
         texts.addWidget(self.next_action)
         box.addLayout(texts, 1)
@@ -389,6 +516,8 @@ class StatusPage(Page):
         self._go("sell/queue")
 
     def retry(self) -> None:
+        if self.tracker.preview or self.tracker.simulation:
+            return     # nothing is written in preview, nor for a simulated scenario
         sync = getattr(self.shared, "sync", None)
         if sync is not None:
             sync.request()
@@ -397,18 +526,32 @@ class StatusPage(Page):
     # -- showing ----------------------------------------------------------------------
     def show_sync(self) -> None:
         """The App → game part, from the tracker's model (no database read)."""
-        model = self.tracker.model
+        tracker = self.tracker
+        available = tracker.preview and simulation_available(self.shared.prefs)
+        if tracker.simulation and not available:
+            tracker.stop_simulation(emit=False)    # the developer tools were turned off
+        self.sim_button.setVisible(available)
+        self.sim_stop.setEnabled(bool(tracker.simulation))
+        model = tracker.model
+        tracker.apply_mode(self.chip)
         if self.chip.model is not model:
             self.chip.set_model(model)
         else:
             self.chip.refresh()
         view = self.chip.view()
+        self.sim_note.setVisible(bool(tracker.simulation))
+        self.sim_note.setText(f"<b>{SIMULATED} scenario: {tracker.simulation}</b>. Not real:"
+                              " nothing is read from or written to the game, the database or"
+                              " the settings." if tracker.simulation else "")
         self.sync_text.setText(view.text)
         self.sync_text.setToolTip(view.tooltip)
         self.next_action.setText(f"Next safe action: <b>{view.next_action}</b>"
                                  if view.next_action else "")
         self.reload_button.setVisible(view.stage == PENDING)
         self.retry_button.setVisible(view.stage == ERROR)
+        # a simulated error shows the button, but it cannot write anything
+        self.retry_button.setEnabled(not tracker.simulation)
+        self.retry_button.setToolTip(SIM_RETRY_TIP if tracker.simulation else RETRY_TIP)
         self.cards["app"].set_rows(syncstatus.app_flow(model, view).rows)
 
     def refresh(self) -> None:
