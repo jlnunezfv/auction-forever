@@ -341,7 +341,8 @@ def test_wide_pages_wrap_their_rows_instead_of_scrolling_sideways(qapp, tmp_path
             page = w.current_page()
             for text in page.findChildren(QTextEdit):   # as tools/ui_matrix.py
                 text.document().idealWidth()            # its layout finished
-            QApplication.processEvents()
+            for _ in range(2):
+                QApplication.processEvents()
             scroll = w.stack.scroll_of(page)
             assert page.minimumSizeHint().width() <= scroll.viewport().width(), (size, route)
             assert scroll.horizontalScrollBar().maximum() == 0, (size, route)
