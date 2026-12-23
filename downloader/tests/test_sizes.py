@@ -320,6 +320,7 @@ def sideways(page) -> list[tuple[str, int]]:
     return [(type(a).__name__, a.horizontalScrollBar().maximum())
             for a in page.findChildren(QAbstractScrollArea)
             if a.isVisible() and not isinstance(a, QAbstractItemView)
+            and a.horizontalScrollBarPolicy() != Qt.ScrollBarPolicy.ScrollBarAlwaysOff
             and a.horizontalScrollBar().maximum() > 0]
 
 
