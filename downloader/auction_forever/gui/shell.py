@@ -65,7 +65,7 @@ from .. import __version__
 from . import d04, fit, host, nav
 from . import shortcuts as sc
 from .main_window import MainWindow
-from .page_status import StatusPage, SyncTracker, TopSyncChip
+from .page_status import StatusPage, SyncTracker, TopSyncChip, simulation_available
 from .syncbuttons import SyncButton
 from .ui.style import Themed, qss
 
@@ -1105,7 +1105,11 @@ class ShellWindow(MainWindow):
     # -- N-12: the sync stage ---------------------------------------------------------
     def _sync_changed(self) -> None:
         """The model moved (or was replaced): the top bar and Data › Status."""
-        model = self.sync_tracker.model
+        tracker = self.sync_tracker
+        if tracker.simulation and not simulation_available(self.shared.prefs):
+            tracker.stop_simulation(emit=False)    # the developer tools were turned off
+        model = tracker.model
+        tracker.apply_mode(self.signal_sync)
         if self.signal_sync.model is not model:
             self.signal_sync.set_model(model)
         else:
@@ -1159,6 +1163,7 @@ class ShellWindow(MainWindow):
         self.shared.prefs[host.DEV_TOOLS_PREF] = on
         self._fill_sidebar_texts()
         self._fit_sidebar_height()
+        self._sync_changed()     # Data › Status: the simulated scenarios (preview only)
         if not on and self.route is not None and not nav.shown(self.route, False):
             self.history = [r for r in self.history if r == "item" or nav.shown(r, False)]
             self.forward_history = [r for r in self.forward_history

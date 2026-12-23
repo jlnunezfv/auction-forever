@@ -1322,3 +1322,132 @@ def test_every_inventory_family_is_tested_here():
         for name in tests:
             assert name in globals(), f"{family}: {name} does not exist"
     assert families and families <= tested | families
+
+
+# -- UX N-12, PO decision of 23-12: the sync stage in preview -----------------------
+@pytest.fixture
+def shell(on, qapp, monkeypatch):
+    """The new window (UX N-10 shell) in preview, as app.start_preview makes it."""
+    from auction_forever.config import Config
+    from auction_forever.gui import preview_ui
+    from auction_forever.gui.core import Shared
+    from auction_forever.gui.shell import ShellWindow
+    from auction_forever.prefs import Prefs
+    monkeypatch.delenv("AF_DEMO_SYNC_SCENARIOS", raising=False)
+    db_path = make_api(on.copy)
+    shared = Shared(db_path, Prefs(on.copy / "prefs.json"))
+    cfg = Config(client_id="id", client_secret="secret")
+    shared.actions.update({"config": lambda: cfg, "save_config": lambda c: "",
+                           "interval": lambda: 15, "progress": lambda: None})
+    preview_ui.wrap_actions(shared.actions, lambda _t: None)
+    preview_ui.guard_dialogs()
+    w = ShellWindow(shared)
+    preview_ui.apply(w)
+    qapp.processEvents()
+    w.go("data/status")
+    qapp.processEvents()
+    yield w
+    w.close()
+    shared.heartbeat.stop()
+    w.deleteLater()
+    qapp.processEvents()
+
+
+def _shown_texts(w) -> list[str]:
+    from PySide6.QtWidgets import QAbstractButton, QLabel
+    return [x.text() for x in w.findChildren(QLabel) + w.findChildren(QAbstractButton)
+            if x.isVisibleTo(w)]
+
+
+def test_n12_preview_shows_game_sync_disabled_not_a_failure(shell, qapp):
+    """Preview never writes Data.lua: the top bar and Data › Status say so, in a
+    neutral tone, with no Retry and no "Data.lua not written"."""
+    from auction_forever.gui.ui import sync as S
+    page = shell.pages["status"]
+    tracker = shell.sync_tracker
+    assert tracker.preview
+    shell.shared.sync.request()           # a list change: Data.lua is not written
+    for _ in range(20):
+        qapp.processEvents()
+        time.sleep(0.01)
+    tracker.poll(full=True)
+    shell._sync_changed()
+    for chip in (shell.signal_sync, page.chip):
+        assert S.PREVIEW_SHORT in chip.text()
+        assert chip.property("tone") == "off" and chip.property("stage") == S.PREVIEW
+        assert "game sync is disabled" in chip.toolTip()
+    assert S.PREVIEW_SHORT == "Preview \u00b7 Game sync disabled"
+    assert not page.retry_button.isVisibleTo(shell)
+    assert not page.reload_button.isVisibleTo(shell)
+    assert page.next_action.text() == ""
+    texts = _shown_texts(shell)
+    assert not [t for t in texts if "not written" in t.lower() and "never" not in t.lower()]
+    assert not [t for t in texts if "Retry" in t or "Recover" in t]
+    assert page.cards["app"].values["Data.lua"].text() == "never written in preview"
+    assert page.cards["app"].values["Loaded in game"].property("tone") == "muted"
+    # no simulation without the developer tools or the demo variable
+    assert not page.sim_button.isVisibleTo(shell)
+    assert tracker.simulate("Error (write failed)") is False and not tracker.simulation
+
+
+@pytest.mark.parametrize("how", ["env", "dev_tools"])
+def test_n12_simulated_scenarios_in_preview_write_nothing(shell, on, qapp, monkeypatch, how):
+    """The simulated sync scenarios (PO 23-12): every stage can be seen, labelled
+    "Simulated", and showing them writes no file and no database."""
+    from auction_forever.gui import page_status
+    from auction_forever.gui.ui import sync as S
+    page = shell.pages["status"]
+    tracker = shell.sync_tracker
+    if how == "env":
+        monkeypatch.setenv(page_status.DEMO_ENV, "1")
+    else:
+        shell.set_dev_tools(True)
+    page.show_sync()
+    assert page.sim_button.isVisibleTo(shell)
+    requests: list = []
+    monkeypatch.setattr(shell.shared.sync, "request", lambda *a: requests.append(a))
+    qapp.processEvents()
+    before = tree_state(on.copy)
+    prefs_before = dict(shell.shared.prefs.values)
+    actions = {a.text(): a for a in page.sim_menu.actions() if a.text()}
+    expected = {"Saved, not written": S.SAVED, "Writing": S.WRITING,
+                "Error (write failed)": S.ERROR, "Pending /reload": S.PENDING,
+                "Loaded: unknown (no receipt)": S.UNKNOWN,
+                "Loaded (valid receipt)": S.LOADED}
+    assert set(expected) == set(page_status.SIM_SCENARIOS)
+    for name, stage in expected.items():
+        actions[f"Simulated: {name}"].trigger()
+        qapp.processEvents()
+        assert tracker.simulation == name
+        for chip in (shell.signal_sync, page.chip):
+            assert chip.model is tracker.model and chip.property("stage") == stage
+            assert "Simulated \u00b7 " in chip.text() and "Simulated scenario" in chip.toolTip()
+        assert page.sim_note.isVisibleTo(shell) and name in page.sim_note.text()
+        assert page.sync_text.text().startswith("Simulated: ")
+        if stage == S.ERROR:
+            assert page.retry_button.isVisibleTo(shell) and not page.retry_button.isEnabled()
+            page.retry()
+            assert shell.signal_sync.property("tone") == "error"
+        if stage == S.PENDING:
+            page.reload_button.click()
+            qapp.processEvents()
+            assert page.chip.property("stage") == S.UNKNOWN
+            assert page.chip.property("tone") == "unconfirmed"
+        if stage == S.UNKNOWN:
+            assert page.chip.property("tone") == "unconfirmed" and not tracker.model.confirmed
+        if stage == S.LOADED:
+            assert tracker.model.confirmed and page.chip.property("tone") == "ok"
+            assert "Loaded \u2713 (receipt" in page.chip.text()
+    assert requests == []
+    assert tree_state(on.copy) == before          # no file and no database written
+    assert dict(shell.shared.prefs.values) == prefs_before
+    assert shell.sync_tracker.observer.model is not tracker.model
+    # stopping (or losing the developer tools / the variable) shows preview again
+    if how == "env":
+        actions["Stop simulation"].trigger()
+    else:
+        shell.set_dev_tools(False)
+    qapp.processEvents()
+    assert not tracker.simulation
+    assert S.PREVIEW_SHORT in shell.signal_sync.text() and S.PREVIEW_SHORT in page.chip.text()
+    assert not page.sim_note.isVisibleTo(shell)
