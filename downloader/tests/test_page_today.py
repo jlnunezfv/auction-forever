@@ -406,3 +406,26 @@ def test_classic_today_elements_have_an_equivalent(window, monkeypatch):
     assert menu == ["Queue (Price Broker, live price)", "Details", "Open the item sheet",
                     "Sell (posting assistant)"]
     assert page.table.view.horizontalHeader().contextMenuPolicy() == Qt.CustomContextMenu
+
+
+def test_kpis_go_under_sell_opportunities_in_a_low_window(window, monkeypatch):
+    """Below KPI_BELOW_SELL px of window height the figures follow Sell
+    opportunities (the first Queue stays in view); above, they are under the
+    header. The figures themselves do not change."""
+    page = today(window, monkeypatch)
+
+    def where() -> str:
+        box = page.cards_box
+        items = [box.itemAt(i).widget() for i in range(box.count())]
+        if page.kpi_box in items:
+            before = items[items.index(page.kpi_box) - 1]
+            return next(k for k, card in page.cards.items() if card is before)
+        return "header" if page.kpi_slot.indexOf(page.kpi_box) >= 0 else "?"
+
+    for height, expected in ((page_today.KPI_BELOW_SELL - 40, "sell"),
+                             (page_today.KPI_BELOW_SELL + 200, "header")):
+        window.resize(1000, height)
+        settled(window)
+        page.place_cards()
+        assert where() == expected, height
+        assert page.kpis.isVisibleTo(window)

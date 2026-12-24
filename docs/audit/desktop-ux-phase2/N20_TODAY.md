@@ -114,35 +114,41 @@ not touch `app.py`. #186 needs that fix when it meets the phase 1 line.
 "recent" of the prototype (two auctions to fix, the stage "written, load not
 confirmed"). Logical px to scroll the page; 0 = visible at once. "What moved"
 open is the first start of the new window (the prototype had no such card);
-closed is after "Got it".
+closed is after "Got it". The window carries the app's style sheet (dark
+theme, its font sizes and paddings, as shipped): table text 13 px.
 
 | Size (available) | Prototype v2.3.1: first Queue | N-20 first Queue, closed | N-20 first Queue, open | Sell rows visible at once (closed / open) | Priority actions card (closed / open) | Top risk · sync | Overflow window · page · table | P1 visible |
 |---|---|---|---|---|---|---|---|---|
-| 1280x720@100 | 0 | 0 | 0 | 5 / 5 | 0 / 20 | 0 · 0 | 0 · 0 · 0 | yes |
-| 1280x720@125 | 0 | 0 | 0 | 3 / 2 | 0 / 122 | 0 · 0 | 0 · 0 · 0 | yes |
-| 1280x720@150 | 100 | **0** | 61 | 3 / 0 | 76 / 225 | 0 · 0 | 0 · 0 · 0 | yes |
-| 1366x768@100 | 0 | 0 | 0 | 5 / 5 | 0 / 0 | 0 · 0 | 0 · 0 · 0 | yes |
-| 1366x768@125 | 0 | 0 | 0 | 5 / 4 | 0 / 126 | 0 · 0 | 0 · 0 · 0 | yes |
-| 1366x768@150 | 68 | **0** | 29 | 3 / 0 | 44 / 193 | 0 · 0 | 0 · 0 · 0 | yes |
+| 1280x720@100 | 0 | 0 | 0 | 5 / 5 | 0 / 67 | 0 · 0 | 0 · 0 · 0 | yes |
+| 1280x720@125 | 0 | 0 | 0 | 3 / 3 | 21 / 177 | 0 · 0 | 0 · 0 · 0 | yes |
+| 1280x720@150 | 100 | **0** | 40 | 3 / 0 | 117 / 289 | 0 · 0 | 0 · 0 · 0 | yes |
+| 1366x768@100 | 0 | 0 | 0 | 5 / 5 | 0 / 19 | 0 · 0 | 0 · 0 · 0 | yes |
+| 1366x768@125 | 0 | 0 | 0 | 5 / 3 | 17 / 173 | 0 · 0 | 0 · 0 · 0 | yes |
+| 1366x768@150 | 68 | **0** | 0 | 3 / 1 | 85 / 241 | 0 · 0 | 0 · 0 · 0 | yes |
 | 1920x1080@100 | 0 | 0 | 0 | 8 / 8 | 0 / 0 | 0 · 0 | 0 · 0 · 0 | yes |
-| 1920x1080@125 | 0 | 0 | 0 | 8 / 5 | 0 / 0 | 0 · 0 | 0 · 0 · 0 | yes |
-| 1920x1080@150 | 0 | 0 | 0 | 5 / 5 | 0 / 20 | 0 · 0 | 0 · 0 · 0 | yes |
+| 1920x1080@125 | 0 | 0 | 0 | 8 / 3 | 0 / 0 | 0 · 0 | 0 · 0 · 0 | yes |
+| 1920x1080@150 | 0 | 0 | 0 | 5 / 5 | 0 / 67 | 0 · 0 | 0 · 0 · 0 | yes |
 
 - **First sell opportunity / first Queue**: 0 px at all 9 sizes with What moved
   closed (prototype: 7 of 9 at 0, at most 100 px). With What moved open (its
-  card takes ≈ 150 px) 61 px at 853×432 and 29 px at 911×464, still below the
+  card takes ≈ 150 px) 40 px at 853×432 and 0 at 911×464, below the
   prototype's 100 and 68.
 - **First priority action**: its verb and button are the header's "Next safe
   action" at 0 px at every size (tested: the strip's action is the first
   priority action). The Priority actions card itself is under Sell
-  opportunities below 1440 px, as approved (44–76 px with What moved closed).
+  opportunities below 1440 px, as approved (17–117 px with What moved closed).
+- **Low windows (below 500 px of window height: 1280×720 at 125 / 150 %,
+  1366×768 at 150 %)**: the two KPI figures and their breakdown move from under
+  the header to under Sell opportunities (`KPI_BELOW_SELL`), so that the sell
+  table is the first thing under the header. Same figures, same D-04 texts.
 - **Main economic risk** and **sync stage**: 0 px at every size, the chip never
   cut; the top bar's chip too.
 - **Inner table**: no sideways scroll, every P1 column at its full width, the
-  font of the table is the application's (not reduced, ≥ 10 px).
+  font of the table not smaller than the page's or the application's (≥ 10 px).
 - **Before (phase 1, the classic Today hosted, same data and sizes)**: the
   action table scrolled sideways at 1024×528, 853×432 and 911×464; at 853×432
-  with What moved open no row was visible (105 px down), with it closed 2 rows.
+  with What moved open no row was visible (105 px down), with it closed 2 rows
+  (measured without the style sheet; with it the classic table is taller still).
 
 Regressions, explained:
 
@@ -150,12 +156,13 @@ Regressions, explained:
   table's 9 at 1280×672): the table shows 3/5/8 rows by window height and
   scrolls inside, so that the cards below (Priority actions, Risks) are within
   reach in low windows. "N rows · scroll the table for the rest" says so.
-- **With What moved open** at 853×432 / 911×464 the first Queue needs 61 / 29 px:
-  the card is shown until "Got it" (N-11), and it is not part of the prototype.
+- **With What moved open** at 853×432 the first Queue needs 40 px: the card is
+  shown until "Got it" (N-11), and it is not part of the prototype.
+- **The KPI figures are lower in low windows** (under Sell opportunities): the
+  price of the first Queue at 0 px there.
 - **The header's next action and top risk wrap onto a second line** instead of
   being cut with "…" (tools/ui_matrix.py counts a cut label as truncated): the
-  whole text is always readable, at the cost of ≈ 7 px at the three sizes where
-  it wraps.
+  whole text is always readable, at the cost of one text line where it wraps.
 
 ## Clicks from Today for the daily operations
 
@@ -169,11 +176,11 @@ Regressions, explained:
 
 ## Tests
 
-- `tests/test_page_today.py` (19): rules (split, order, postponed posts, D-06
+- `tests/test_page_today.py` (20): rules (split, order, postponed posts, D-06
   verb, risks), the page (classic rows row by row, same sync text in four places,
   D-04, error order, Queue with the row's market, Review sell list = classic
   plan, region stamp at click time and after Confirm, loader region, detail and
-  Esc, columns and Analyst, the classic Today's elements and their equivalent).
+  Esc, columns and Analyst, the KPIs under Sell in a low window, the classic Today's elements and their equivalent).
 - `tests/test_ux_regression.py` (2): the 9 sizes with What moved open and closed
   (three overflows, P1, font, the measurements above, compared with the
   prototype) and the clicks.

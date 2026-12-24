@@ -107,6 +107,10 @@ CARD_TITLES = {"actions": "Priority actions", "risks": "Risks you can act on",
 # (the first priority action, PO 24-12).
 SELL_ROWS = ((500, 3), (700, 5))
 SELL_ROWS_MAX = 8
+# below this window height the KPI figures go under Sell opportunities, so that
+# the first Queue stays in view in a low window (1280x720 at 125 / 150 %,
+# 1366x768 at 150 %) also while the "What moved" card is open
+KPI_BELOW_SELL = 500
 STRIP_ONE_LINE = 1000       # px of page width from which the header strip is one line
 DETAIL_BESIDE = 1100        # px of card width from which the detail goes beside the table
 MANUAL_RECONFIRM_S = 14 * 86400
@@ -533,12 +537,23 @@ class TodayPage(Page):
         self.later.setToolTip(d04.WARNING)
         side.addWidget(self.later)
         kpi_row.addLayout(side, 1)
-        self.layout_.addLayout(kpi_row)
         self.breakdown = QLabel("", objectName="TodayBreakdown")
         self.breakdown.setWordWrap(True)
         self.breakdown.setTextFormat(Qt.RichText)
         self.breakdown.hide()
-        self.add(self.breakdown)
+        # the figures and their breakdown move together: under the header, or
+        # under Sell opportunities in a low window (KPI_BELOW_SELL)
+        self.kpi_box = QWidget(objectName="TodayKpis")
+        box = QVBoxLayout(self.kpi_box)
+        box.setContentsMargins(0, 0, 0, 0)
+        box.setSpacing(6)
+        box.addLayout(kpi_row)
+        box.addWidget(self.breakdown)
+        self.kpi_slot = QVBoxLayout()
+        self.kpi_slot.setContentsMargins(0, 0, 0, 0)
+        self.kpi_slot.addWidget(self.kpi_box)
+        self.layout_.addLayout(self.kpi_slot)
+        self.kpis_low: bool | None = None
         # the cards
         self.cards = {k: TodayCard(k) for k in CARDS}
         self.cards_box = QVBoxLayout()
@@ -682,13 +697,20 @@ class TodayPage(Page):
                   "risks": len(self.risk_list), "sell": len(self.rows["sell"])}
         for i, key in enumerate(order, 1):
             self.cards[key].set_title(i, counts.get(key))
-        if order == self.order:
+        low = self.window_height() < KPI_BELOW_SELL
+        if order == self.order and low == self.kpis_low:
             return
-        self.order = order
+        self.order, self.kpis_low = order, low
         for card in self.cards.values():
             self.cards_box.removeWidget(card)
+        self.cards_box.removeWidget(self.kpi_box)
+        self.kpi_slot.removeWidget(self.kpi_box)
         for key in order:
             self.cards_box.addWidget(self.cards[key])
+            if low and key == "sell":
+                self.cards_box.addWidget(self.kpi_box)
+        if not low:
+            self.kpi_slot.addWidget(self.kpi_box)
         # reading order = tab order
         prev: QWidget | None = None
         for key in order:
@@ -722,10 +744,13 @@ class TodayPage(Page):
         self.breakdown.setVisible(shown)
         self.breakdown_button.setText("Breakdown \u25be" if shown else "Breakdown \u25b8")
 
+    def window_height(self) -> int:
+        w = self.window()
+        return w.height() if w is not None and w is not self else self.height()
+
     def rows_shown(self) -> int:
         """How many Sell rows show before the table scrolls inside."""
-        w = self.window()
-        height = w.height() if w is not None and w is not self else self.height()
+        height = self.window_height()
         return next((n for below, n in SELL_ROWS if height < below), SELL_ROWS_MAX)
 
     def _table_height(self) -> int:
