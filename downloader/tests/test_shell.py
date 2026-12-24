@@ -541,6 +541,8 @@ def test_the_switch_warns_about_unsaved_settings(qapp, tmp_path, monkeypatch, cl
     w = build(tmp_path, cls)
     try:
         assert "not saved yet are lost" in host.SWITCH_TIP[target]
+        assert host.switch_tip(target) == host.SWITCH_TIP[target]   # off preview
+        assert "not saved yet are lost" in host.SWITCH_TIP_PREVIEW[target]
         settings = w.pages["settings"]
         w.go("settings")
         settled(w)
@@ -1211,7 +1213,7 @@ def test_preview_stays_on_across_the_switch(tmp_path, monkeypatch):
             ["-m", "auction_forever", "--preview", str(copy)]
         QApplication.instance() or QApplication([])
         from auction_forever.gui import preview_ui
-        from PySide6.QtWidgets import QLabel
+        from PySide6.QtWidgets import QAbstractButton, QLabel
         w = build(copy / "data", ShellWindow)
         try:
             preview_ui.apply(w)
@@ -1221,6 +1223,13 @@ def test_preview_stays_on_across_the_switch(tmp_path, monkeypatch):
             for name in preview_ui.DISABLED_TILES:
                 assert not getattr(w, name).isEnabled()
             assert w.shell_switch.isEnabled()          # the switch works in preview
+            # delta review 24-12, P2-2: no "list changes ... are sent first" in preview
+            for target in host.SHELLS:
+                assert "sent first" not in host.switch_tip(target)
+                assert "Nothing is sent to the addon in preview" in host.switch_tip(target)
+            tips = [b.toolTip() for b in w.findChildren(QAbstractButton)]
+            assert host.switch_tip(host.CLASSIC) in tips
+            assert not [t for t in tips if "sent first" in t]
             assert w.shared.quit_check(w) is True      # nothing exported in preview
         finally:
             dispose(w)
