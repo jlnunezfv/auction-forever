@@ -12,7 +12,10 @@ Evidence rules (D-06, 22-12), enforced here and unit-tested:
   "written, /reload pending" to "loaded: unknown"; they are NOT load evidence;
 * an in-game import with an addon load record newer than the write
   (ack-load) also moves pending -> unknown, and is not evidence of WHICH
-  revision was loaded either;
+  revision was loaded either. "Newer" is strictly later: the record of a
+  write and an addon load record both have whole seconds, and two exports
+  can be written within one second (with the same generatedAt), so a load
+  record of the same second as the write may be of the file before it;
 * the state (revision, stage, times, receipt) is serialisable, so it
   survives closing and opening the app;
 * there is no "Checked in game" option (D-06);
@@ -25,10 +28,19 @@ Evidence rules (D-06, 22-12), enforced here and unit-tested:
   subtracts only its own changes; the stage stays "Writing" while any write
   is still running, and a receipt confirms only when no write is in flight,
   no change is unwritten, and it is for the newest written revision;
+* the time limit counts with the window's monotonic clock too, so a wall
+  clock set back does not keep "/reload pending" beyond the limit; an
+  addon load record dated later than now (a clock that was ahead) is not
+  taken;
 * a restored state that does not hold together (timestamps that are not
   finite or out of range, a receipt older than the write, a revision too
   close to ``MAX_REVISION`` to write again) is downgraded or reset, never
   shown green, and showing it never raises.
+
+In preview (preview.py) Data.lua is never written: the chip shows the neutral
+``preview_view()`` ("Preview · Game sync disabled"), not a failure; a
+simulated scenario (Data › Status, developers and demos only) is shown with
+"Simulated" in front of every text (``SyncChip.set_mode``).
 """
 
 from __future__ import annotations
@@ -50,6 +62,11 @@ ERROR = "error"
 UNKNOWN = "unknown"        # loaded: unknown (written, probably reloaded, no receipt)
 LOADED = "loaded"          # loaded (receipt for the exported revision)
 STAGES = (SAVED, WRITING, PENDING, ERROR, UNKNOWN, LOADED)
+# Not a stage of the model: what the chip shows in preview, where Data.lua is never
+# written (nothing failed, there is nothing to sync).
+PREVIEW = "preview"
+PREVIEW_SHORT = "Preview \u00b7 Game sync disabled"
+SIMULATED = "Simulated"
 
 # Why pending became unknown: none of them is evidence of the load.
 REASON_TIMEOUT = "timeout"
@@ -66,6 +83,11 @@ MAX_REVISION = 2**31 - 1
 # A restored revision above this is damage too: the model must still be able to
 # write many more revisions after it (otherwise it would stay "Writing" for good).
 MAX_RESTORED_REVISION = MAX_REVISION // 2
+
+# A wall clock this far ahead of now is a clock that was wrong, not a record.
+CLOCK_SLACK_S = 60.0
+# The window's own clock for the time limit (never set back); tests replace it.
+monotonic: Callable[[], float] = time.monotonic
 
 log = logging.getLogger(__name__)
 
@@ -162,16 +184,23 @@ class SyncModel:
         self._saved_seq = 0
         self._written_seq = 0
         self._in_flight: dict[int, int] = {}
+        self._before_write = SAVED     # the stage when the first write in flight began
         self.saved_at: float | None = None
         self.written_at: float | None = None
         self.error = ""
         self.unknown_reason: str | None = None
         self.receipt: LoadReceipt | None = None
+        # the changes not written are only new statistics (no change of the user's)
+        self.prices_only = False
+        # monotonic() when the time limit of the current write started counting
+        self._pending_mono: float | None = None
 
     # -- events ------------------------------------------------------------------
-    def mark_saved(self, changes: int = 1) -> None:
-        """Changes saved in the app; Data.lua is written next."""
+    def mark_saved(self, changes: int = 1, prices_only: bool = False) -> None:
+        """Changes saved in the app; Data.lua is written next. ``prices_only``:
+        what waits is only new statistics (the user saved nothing)."""
         n = max(0, int(changes))
+        self.prices_only = bool(prices_only) and (self.prices_only or not self.changes)
         self.changes += n
         self._saved_seq += n
         self.saved_at = self.clock()
@@ -192,6 +221,8 @@ class SyncModel:
             revision = max([self.revision, *self._in_flight]) + 1
         elif isinstance(revision, bool) or not isinstance(revision, int):
             raise TypeError(f"export revision must be an int, not {revision!r}")
+        if not self._in_flight:
+            self._before_write = self.stage
         self._in_flight[revision] = self._saved_seq
         self.stage = WRITING
         self.error = ""
@@ -206,8 +237,10 @@ class SyncModel:
         self.stage = ERROR
         self.error = str(message)
 
-    def written(self, revision: int) -> bool:
-        """Data.lua of ``revision`` is written. A new export resets the confirmation.
+    def written(self, revision: int, at: float | None = None) -> bool:
+        """Data.lua of ``revision`` is written (at ``at``, epoch seconds, when the
+        record of the write says when; never later than now). A new export resets the
+        confirmation.
 
         Returns False for a revision that is not newer than the last one: a late,
         older export finishing after a newer one is ignored (it only stops being in
@@ -232,10 +265,15 @@ class SyncModel:
                 self.stage = PENDING if self.revision > 0 and not self.changes else SAVED
             return False
         self.revision = revision
-        self.written_at = self.clock()
+        now = self.clock()
+        self.written_at = (min(float(at), now) if at is not None and _valid_time(at)
+                           else now)
+        self._pending_mono = monotonic()
         if covers > self._written_seq:
             self.changes = max(0, self.changes - (covers - self._written_seq))
             self._written_seq = covers
+        if not self.changes:
+            self.prices_only = False
         self.error = ""
         self.receipt = None
         self.unknown_reason = None
@@ -245,20 +283,80 @@ class SyncModel:
             self.stage = SAVED if self.changes else PENDING
         return True
 
+    def write_ended(self) -> None:
+        """Every write in flight ended without a new file (the export was left out
+        because a newer Data.lua was there, or it had nothing to write). Nothing is
+        confirmed by it: the stage goes back to what the last file written left
+        (Saved while changes are unwritten), never to a better one."""
+        if not self._in_flight:
+            return
+        self._in_flight.clear()
+        if self.stage != WRITING:
+            return
+        before = self._before_write
+        if self.changes or self.revision <= 0 or self.written_at is None:
+            self.stage = SAVED
+        elif before in (UNKNOWN, LOADED):
+            self.stage = before if before == UNKNOWN or self.receipt is not None else UNKNOWN
+            if self.stage == UNKNOWN:
+                self.unknown_reason = self.unknown_reason or REASON_TIMEOUT
+        else:
+            self.stage = PENDING
+
+    def all_written(self) -> None:
+        """The app's own record says the last Data.lua written holds every change
+        saved (nothing pending, no write in flight): the count of unwritten changes
+        is cleared and Saved becomes "written, /reload pending". Not load evidence."""
+        if self._in_flight or not self.changes:
+            return
+        self._written_seq = self._saved_seq
+        self.changes = 0
+        self.prices_only = False
+        if self.stage == SAVED and self.revision > 0 and self.written_at is not None:
+            self.stage = PENDING
+            self.unknown_reason = None
+            self.receipt = None
+
+    def error_cleared(self) -> None:
+        """The failure is gone without a new file (the app's record says nothing
+        failed any more): back to Saved, or to "/reload pending" when the last file
+        written holds everything. Never green."""
+        if self.stage != ERROR or self._in_flight:
+            return
+        self.error = ""
+        if self.changes or self.revision <= 0 or self.written_at is None:
+            self.stage = SAVED
+        else:
+            self.stage = PENDING
+            self.receipt = None
+            self.unknown_reason = None
+
     def user_typed_reload(self) -> None:
         """The "I typed /reload" button: not evidence of the load."""
         self._to_unknown(REASON_USER_RELOAD)
 
     def ack_load_seen(self, at: float) -> None:
         """An in-game import has an addon load record at ``at``. If it is after the
-        write, pending -> unknown; it does not say which revision was loaded."""
-        if self.written_at is not None and at >= self.written_at:
+        write (a later second), pending -> unknown; it does not say which revision
+        was loaded."""
+        if at > self.clock() + CLOCK_SLACK_S:
+            return     # dated later than now: recorded with a clock that was ahead
+        # strictly later: whole seconds on both sides, and a file written in the same
+        # second as an earlier one may be the one this record is not about
+        if self.written_at is not None and at > self.written_at:
             self._to_unknown(REASON_ACK_LOAD)
 
     def tick(self) -> None:
-        """Pending for longer than the time limit -> unknown (not evidence)."""
-        if (self.stage == PENDING and _valid_time(self.written_at)
-                and self.clock() - self.written_at >= self.pending_timeout_s):
+        """Pending for longer than the time limit -> unknown (not evidence). The
+        time counts by the wall clock since the write and by the monotonic clock
+        since this process saw it pending, whichever is longer: a wall clock set
+        back never keeps "/reload pending" beyond the limit."""
+        if self.stage != PENDING or not _valid_time(self.written_at):
+            return
+        if self._pending_mono is None:
+            self._pending_mono = monotonic()
+        elapsed = max(self.clock() - self.written_at, monotonic() - self._pending_mono)
+        if elapsed >= self.pending_timeout_s:
             self._to_unknown(REASON_TIMEOUT)
 
     def receive_receipt(self, receipt: LoadReceipt) -> bool:
@@ -306,6 +404,11 @@ class SyncModel:
             stage = WRITING   # a write is running: never green, posts postponed
         elif n and stage in (PENDING, UNKNOWN, LOADED):
             stage = SAVED   # unwritten changes: never green, posts postponed
+        if stage == SAVED and self.prices_only:
+            return SyncView(SAVED, "pending", "New prices \u00b7 not written yet",
+                            f"New prices from the statistics run {_clock(self.saved_at)}."
+                            " Data.lua is not written yet.", "Wait: Data.lua is written next",
+                            "New prices; Data.lua is written next.", True)
         if stage == SAVED:
             return SyncView(SAVED, "pending", "Saved in the app \u00b7 not written yet",
                             f"Saved in the app {_clock(self.saved_at)} ({chs}). Data.lua is not"
@@ -350,7 +453,8 @@ class SyncModel:
                 "changes": self.changes, "saved_at": self.saved_at,
                 "written_at": self.written_at, "error": self.error,
                 "unknown_reason": self.unknown_reason,
-                "receipt": self.receipt.to_dict() if self.receipt else None}
+                "receipt": self.receipt.to_dict() if self.receipt else None,
+                "prices_only": self.prices_only}
 
     @classmethod
     def from_dict(cls, d: dict | None, pending_timeout_s: float = PENDING_TIMEOUT_S,
@@ -375,6 +479,7 @@ class SyncModel:
             m.saved_at = _restore_time(d.get("saved_at"))
             m.written_at = _restore_time(d.get("written_at"))
             m.error = str(d.get("error") or "")
+            m.prices_only = bool(d.get("prices_only")) and m.changes > 0
             reason = d.get("unknown_reason")
             m.unknown_reason = reason if reason in UNKNOWN_REASONS else None
             r = d.get("receipt")
@@ -408,25 +513,53 @@ class SyncModel:
         return m
 
 
+def preview_view() -> SyncView:
+    """Preview: Data.lua is never written to the game. Informational, not an
+    error: no red, no Retry, no next action that cannot be done."""
+    return SyncView(PREVIEW, "off", PREVIEW_SHORT,
+                    "Preview: the app never writes Data.lua to the game here, so there is"
+                    " nothing to sync and nothing failed.", "",
+                    "Preview: game sync is disabled (nothing is written to the game).", False)
+
+
+def simulated_view(v: SyncView, scenario: str) -> SyncView:
+    """A stage of a simulated scenario: every text says it is simulated."""
+    note = f"{SIMULATED} scenario \u201c{scenario}\u201d: not real, nothing is read or written."
+    return SyncView(v.stage, v.tone, f"{SIMULATED} \u00b7 {v.short}",
+                    f"{SIMULATED}: {v.text}", v.next_action, f"{note}\n{v.tooltip}",
+                    v.posts_postponed)
+
+
 class SyncChip(Themed, QLabel):
     """The chip of the sync stage. It has no way to be set green directly: it only
-    renders ``SyncModel.view()``, which is green only when the model is confirmed."""
+    renders ``SyncModel.view()``, which is green only when the model is confirmed.
+    In preview it shows ``preview_view()``; a simulated model is shown as such."""
 
     def __init__(self, model: SyncModel | None = None, parent: QWidget | None = None):
         super().__init__(parent)
         self.setObjectName("SyncChip")
         self.model = model or SyncModel()
+        self.preview = False
+        self.simulated = ""      # the scenario's name while one is simulated
         self.refresh()
 
     def set_model(self, model: SyncModel) -> None:
         self.model = model
         self.refresh()
 
+    def set_mode(self, preview: bool, simulated: str = "") -> None:
+        """Preview (Data.lua never written) and the simulated scenario, if any."""
+        self.preview, self.simulated = bool(preview), str(simulated or "")
+
     def view(self) -> SyncView:
+        if self.preview and not self.simulated:
+            return preview_view()
         v = self.model.view()
         if v.tone == "ok" and not self.model.confirmed:   # defence in depth
             log.error("sync chip: green view without a receipt; shown as not confirmed")
             v = self.model.unconfirmed_view()
+        if self.simulated:
+            v = simulated_view(v, self.simulated)
         return v
 
     def refresh(self) -> None:

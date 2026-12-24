@@ -175,6 +175,9 @@ def test_every_new_route_hosts_existing_pages_and_tabs(window):
     for rid, sub in nav.NEW_ROUTES.items():
         assert sub.hosts, rid
         for host in sub.hosts:
+            if host.page in nav.SHELL_PAGES:   # the new window's own pages (N-12)
+                assert host.page not in window.pages and not host.tabs, rid
+                continue
             assert host.page in window.pages, (rid, host.page)
             assert host.page not in nav.DETAIL_PAGES, rid
             inner = getattr(window.pages[host.page], "tabs", None)
@@ -183,7 +186,7 @@ def test_every_new_route_hosts_existing_pages_and_tabs(window):
                 assert tab in have, (rid, host.page, tab)
     # Every page of the window has a home: a new route or the item sheet.
     hosted = {h.page for s in nav.NEW_ROUTES.values() for h in s.hosts}
-    assert set(window.pages) == hosted | set(nav.DETAIL_PAGES)
+    assert set(window.pages) == (hosted - set(nav.SHELL_PAGES)) | set(nav.DETAIL_PAGES)
 
 
 def test_every_classic_route_has_an_alias_or_the_same_route():

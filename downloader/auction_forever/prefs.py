@@ -49,6 +49,10 @@ DEFAULTS = {
     "ui_shell_fallback": "",    # why the new interface last failed to start ("" = it did not)
     "shell_page": "",           # route of the new interface shown last ("dest/sub[#tab]")
     "dev_tools": False,         # new interface: Show developer tools (the Lab destination)
+    "sync_state": None,         # new interface: the App -> game sync stage (gui/ui/sync.py,
+                                # SyncModel.to_dict), kept across restarts (plan 25 §3.4)
+    "sync_reload_minutes": 30.0,  # new interface, Settings › Advanced: "type /reload" shown
+                                # this long after a write, then "load not confirmed"
     "splitters": {},
 }
 
