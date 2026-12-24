@@ -1548,6 +1548,41 @@ def test_n12_status_shows_the_saved_interval_and_that_preview_does_not_download(
         ["no market data in the copy (downloads are off in preview)"]
 
 
+def test_n12_status_game_rows_are_off_and_empty_blizzard_rows_not_red(shell, qapp):
+    """Delta review 24-12, P3-3: Game → app says "off in preview" in the muted
+    tone, and an empty copy's Blizzard rows are muted, not red."""
+    from auction_forever import syncstatus
+    now = time.time()
+    flow = syncstatus.game_flow({"last_copy_at": None, "last_check_at": None, "scans": 0},
+                                None, now)
+    for row in flow.rows:
+        if row.label != "In-game scans stored":
+            assert row.value.endswith(preview.OFF) and row.tone == syncstatus.MUTED, row
+    rows = {r.label: r for r in syncstatus.blizzard_flow(None, "PvE", 15, None, 0, now).rows}
+    for label in ("Last download", "Snapshot age", "What it allows"):
+        assert rows[label].tone == syncstatus.MUTED, rows[label]
+    page = shell.pages["status"]
+    page.refresh()
+    deadline = time.time() + 5
+    while time.time() < deadline and "Addon files checked" not in page.cards["game"].values:
+        qapp.processEvents()
+        time.sleep(0.02)
+    assert page.cards["game"].values["Addon files checked"].text().endswith(preview.OFF)
+
+
+def test_n12_status_outside_preview_keeps_the_game_rows():
+    from auction_forever import syncstatus
+    assert not preview.active()
+    flow = syncstatus.game_flow({}, None, time.time())
+    rows = {r.label: r for r in flow.rows}
+    assert rows["Addon files checked"].value == "not yet"
+    assert rows["In-game scan read"].value == "no scan yet"
+    blizzard = {r.label: r for r in syncstatus.blizzard_flow(None, "PvE", 15, None, 0,
+                                                             time.time()).rows}
+    assert blizzard["Last download"].value == "none yet"
+    assert blizzard["Last download"].tone == syncstatus.BAD
+
+
 def test_n12_status_outside_preview_keeps_the_next_automatic_row():
     from auction_forever import syncstatus
     assert not preview.active()
