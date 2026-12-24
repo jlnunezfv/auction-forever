@@ -698,7 +698,8 @@ def test_help_texts_are_never_wider_than_their_view(qapp, tmp_path, size):
                 assert text.property(fit.KEEP_RUN_SPACES), route   # set by wrap_preformatted
             for _ in range(2):
                 QApplication.processEvents()
-            assert sideways(page) == [], (size, route, text_widths(page), overflow_report(page))
+            assert sideways(page) == [], (size, route, text_widths(page),
+                                          overflow_report(page))
             wide = [(v, d) for _n, v, _tw, d, _i, _m in text_widths(page) if d > v]
             assert wide == [], (size, route, text_widths(page), overflow_report(page))
     finally:
