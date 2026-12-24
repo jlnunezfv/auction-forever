@@ -791,3 +791,26 @@ Detalle en [20](20_DECISIONES_PO.md) §23-12. Efecto en el plan:
 **Demo.** En preview, la sincronización aparece como «Preview · Game sync disabled», sin alarma ni botón de reintento. Los estados de sincronización se pueden ver como escenarios simulados (Data › Status › Simulate).
 
 **Fase 2.** Solo diseño detallado ([30](30_DISENO_FASE2.md)); su implementación no está autorizada.
+
+## 14. Decisiones del 24-12 (segunda revisión del cierre de la fase 1)
+
+Detalle en [20](20_DECISIONES_PO.md) §24-12 y [30](30_DISENO_FASE2.md) §14.
+
+- **Fase 1:** corregir la causa del desbordamiento de 1 px de la ayuda (sin tolerancia, sin quitar la comprobación, sin ocultar la barra), coherencia de Preview entre configuración guardada y comportamiento efectivo, tarjeta What moved compacta y desplegable. Hecho (integración 96c4dfe).
+- **PR económicos autorizados (borrador, revisión económica independiente):** #180 Add selected/Add all, #181 diario de recomendaciones, #182 F8, #183 F1, #184 F6, #185 F2/F3, #186 F4/F5/F9. F7, F10 y F11 aceptados sin cambios.
+- **Fase 2:** autorizados N-25 (primero), N-20, N-21, N-22, N-23 y N-24 en borrador.
+
+**Dependencias entre PR:**
+
+| PR | Base | Depende de / se integra con |
+|---|---|---|
+| #187 N-25 ColumnFit | integración fase 1 (#178) | — (lo usan N-20, N-21, N-23) |
+| N-20 Today | #187 | debe incorporar #186 (región) antes de su aceptación (D-F2-06) |
+| N-21 Sell queue v2 | #187 | #186 |
+| N-22 páginas compartidas | #178 | #182 (F8), #186 |
+| N-23 Flips | #187 + #180 | #180, #183 |
+| N-24 Shopping list | #178 | #186, B2a (#165) según D-05 |
+| #183 F1 | #180 | — |
+| #182 F8 | main | antes o junto con #183 y #184 |
+| #186 región | main | conflicto trivial con #180 (`core.region_view`) y #182 (`PortfolioPage.refresh`) |
+| #181 diario | main | se fusiona sin conflicto con la integración |

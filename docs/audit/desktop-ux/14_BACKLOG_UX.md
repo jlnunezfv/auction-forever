@@ -30,7 +30,7 @@
 | P0 | 6 + 1 | UX-001 a UX-006 (en gran parte cubiertos por #150–#155) y UX-017 en su parte `only_my_house` (subida a P0 por la revisión 19) |
 | P1 | 17 | UX-007 a UX-023 (UX-015, P1 alto) |
 | P2 | 17 | UX-024 a UX-040 |
-| P3 | 4 | UX-041 a UX-044 |
+| P3 | 5 | UX-041 a UX-044, UX-047 |
 | **Total** | **44** | agrupan ~110 hallazgos de los especialistas A–E |
 | Iniciativas del PO | 2 | UX-045 Investment monitoring, UX-046 Gestión del almacenamiento (solo backlog) |
 
@@ -206,6 +206,7 @@
 | UX-042 | Market y Auction browser se distinguen mal; Explore se queda corto | A-15 | Market › Items/Overview/Watchlist; Auction browser → Data › Download history | S |
 | UX-043 | Pulido visual: colores y tamaños fuera del tema, feedback escrito en el contador, falta la banda "usual" en los gráficos, tarjeta *In game* con solo HH:MM, micro-tirones por lecturas en el hilo de UI | C-10, C-19, C-20, C-21, E-23, E-24, B-26 | Sistema de diseño (doc 10) | M |
 | UX-044 | La búsqueda global solo encuentra ítems: no encuentra páginas, ajustes ni acciones | A-17 | Paleta de comandos Ctrl+K (fase posterior) | M |
+| UX-047 | La navegación usa caracteres de texto ambiguos como iconos (☰, ⋯, flechas, símbolos) | PO 24-12 | Revisión de la iconografía: una familia visual coherente de iconos fácilmente identificables, sin depender de caracteres de texto; con nombre accesible | M |
 
 ---
 

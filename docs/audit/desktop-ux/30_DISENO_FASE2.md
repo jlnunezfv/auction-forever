@@ -570,20 +570,33 @@ Una lista de compra con secciones, y la vista veraz de lo que la siguiente expor
 
 ---
 
-## 14. Decisiones abiertas del PO
+## 14. Decisiones del PO (24-12)
 
-| Id | Decisión | Recomendación |
-|---|---|---|
-| **D-F2-01** | Autorizar la **implementación** de la fase 2 en PR borrador (N-25, N-20…N-24), sin merge; cada merge con autorización al SHA. Hoy está prohibida | Sí, cuando el PO haya revisado la demostración de la fase 1 |
-| **D-F2-02** | ¿`ColumnFit` como PR propio (N-25) o dentro de N-20? | PR propio, pequeño: lo usan tres páginas |
-| **D-F2-03** | Today: ¿tarjetas del prototipo (Priority actions + Sell opportunities + resumen de Buy) o conservar la lista única de hoy? | Tarjetas, como el prototipo aprobado |
-| **D-F2-04** | Aprobar las **tablas de prioridad de columnas** de §2.4 y §2.5 (P1 de Flips: Decision, Item, Buy units, Pay at most, Net profit, Sells in time y la acción; P1 de Today: Decision, Item, Units, Price, Expected gold y la acción). ¿«Sells in 24 h» fuera de la vista Simple? | Aprobar; «Sells in 24 h» solo en Analyst |
-| **D-F2-05** | Tarjeta Investments de Today antes de ECO-01: ¿texto «Available after the accounting fix (ECO-01)» u ocultarla? | Texto, sin cifras |
-| **D-F2-06** | F4/F5/F9 (región leída al hacer clic): ¿N-21/N-20/N-24 esperan al PR ECO «sello de región», o lo copian de la clásica y el PR ECO corrige las dos ventanas antes de aceptar el MVP? | Lo segundo: el PR ECO se fusiona antes del paso B |
-| **D-F2-07** | Budget picker: ¿mismo control numérico de hoy, o `MoneyField` (cambia cómo se lee lo tecleado en un símbolo protegido)? | Mismo control en N-23; `MoneyField` más adelante con su golden |
-| **D-F2-08** | «Add anyway…» de Held back: si hoy no se registra la excepción, ¿registro en el Log (sin efecto económico) o registro persistente (cambio económico aparte)? | Log en N-23; persistente, si se quiere, como PR aparte |
-| **D-F2-09** | N-23 se apila sobre #180: ¿se prioriza la autorización de merge de #180? | Sí, antes de N-23 |
-| **D-F2-10** | F8: en las páginas nuevas, ¿el diálogo «Record a purchase…» **dice** el mercado en el que se registrará (solo texto)? | Sí; la corrección de qué se escribe, en PR ECO aparte |
-| **D-F2-11** | Pendientes del guion de la fase 1 que siguen abiertos: conservación del artefacto `ui-captures` (hoy < 24 h) y la entrada `shell` del job de capturas | Conservar los 2 últimos; formalizar la entrada `shell` en el job, porque es la que mide el criterio del 23-12 |
+Todas las decisiones D-F2-01 a D-F2-11 están tomadas (mensaje del PO del 24-12):
+
+| Id | Decisión del PO |
+|---|---|
+| **D-F2-01** | Autorizada la implementación de la fase 2 en PR **borrador**, **solo** N-25, N-20, N-21, N-22, N-23 y N-24, una vez corregido el fallo de Windows de la fase 1 y verificadas las correcciones de Preview (hecho el 24-12). Cada merge necesita la autorización del SHA exacto. |
+| **D-F2-02** | `ColumnFit` es un componente independiente (N-25) y el **primer** PR de la fase. |
+| **D-F2-03** | Today usa las tarjetas del prototipo v2.3.1: Priority actions, Sell opportunities y resumen de compras. |
+| **D-F2-04** | Aprobadas las prioridades de columnas de Today y Flips (§2.4, §2.5). «Sells in 24 h» puede quedar en Analyst. Las columnas imprescindibles para decidir y ejecutar la acción, sin desplazamiento horizontal en las 9 configuraciones. |
+| **D-F2-05** | Antes de ECO-01 se **oculta** la tarjeta Investments de la portada; su futura disponibilidad se puede explicar dentro de Results. |
+| **D-F2-06** | Las pantallas nuevas avanzan en paralelo al PR de protección de región (#186), pero deben incorporarlo antes de su aceptación y de cualquier integración destinada a producción. |
+| **D-F2-07** | Se mantiene el control numérico actual del Budget picker. `MoneyField` se evaluará más adelante como cambio económico independiente con pruebas de equivalencia. |
+| **D-F2-08** | «Add anyway» se registra en el Log durante N-23; el registro persistente queda para una decisión económica posterior. |
+| **D-F2-09** | Revisar y preparar #180 antes de N-23; N-23 se puede construir sobre su rama revisada. Esto **no** autoriza el merge de #180. |
+| **D-F2-10** | F8: el mercado de adquisición es explícito y editable en «Record a purchase», en su PR económico propio (#182). |
+| **D-F2-11** | Ya aplicado: `ui-captures` se conserva **14 días** y el job tiene las opciones `classic`, `new` y `both` (la recomendación anterior, «conservar los 2 últimos», queda sustituida). |
+
+**Criterios añadidos para N-20 (24-12).** A 853×432, incluso con What moved cerrada, la tabla de acciones de Today quedaba casi fuera del área visible. N-20 debe medir y comparar con el prototipo v2.3.1 (explicando cualquier regresión):
+- acceso a la primera oportunidad de venta;
+- acceso a la primera acción prioritaria;
+- visibilidad del riesgo económico principal;
+- visibilidad del estado de sincronización;
+- desplazamiento necesario para llegar a Queue;
+- número de clics desde Today para completar las operaciones diarias;
+- coherencia con el comportamiento aprobado en el prototipo.
+
+Al terminar N-20 se entrega una demo navegable de Today para que el PO la valide antes de completar la fase 2.
 
 **Ya decididas y recogidas aquí** (23-12): la clásica es la interfaz por defecto hasta aceptar el MVP; la fila de selección y la entrada de la bandeja están aprobadas; `generatedAt` no es un recibo (D-06); D-04 en las dos ventanas hasta verificar ECO-01; #180 va aparte; el criterio de columnas sin desplazamiento horizontal en Today y Flips es obligatorio en los 9 tamaños.
