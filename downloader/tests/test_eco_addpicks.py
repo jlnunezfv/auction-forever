@@ -510,3 +510,94 @@ def test_market_switch_while_another_page_is_shown(env):
     assert picks_of(env) == [(2589, 3, 7 * G)]
     opp.add_all.click()
     assert bought(env) == [entry("eu", B, FLIPS[B][0])]
+
+
+# -- review 2, P2-2: the loader reads the region stamped at load start ----------------------
+class HeldRealLoad:
+    """The real OpportunitiesPage._load, held before it reads anything and
+    again once it has read everything (before its rows show). The reads of
+    MarketData give the flips of the region of the object they are called on,
+    as the real reads do, and record it."""
+
+    def __init__(self, opp, monkeypatch):
+        from auction_forever.gui.page_lists import OpportunitiesPage
+        from auction_forever.market import MarketData
+        self.real = OpportunitiesPage._load.__get__(opp)
+        self.reads: list[tuple] = []
+        self.before = threading.Event()
+        self.after = threading.Event()
+        self.waiting: set[str] = set()
+
+        def reader(what, rows):
+            def read(data, *a, **_k):
+                self.reads.append((what, data.region))
+                return rows(data)
+            return read
+        flips = (lambda d: [dict(r) for r in (FLIPS_US if d.region == "us" else FLIPS)[A]])
+        monkeypatch.setattr(MarketData, "opportunities", reader("opportunities", flips))
+        monkeypatch.setattr(MarketData, "vendor_flips", reader("vendor_flips", lambda d: []))
+        monkeypatch.setattr(MarketData, "spreads", reader("spreads", lambda d: []))
+        monkeypatch.setattr(MarketData, "flip_results", reader(
+            "flip_results", lambda d: SimpleNamespace(flips=[], summary={})))
+        self.before.set()
+        self.after.set()
+
+    def _wait(self, where, gate):
+        self.waiting.add(where)
+        gate.wait(10)
+        self.waiting.discard(where)
+
+    def __call__(self, params):
+        self._wait("before", self.before)
+        result = self.real(params)
+        self._wait("after", self.after)
+        return result
+
+    def release(self):
+        self.before.set()
+        self.after.set()
+
+
+@pytest.mark.parametrize("back", ["eu", None])
+def test_region_change_before_the_loader_reads_shows_the_rows_stamped(env, monkeypatch, back):
+    """The reviewer's sequence: the load is stamped eu, the region goes to us
+    before the loader reads, the loader reads with us active, then (back)
+    eu again before the rows show. Before this fix the loader read the
+    active region in its thread: the us flips showed stamped eu and Add all
+    wrote them to the eu buy list. It now reads the region stamped: the eu
+    flips show; with back=None (still us) they are refused."""
+    opp = env.opp
+    held = HeldRealLoad(opp, monkeypatch)
+    opp._load = held
+    try:
+        held.before.clear()
+        held.after.clear()
+        opp.refresh()                              # stamped eu
+        wait(lambda: "before" in held.waiting)
+        env.shared.data.region = "us"              # Settings: another region
+        held.before.set()                          # the loader reads now, us active
+        wait(lambda: "after" in held.waiting)
+        if back:
+            env.shared.data.region = back          # eu again before the rows show
+        held.after.set()
+        loaded(env)
+        assert held.reads and all(region == "eu" for _what, region in held.reads)
+        assert opp._shown_context == ("eu", A)
+        assert sorted((p[0], p[2]) for p in picks_of(env)) == sorted(
+            (r["item_id"], r["flip_max_buy"]) for r in FLIPS[A])   # the eu flips
+        rev = lists_rev(env)
+        if back:
+            assert opp.add_all.isEnabled()
+            opp.add_all.click()
+            assert bought(env) == sorted(entry("eu", A, f) for f in FLIPS[A])
+        else:
+            assert not opp.add_all.isEnabled()     # eu rows while us is active
+            opp._add_picks(opp.picks.rows())       # refused: it reads us again
+            refused(env, rev)
+            loaded(env)                            # the reload of us it started
+            assert held.reads[-1][1] == "us"
+            assert opp._shown_context == ("us", A)
+            opp.add_all.click()
+            assert bought(env) == [entry("us", A, FLIPS_US[A][0])]
+    finally:
+        held.release()
