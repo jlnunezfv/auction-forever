@@ -347,9 +347,8 @@ def test_wide_pages_wrap_their_rows_instead_of_scrolling_sideways(qapp, tmp_path
             scroll = w.stack.scroll_of(page)
             assert page.minimumSizeHint().width() <= scroll.viewport().width(), (size, route)
             assert scroll.horizontalScrollBar().maximum() == 0, (size, route)
-            report = overflow_report(page)
-            print("\n".join([f"{size} {route}"] + report))   # whole, in "Captured stdout"
-            assert sideways(page) == [], (size, route, text_widths(page), report)
+            assert sideways(page) == [], (size, route, text_widths(page),
+                                          overflow_report(page))
     finally:
         dispose(w)
 
@@ -510,11 +509,10 @@ def test_help_texts_are_never_wider_than_their_view(qapp, tmp_path, size):
                 assert text.property(fit.KEEP_RUN_SPACES), route   # set by wrap_preformatted
             for _ in range(2):
                 QApplication.processEvents()
-            report = overflow_report(page)
-            print("\n".join([f"{size} {route}"] + report))   # whole, in "Captured stdout"
-            assert sideways(page) == [], (size, route, text_widths(page), report)
+            assert sideways(page) == [], (size, route, text_widths(page),
+                                          overflow_report(page))
             wide = [(v, d) for _n, v, _tw, d, _i, _m in text_widths(page) if d > v]
-            assert wide == [], (size, route, text_widths(page), report)
+            assert wide == [], (size, route, text_widths(page), overflow_report(page))
     finally:
         dispose(w)
 
@@ -756,44 +754,3 @@ def test_new_tree_routes_are_all_measured_by_the_matrix():
 
     pages = ui_matrix.shell_pages("new")
     assert set(pages) == {r for r, s in nav.NEW_ROUTES.items() if s.visible}
-
-
-def test_probe_the_help_text_before_the_fix_on_this_platform(qapp, tmp_path):
-    """TEMPORARY probe for the Windows run (PO 24-12, removed after it): Help ›
-    Getting started at 1366x768 150 % with the methodology as it was before
-    the fix (no space moved, tables at width 100 %) and with each half of the
-    fix. The report goes to the warnings summary; nothing is asserted."""
-    import warnings
-
-    from auction_forever import methodology
-    w = build(tmp_path)
-    themed(w)
-    try:
-        w.show()
-        settled(w)
-        at_size(w, SIZES["1366x768@150"])
-        w.go("help/start")
-        settled(w)
-        page = w.current_page()
-        text = page.text
-        raw = methodology.html()
-        wide_tables = raw.replace('<table border="1" cellspacing="0" cellpadding="3">',
-                                  '<table border="1" cellspacing="0" cellpadding="3"'
-                                  ' width="100%">').replace(
-            "<table cellpadding='3'>", "<table cellpadding='3' width='100%'>")
-        variants = {"before (74f4296)": wide_tables,
-                    "no width, spaces as written": raw,
-                    "width 100 %, spaces moved": methodology.keep_spaces_in_their_run(wide_tables),
-                    "fixed": methodology.keep_spaces_in_their_run(raw)}
-        lines = []
-        for name, html in variants.items():
-            text.setHtml(html)
-            for _ in range(5):
-                QApplication.processEvents()
-            text.document().idealWidth()
-            QApplication.processEvents()
-            lines.append(f"[{name}] {text_widths(page)}")
-            lines += overflow_report(page)
-        warnings.warn("PROBE help/start 1366x768@150\n" + "\n".join(lines), stacklevel=1)
-    finally:
-        dispose(w)
