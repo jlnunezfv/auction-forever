@@ -368,7 +368,7 @@ class ShellWindow(MainWindow):
         grid.addWidget(QLabel("<b>Interface</b>: the new layout (a preview; the classic window"
                               " is still the default)."), 0, 0)
         back = QPushButton(host.SWITCH_TEXT[host.CLASSIC])
-        back.setToolTip(host.SWITCH_TIP[host.CLASSIC])
+        back.setToolTip(host.switch_tip(host.CLASSIC))
         back.clicked.connect(lambda: self.switch_layout(host.CLASSIC))
         grid.addWidget(back, 0, 1)
         self.dev_check = QCheckBox("Show developer tools (Lab: App accuracy, Validation Center,"

@@ -302,6 +302,21 @@ preview, nothing to send), `stop_background`, window geometry into
 `prefs.json` (inside). Tests: `test_the_window_shows_the_band_and_disables_the_features`,
 `test_the_app_in_preview_end_to_end`.
 
+### W-27 Network (Wowhead names, Battle.net, GitHub)
+Preview uses no network at all (delta review 24-12, P2-4). The item page and
+the auction details do not ask Wowhead for a missing name (the auction shows
+"Not fetched in preview"), "Get all Wowhead names" is disabled,
+`wowhead.fetch_name` and the Battle.net login (`api.BattleNetClient`) stop
+before any request, and the addon version check is off (W-13). Behind them
+the audit hook refuses every `socket.connect` / `sendto` / `sendmsg` to an
+internet address, loopback included (a proxy on this computer would pass the
+request on), and every name lookup (`socket.getaddrinfo`, `gethostbyname`
+...) that would ask a name server. Local sockets (AF_UNIX) stay allowed.
+Opening a web page with the "Wowhead" button is the user's own action in
+their browser (see Known limits). Tests: `test_preview_opens_no_network_connection`,
+`test_item_and_auction_pages_do_not_ask_wowhead_in_preview`,
+`test_network_is_untouched_without_preview`.
+
 ## Known limits (not writes of the app)
 
 * Files the operating system or libraries write on their own, outside Python:

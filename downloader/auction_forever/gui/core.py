@@ -72,8 +72,8 @@ def saved_text(store) -> str:
     if preview.active():   # PO 24-12: nothing is sent in preview, say so plainly
         if store.late.pending():
             return ("Waiting to be saved: another task is writing to the database."
-                    f" {preview.NOTHING_SENT} in preview.")
-        return f"Saved in the app. {preview.NOTHING_SENT} in preview."
+                    f" {preview.NOTHING_SENT}.")
+        return f"Saved in the app. {preview.NOTHING_SENT}."
     if store.late.pending():
         return ("Waiting to be saved: another task is writing to the database. It is saved"
                 " and sent to Price Broker Forever as soon as it can be.")

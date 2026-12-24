@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QFormLayout
                                QHBoxLayout, QMenu, QPushButton, QSlider, QSpinBox, QTabWidget,
                                QVBoxLayout, QWidget)
 
-from .. import fmt, markets, wowhead
+from .. import fmt, markets, preview, wowhead
 from ..analysis import price_note
 from ..dashboard_data import BOOK_HORIZONS, sells_within
 from .page import Page
@@ -372,8 +372,8 @@ class ItemPage(Page):
             self.tabs.setCurrentIndex(TAB_KEYS.index(tab))
             self.tabs.blockSignals(False)
         self.refresh()
-        if self.info.get("wowhead_name") is None:
-            self._lookup_wowhead(item_id)
+        if self.info.get("wowhead_name") is None and not preview.active():
+            self._lookup_wowhead(item_id)   # never in preview: no network (review 24-12)
 
     def _lookup_wowhead(self, item_id: int) -> None:
         if item_id in self._lookups:
