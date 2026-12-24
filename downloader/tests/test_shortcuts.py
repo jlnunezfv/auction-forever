@@ -329,6 +329,39 @@ def test_3e_the_compact_card_closes_from_its_links(window, monkeypatch):
     assert window.shared.prefs[sc.WHAT_MOVED_PREF]
 
 
+def test_3e_the_compact_card_is_named_and_works_from_the_keyboard(window, monkeypatch):
+    """Delta review 24-12, P3-5: the compact line has an accessible name and a
+    description of its links, takes the focus by Tab, and Enter opens the
+    focused link."""
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from auction_forever.gui import shell
+    window.show()
+    settled(window)
+    monkeypatch.setattr(shell, "PAGE_MIN_HEIGHT", 10_000)   # always compact
+    window._fit_what_moved()
+    short = window.what_moved_short
+    assert window.what_moved_form == "compact" and short.isVisibleTo(window)
+    assert short.accessibleName().startswith("What moved")
+    assert shell.WHAT_MOVED_SHOW in short.accessibleDescription()
+    assert "Got it" in short.accessibleDescription()
+    assert "Keep classic shortcuts" in short.accessibleDescription()
+    assert short.focusPolicy() & Qt.TabFocus
+    got = []
+    short.linkActivated.connect(got.append)
+    window.activateWindow()
+    short.setFocus(Qt.TabFocusReason)          # Tab into the line
+    QApplication.processEvents()
+    assert short.hasFocus()
+    QTest.keyClick(short, Qt.Key_Tab)          # Tab inside it: its first link
+    QTest.keyClick(short, Qt.Key_Return)
+    for _ in range(5):
+        QApplication.processEvents()
+    assert got and got[0] == shell.WHAT_MOVED_TOGGLE, got
+    assert window.what_moved_opened
+    assert shell.WHAT_MOVED_HIDE in short.accessibleDescription()
+
+
 def test_3b_keep_classic_from_what_moved(window):
     window.what_moved_buttons[1].click()
     assert window.scheme == sc.CLASSIC == window.shared.prefs[sc.SCHEME_PREF]
