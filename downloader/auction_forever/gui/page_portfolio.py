@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QFormLayout
                                QWidget)
 
 from .. import buylist, fmt, markets
-from .core import saved_text
+from .core import rows_region, rows_stale, saved_text
 from .page import Page
 from .theme import colors
 from .widgets import Card, Col, DataTable, MoneyEdit, card_row, label
@@ -104,6 +104,21 @@ def trade(page: Page, row: dict, kind: str) -> bool:
     return True
 
 
+def _region_refused(page) -> bool:
+    """True when the rows shown (holdings, buy list) are not of the active
+    region (ECO-F5, ECO-F9): nothing is written, the actions that write go off
+    and the page reads the active region."""
+    stale = rows_stale(page)
+    if not stale:
+        return False
+    page._shopping_buttons()
+    page.refresh()
+    page.shop_info.setText(stale)
+    page.count.setText(stale)
+    page.shared.status.emit(stale)
+    return True
+
+
 class PortfolioPage(Page):
     key = "portfolio"
     title = "Portfolio"
@@ -152,8 +167,7 @@ class PortfolioPage(Page):
             Col("unrealized", "Not yet made", "money", width=120),
             Col("updated_at", "Seen", "time"),
         ], self.prefs, row_menu=lambda _r: [
-            ("Add to sell queue (Price Broker)", lambda r: shared.queue_to_sell(
-                r["item_id"], r.get("suffix"), r.get("units"), market=r.get("sell_market"))),
+            ("Add to sell queue (Price Broker)", lambda r: self._queue(r)),
             ("Sell (posting assistant)", lambda r: shared.open_item(
                 r["item_id"], r.get("suffix"), "assistant"))])
         self.days = DataTable("pf_days", [
@@ -255,6 +269,10 @@ class PortfolioPage(Page):
             self.shop_buttons[key] = b
             if key == "none":
                 bar.addSpacing(12)
+        # ECO-F5/F9: the region the rows shown were read for (holdings, buy
+        # list); their actions write only to it, while it is the active region
+        self._shown_region: str | None = None
+        shared.region_changed.connect(self._shopping_buttons)
         bar.addStretch(1)
         self.shop_info = label(muted=True)
         bar.addWidget(self.shop_info)
@@ -313,7 +331,9 @@ class PortfolioPage(Page):
     def refresh(self) -> None:
         days = self.period.currentData() or 30
         character = self.character.currentData() or None
-        self.load_async((self.shared.ctx.market, days, character), self._load, self._show)
+        region = self.data.region
+        self.load_async((self.shared.ctx.market, days, character), self._load,
+                        lambda result: self._show(result, region))
 
     def _load(self, params):
         market, days, character = params
@@ -340,8 +360,9 @@ class PortfolioPage(Page):
         self.character.setCurrentIndex(max(self.character.findData(chosen), 0))
         self.character.blockSignals(False)
 
-    def _show(self, result) -> None:
+    def _show(self, result, region: str | None = None) -> None:
         pf, shopping, buys, broker, prepared = result
+        self._shown_region = region
         self._fill_characters(pf.characters)
         self.broker.setText(broker)
         s = pf.summary
@@ -424,6 +445,15 @@ class PortfolioPage(Page):
             return None, c.get("green")
         return None, None
 
+    # -- the region the rows belong to (ECO-F5, ECO-F9) ----------------------------
+    def _queue(self, r) -> None:
+        """In your bags, Add to sell queue: the row's own market and the
+        region its rows were read for (ECO-F5)."""
+        if _region_refused(self):
+            return   # never queued in another region
+        self.shared.queue_to_sell(r["item_id"], r.get("suffix"), r.get("units"),
+                                  market=r.get("sell_market"), region=rows_region(self))
+
     def _shopping_buttons(self) -> None:
         rows = self.shopping.rows()
         ticked = len(self.shopping.checked())
@@ -431,24 +461,31 @@ class PortfolioPage(Page):
         b = self.shop_buttons
         b["all"].setEnabled(bool(rows))
         b["none"].setEnabled(ticked > 0)
-        b["selected"].setEnabled(ticked > 0)
+        # off while the rows shown are of another region than the active one
+        usable = not rows_stale(self)
+        b["selected"].setEnabled(usable and ticked > 0)
         b["selected"].setText(f"Remove selected ({ticked})" if ticked else "Remove selected")
-        b["unlisted"].setEnabled(unlisted > 0)
+        b["unlisted"].setEnabled(usable and unlisted > 0)
         b["unlisted"].setText(f"Remove not for sale ({unlisted})" if unlisted
                               else "Remove not for sale")
-        b["clear"].setEnabled(bool(rows))
+        b["clear"].setEnabled(usable and bool(rows))
 
     def _check_all(self, on: bool) -> None:
         self.shopping.set_all_checked(on)
 
     def _confirm(self, title: str, text: str) -> bool:
+        if _region_refused(self):
+            return False   # never asked (nor removed) for rows of another region
         return QMessageBox.question(self, title, text, QMessageBox.Yes | QMessageBox.No,
                                     QMessageBox.No) == QMessageBox.Yes
 
     def _remove_entries(self, rows: list[dict]) -> None:
+        if _region_refused(self):
+            return   # never removed from another region (ECO-F9)
+        region = rows_region(self)
         with self.shared.sync.batch():   # one export for them all (report 45 C1)
             for r in rows:
-                self.shared.store.remove_shopping(self.data.region, r["market"], r["item_id"],
+                self.shared.store.remove_shopping(region, r["market"], r["item_id"],
                                                   r.get("suffix") or "")
         if rows:
             from .. import buylist

@@ -150,6 +150,7 @@ class MainWindow(QMainWindow):
         self._status_bar()
         self._shortcuts()
         shared.context_changed.connect(self._context_changed)
+        shared.region_changed.connect(self._region_changed)
         shared.data_changed.connect(self.data_changed)
         shared.status.connect(self.set_status)
         shared.heartbeat.timeout.connect(self._download_heartbeat)
@@ -423,6 +424,18 @@ class MainWindow(QMainWindow):
         self.dirty = set(self.pages)
         self.refresh_current()
         self.refresh_status()   # the badges count the new auction house
+
+    def _region_changed(self) -> None:
+        """Every page reads the new region's data (ECO-F4/F5/F9): the page
+        shown now, the others when shown. Settings itself is not read again
+        here: it is the page that changed the region, and its form already
+        holds the new settings."""
+        self.dirty = set(self.pages)
+        self._fill_context()   # the auction houses with data in the new region
+        page = self.current_page()
+        if page is not None and page.key != "settings":
+            self.refresh_current()
+        self.refresh_status()
 
     # -- search -------------------------------------------------------------
     def _search_typed(self, text: str) -> None:

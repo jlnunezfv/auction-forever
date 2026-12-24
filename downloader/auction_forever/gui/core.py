@@ -74,6 +74,39 @@ def saved_text(store) -> str:
     return "Saved; sending it to Price Broker Forever..."
 
 
+REGION_CHANGED = ("The region changed to {region} after this list was read: nothing was"
+                  " written. The list is loading again for {region}; try again when it"
+                  " shows.")
+
+
+def stale_region(active: str, region: str | None) -> str:
+    """ECO-F4/F5/F9: "" when rows read for `region` may be written now (it is
+    still the `active` region), else the text that says why nothing is
+    written. Pages keep the region their rows were read for (_shown_region)
+    and ask this at click time (rows_stale): a region change (Settings saved,
+    reloaded or imported) never writes the rows of one region to another."""
+    if region is not None and region == active:
+        return ""
+    return REGION_CHANGED.format(region=str(active).upper())
+
+
+def _active_region(page) -> str:
+    data = getattr(page, "data", None) or page.shared.data
+    return data.region
+
+
+def rows_region(page) -> str | None:
+    """The region the rows a page shows were read for (its _shown_region;
+    None before its first load). An object with no _shown_region at all
+    stamps no rows: its rows count as read now, for the active region."""
+    return getattr(page, "_shown_region", _active_region(page))
+
+
+def rows_stale(page) -> str:
+    """stale_region for the rows a page shows: "" when they may be written."""
+    return stale_region(_active_region(page), rows_region(page))
+
+
 def _send_lists(shared, on_done) -> None:
     """The export of the list synchronisation: the Send button's function
     (Settings, send_broker_prices)."""
@@ -117,6 +150,7 @@ def make_list_sync(shared, schedule, after_late=None, settings_rev: int | None =
 
 class Shared(QObject):
     context_changed = Signal()   # the auction house shown changed
+    region_changed = Signal()    # the region changed (Settings saved, reloaded, imported)
     data_changed = Signal()      # a download saved new data, names were found...
     status = Signal(str)         # text for the status bar
     alerts_changed = Signal()
@@ -283,6 +317,18 @@ class Shared(QObject):
             fn(*args)
 
     # -- context -----------------------------------------------------------
+    def set_region(self, region: str) -> bool:
+        """The region the app reads and writes (Settings). Every way the
+        region changes comes here (app.apply_config: Settings saved,
+        reloaded or imported). Pages read again, and until they show the rows
+        of the new region their actions refuse the old rows (stale_region).
+        True when it changed."""
+        if region == self.data.region:
+            return False
+        self.data.region = region
+        self.region_changed.emit()
+        return True
+
     def set_context(self, market: str) -> None:
         """Show another market (auction house of a server type and faction)."""
         if not market or market == self.ctx.market:
@@ -292,13 +338,21 @@ class Shared(QObject):
         self.context_changed.emit()
 
     def queue_to_sell(self, item_id: int, suffix: str | None = "", units: int | None = None,
-                      *, market: str | None) -> str:
+                      *, market: str | None, region: str | None = None) -> str:
         """Put an item in the sell queue of Price Broker Forever (it shows the
         queue first in the game) and send it to the addon now. `market` is
         the market of the row it comes from (report 45, PO decision 14): never
         the market the window shows; an unknown market adds nothing. An item
-        already queued is kept as it is. Returns the message shown."""
+        already queued is kept as it is. `region`: the region the row was
+        read for (ECO-F5); another one than the active region adds nothing.
+        None: the active region (a row read at click time). Returns the
+        message shown."""
         from .. import markets, sellqueue
+        if region is not None:
+            stale = stale_region(self.data.region, region)
+            if stale:
+                self.status.emit(stale)
+                return stale
         what = {"item_id": int(item_id), "suffix": suffix or "", "units": units,
                 "market": market or ""}
         plan = sellqueue.plan(self.data.sell_queue(), [what])
@@ -323,10 +377,17 @@ class Shared(QObject):
         from .. import sellqueue
         return sellqueue.plan(self.data.sell_queue(), wanted)
 
-    def apply_queue(self, plan: dict) -> int:
+    def apply_queue(self, plan: dict, region: str | None = None) -> int:
         """Adds the new and re-armed entries of a plan (each once); Data.lua
         is written once after them (listsync.py). Returns how many were
-        written (saved now or waiting to be saved: see saved_text)."""
+        written (saved now or waiting to be saved: see saved_text).
+        `region`: the region the rows were read for (ECO-F5); another one
+        than the active region writes nothing (0). None: the active one."""
+        if region is not None:
+            stale = stale_region(self.data.region, region)
+            if stale:
+                self.status.emit(stale)
+                return 0
         rows = plan["new"] + plan["rearm"]
         with self.sync.batch():
             for r in rows:

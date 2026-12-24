@@ -8,7 +8,7 @@ from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import QMessageBox, QPushButton
 
 from .. import alerts, broker_export, fmt
-from .core import saved_text
+from .core import rows_region, rows_stale, saved_text
 from .page import Page
 from .widgets import Card, Col, DataTable, card_row, label
 
@@ -62,13 +62,14 @@ def actions(listed: list[dict], held: list[dict], flips: list[dict],
     return rows
 
 
-def row_menu(shared, row: dict | None) -> list:
+def row_menu(shared, row: dict | None, shown_region=None) -> list:
     """The right-click menu of a Today row. Add to sell queue uses the row's
     own market and units, never a price (report 45, PO decisions 9 and 14);
     a Buy or Alert row sells nothing you hold, so it has none. A row of an
     auction you have listed (Repost lower, Priced low, "Let it expire, then
     repost") has none either: that auction is still up, so it leads to My
-    auctions instead (decision 11)."""
+    auctions instead (decision 11). shown_region(): the region the rows were
+    read for, asked at click time (ECO-F5); None: the active region."""
     go = (row or {}).get("go")
     if go == "auctions":
         first = [("Open in My auctions", lambda _r: shared.go("sell/auctions"))]
@@ -76,11 +77,24 @@ def row_menu(shared, row: dict | None) -> list:
         first = []
     else:
         first = [("Add to sell queue (Price Broker)", lambda r: shared.queue_to_sell(
-            r["item_id"], r.get("suffix"), r.get("units"), market=r.get("market")))]
+            r["item_id"], r.get("suffix"), r.get("units"), market=r.get("market"),
+            region=(shown_region() or "") if shown_region is not None else None))]
     return first + [
         ("Open the item sheet", lambda r: shared.open_item(r["item_id"], r.get("suffix"))),
         ("Sell (posting assistant)", lambda r: shared.open_item(
             r["item_id"], r.get("suffix"), "assistant"))]
+
+
+def _refused(page) -> bool:
+    """True when the Sell rows shown are not of the active region (ECO-F5):
+    nothing is queued, and Today reads the active region."""
+    stale = rows_stale(page)
+    if not stale:
+        return False
+    page._region_check()
+    page.refresh()
+    page.shared.status.emit(stale)
+    return True
 
 
 def queue_summary(plan: dict) -> str:
@@ -172,7 +186,7 @@ class HomePage(Page):
             Col("gold", "Expected gold", "money", "After the cut: worth of the units (Sell),"
                 " gold if posted again (Repost), net profit (Buy)", 130),
             Col("item_id", "Item ID", "id", hidden=True),
-        ], self.prefs, row_menu=lambda row: row_menu(shared, row))
+        ], self.prefs, row_menu=lambda row: row_menu(shared, row, self._row_region))
         self.table.activated.connect(self._act)
         self.table.set_empty("Nothing to do now. Your auctions are fine, no alert fired and"
                              " nothing in your bags or on the market pays enough. Log in with"
@@ -187,6 +201,11 @@ class HomePage(Page):
                          " Sell, My auctions. You see a summary before anything changes.")
         queue.clicked.connect(self._queue_all)
         self.head_right.addWidget(queue)
+        self.queue_button = queue
+        # ECO-F5: the region the Sell rows shown were read for; the sell queue
+        # is written only for it, and only while it is the active region
+        self._shown_region: str | None = None
+        shared.region_changed.connect(self._region_check)
         self.days = DataTable("today_days", [
             Col("day", "Day"), Col("sales", "Sales (after cut)", "money", width=140),
             Col("deposits", "Lost deposits", "money", width=120),
@@ -207,10 +226,24 @@ class HomePage(Page):
         else:
             self.shared.open_item(row["item_id"], row.get("suffix"))
 
+    # -- the region the rows belong to ------------------------------------------
+    def _row_region(self) -> str | None:
+        """The region of the rows shown, for a row action at click time. A
+        stale one is refused by queue_to_sell; the page then reads again."""
+        if rows_stale(self):
+            self.refresh()
+        return self._shown_region
+
+    def _region_check(self) -> None:
+        self.queue_button.setEnabled(not rows_stale(self))
+
     def _queue_all(self) -> None:
         """Report 45 (PO decision 11): only the rows that sell what you hold
         (Sell) go to the queue, each in its own market, without a price; a
         summary is shown first and nothing changes without Confirm."""
+        if _refused(self):
+            return   # never queued in another region
+        region = rows_region(self)
         wanted = [{"item_id": r["item_id"], "suffix": r.get("suffix") or "",
                    "units": r.get("units"), "market": r.get("market"),
                    "name": r.get("name") or f"Item {r['item_id']}",
@@ -228,7 +261,9 @@ class HomePage(Page):
         if answer != QMessageBox.Yes:
             self.shared.status.emit("Sell queue not changed.")
             return
-        added = self.shared.apply_queue(plan)
+        if _refused(self):
+            return   # the region changed while the question was open
+        added = self.shared.apply_queue(plan, region=region)
         kept = len(plan["kept"]) + len(plan["conflict"])
         self.shared.status.emit(f"{added} added to the sell queue, {kept} kept as they were."
                                 f" {saved_text(self.shared.store)}")
@@ -269,7 +304,8 @@ class HomePage(Page):
         return rows
 
     def refresh(self) -> None:
-        self.load_async(self.shared.ctx, self._load, self._show)
+        region = self.data.region
+        self.load_async(self.shared.ctx, self._load, lambda d: self._show(d, region))
 
     def _load(self, ctx) -> dict:
         """In a thread: everything the page shows."""
@@ -283,7 +319,8 @@ class HomePage(Page):
             "houses": data.house_status(),
         }
 
-    def _show(self, d: dict) -> None:
+    def _show(self, d: dict, region: str | None = None) -> None:
+        self._shown_region = region
         data_time, _auctions, _value = d["totals"]
         pf = d["portfolio"]
         s = pf.summary
@@ -319,6 +356,7 @@ class HomePage(Page):
         self._fill_mine()
         self._fill_push()
         self._fill_notice(d["houses"], data_time)
+        self._region_check()
 
     def _fill_notice(self, houses, data_time) -> None:
         has_data = bool(data_time)

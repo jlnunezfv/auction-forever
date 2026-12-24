@@ -7,8 +7,21 @@ from __future__ import annotations
 from PySide6.QtWidgets import QHBoxLayout, QMessageBox, QPushButton
 
 from .. import markets
+from .core import rows_region, rows_stale
 from .page import Page
 from .widgets import Col, DataTable, label
+
+
+def _refused(page) -> bool:
+    """True when the rows shown are not of the active region (ECO-F4):
+    nothing is written, and the queue of the active region is read."""
+    stale = rows_stale(page)
+    if not stale:
+        return False
+    page.refresh()
+    page.note.setText(stale)
+    page.shared.status.emit(stale)
+    return True
 
 
 class SellQueuePage(Page):
@@ -42,10 +55,14 @@ class SellQueuePage(Page):
                                                                 "assistant"))
         self.table.set_empty("The sell queue is empty. Right-click a row on Today, My auctions"
                              " or In your bags and choose Add to sell queue.")
+        # ECO-F4: the region the rows shown were read for. Remove and Clear
+        # write only to it, and only while it is the active region.
+        self._shown_region: str | None = None
+        shared.region_changed.connect(self._region_check)
         bar = QHBoxLayout()
-        remove = QPushButton("Remove selected")
+        self.remove_button = remove = QPushButton("Remove selected")
         remove.clicked.connect(self._remove_selected)
-        clear = QPushButton("Clear the queue")
+        self.clear_button = clear = QPushButton("Clear the queue")
         clear.clicked.connect(self._clear)
         send = QPushButton("Send to Price Broker now", objectName="Primary")
         send.setToolTip("Write the prices and the queue for the addon now (in the game type"
@@ -67,6 +84,7 @@ class SellQueuePage(Page):
         self.add(self.table, 1)
 
     def refresh(self) -> None:
+        self._shown_region = self.data.region
         rows = self.data.sell_queue(self.shared.ctx.market)
         for r in rows:
             name = r.get("name") or f"Item {r['item_id']}"
@@ -74,8 +92,19 @@ class SellQueuePage(Page):
         self.table.set_rows(rows)
         self.note.setText(f"{len(rows)} in the queue" if rows else "")
         self.prices_note.setVisible(any(r.get("price") for r in rows))
+        self._region_check()
+
+    # -- the region the rows belong to ------------------------------------------
+    def _region_check(self) -> None:
+        """Remove and Clear are on only while the rows shown are of the active
+        region (off from a region change until the rows of the new one show)."""
+        usable = not rows_stale(self)
+        for b in (self.remove_button, self.clear_button):
+            b.setEnabled(usable)
 
     def _remove_selected(self) -> None:
+        if _refused(self):
+            return   # never removed from another region
         rows = self.table.selected()
         with self.shared.sync.batch():   # one export for them all (report 45 C1)
             for r in rows:
@@ -83,7 +112,9 @@ class SellQueuePage(Page):
         self.refresh()
 
     def _remove(self, row: dict, refresh: bool = True) -> None:
-        self.shared.store.remove_from_sell_queue(self.data.region, row["market"],
+        if _refused(self):
+            return   # never removed from another region
+        self.shared.store.remove_from_sell_queue(rows_region(self), row["market"],
                                                  int(row["item_id"]), row.get("suffix") or "")
         if refresh:
             self.refresh()
@@ -92,7 +123,9 @@ class SellQueuePage(Page):
         """Empties the queue of the market shown, after a confirmation that
         names how many entries go (report 45 F7)."""
         from .. import sellqueue
-        market = self.shared.ctx.market
+        if _refused(self):
+            return   # never cleared in another region
+        region, market = rows_region(self), self.shared.ctx.market
         rows = self.shared.data.sell_queue(market)
         count = len(rows)
         if not count:
@@ -104,11 +137,13 @@ class SellQueuePage(Page):
         answer = QMessageBox.question(
             self, "Clear the sell queue",
             f"Remove all {count} item(s) from the sell queue of {markets.name(market)}"
-            f"{posted}?",
+            f" ({str(region).upper()}){posted}?",
             QMessageBox.Yes | QMessageBox.Cancel, QMessageBox.Cancel)
         if answer != QMessageBox.Yes:
             return
-        self.shared.store.clear_sell_queue(self.data.region, market)
+        if _refused(self) or market != self.shared.ctx.market:
+            return   # the region or market changed while the question was open
+        self.shared.store.clear_sell_queue(region, market)
         self.refresh()
 
     def _send(self) -> None:
