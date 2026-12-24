@@ -19,6 +19,11 @@ on:
         description: "Also capture the UI on Windows (ui-captures job; fictitious data; branches other than main only)"
         type: boolean
         default: false
+      ui_shell:
+        description: "Window to capture: classic, new (needs the new window, N-13) or both side by side"
+        type: choice
+        options: [classic, new, both]
+        default: classic
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
@@ -93,23 +98,28 @@ jobs:
             downloader/dist/AuctionForever.exe.sha256
           retention-days: 14
 
-  # UI captures on real Windows (PR N-00, PO decision D-10): screenshots and a
-  # layout report of the window at the 9 sizes of the UX plan, both themes,
-  # on a FICTITIOUS database built by the tool (nothing real is read). Only
-  # when asked for (Run workflow > ui_captures) and never on main. The jobs
-  # above are not changed by it; it builds no exe and its artifact is not
-  # the exe the updater looks for (the updater only takes main's builds).
-  # Retention: clean-artifacts.yml (daily, 03:17 UTC, and after every build of
-  # main) deletes every artifact that is not one of main's 3 newest per name,
-  # so ui-captures is kept only until the next clean (under 24 h, possibly
-  # minutes), whatever retention-days says: download it at once. The results are also printed in the job log and on
-  # the run's page (SUMMARY.md). Cost: see docs/audit/desktop-ux-n00/CAPTURES.md.
+  # UI captures on real Windows (PR N-00, PO decisions D-10 of 22-12 and 6 of
+  # 23-12): screenshots and a layout report of the window at the 9 sizes of the
+  # UX plan, both themes, on a FICTITIOUS database built by the tool (nothing
+  # real is read), with Qt's real `windows` platform (never offscreen). Window:
+  # input ui_shell, classic (default), new or both; `--shell` is passed only
+  # when this branch's tools/ui_matrix.py has it (classic works with every
+  # version). Only when asked for (Run workflow > ui_captures) and never on
+  # main. The jobs above are not changed by it; it builds no exe and its
+  # artifact is not the exe the updater looks for (the updater only takes
+  # main's builds). The artifact `ui-captures` is kept 14 days (retention-days
+  # here, and clean-artifacts.yml keeps ui-captures 14 days); its download is
+  # a ZIP with every capture and index.html (browse / compare). The results are
+  # also printed in the job log and on the run's page (SUMMARY.md and the
+  # checks). Cost and storage: docs/audit/desktop-ux-n00/CAPTURES.md.
   ui-captures:
     if: github.event_name == 'workflow_dispatch' && inputs.ui_captures && github.ref != 'refs/heads/main'
     runs-on: windows-latest
     permissions:
       contents: read
-    timeout-minutes: 45
+    timeout-minutes: 75
+    env:
+      QT_QPA_PLATFORM: windows   # the real Windows platform: real frame, fonts, screen
     defaults:
       run:
         working-directory: downloader
@@ -126,16 +136,76 @@ jobs:
         continue-on-error: true
         run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
       - name: Captures (QT_SCALE_FACTOR 1 / 1.25 / 1.5, real Windows window)
-        run: python tools/ui_matrix.py --out ../ui-captures --scaling qt --no-zip
+        shell: bash
+        env:
+          UI_SHELL: ${{ inputs.ui_shell || 'classic' }}
+        run: |
+          args=(--out ../ui-captures --scaling qt --no-zip)
+          help="$(python tools/ui_matrix.py --help)"   # (not piped: grep -q + pipefail)
+          if grep -qE -- "--shell \{([a-z]+,)*${UI_SHELL}(,[a-z]+)*\}" <<<"$help"; then
+            args+=(--shell "$UI_SHELL")
+          elif [ "$UI_SHELL" != classic ]; then
+            echo "::error::tools/ui_matrix.py of this branch has no --shell $UI_SHELL (the new window's captures need N-13 or later)"
+            exit 1
+          fi
+          echo "python tools/ui_matrix.py ${args[*]}"
+          python tools/ui_matrix.py "${args[@]}"
+      - name: Check that the real windows platform was used (not offscreen)
+        shell: bash
+        run: |
+          python - <<'EOF'
+          import json, pathlib, sys
+          root = pathlib.Path("../ui-captures")
+          reports = [p for p in (root / "report.json", root / "classic" / "report.json",
+                                 root / "new" / "report.json") if p.is_file()]
+          bad = [(str(p), r.get("platform")) for p in reports
+                 for r in json.loads(p.read_text(encoding="utf-8"))["runs"]
+                 if r.get("platform") != "windows"]
+          print("reports:", [str(p) for p in reports], "not windows:", bad)
+          sys.exit(1 if bad or not reports else 0)
+          EOF
+      - name: The runner's display as Windows reports it (bounds, working area, DPI, taskbar)
+        if: always()
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          Add-Type -AssemblyName System.Windows.Forms
+          New-Item -ItemType Directory -Force ../ui-captures | Out-Null
+          $all = [System.Windows.Forms.Screen]::AllScreens
+          $p = [System.Windows.Forms.Screen]::PrimaryScreen
+          $b = $p.Bounds; $w = $p.WorkingArea
+          $dpi = (Get-ItemProperty 'HKCU:\Control Panel\Desktop\WindowMetrics' -ErrorAction SilentlyContinue).AppliedDPI
+          $tb = @{ top = $w.Top - $b.Top; left = $w.Left - $b.Left; bottom = $b.Bottom - $w.Bottom; right = $b.Right - $w.Right }
+          [ordered]@{
+            source = "PowerShell System.Windows.Forms.Screen (process not DPI aware)"
+            screens = $all.Count; device = $p.DeviceName
+            bounds = @($b.X, $b.Y, $b.Width, $b.Height)
+            working_area = @($w.X, $w.Y, $w.Width, $w.Height)
+            taskbar_px = $tb; applied_dpi = $dpi
+            scaling_percent = if ($dpi) { [math]::Round($dpi * 100 / 96) } else { $null }
+            video = (Get-CimInstance Win32_VideoController | Select-Object -First 1 -Property CurrentHorizontalResolution, CurrentVerticalResolution)
+          } | ConvertTo-Json -Depth 4 | Set-Content -Encoding utf8 ../ui-captures/windows_screen.json
+          Get-Content ../ui-captures/windows_screen.json
+      - name: index.html (browse and compare) and the checks, tagged with their source
+        if: always()
+        shell: bash
+        run: |
+          if [ -f tools/ui_index.py ] && { [ -f ../ui-captures/report.json ] || [ -f ../ui-captures/classic/report.json ] || [ -f ../ui-captures/new/report.json ]; }; then
+            python tools/ui_index.py ../ui-captures --markdown > ../ui-checks.md
+            cat ../ui-checks.md
+          else
+            echo "no report.json (the captures failed) or no tools/ui_index.py" > ../ui-checks.md
+          fi
       - name: Summary in the job log and on the run's page (readable without the artifact)
         if: always()
         shell: bash
         run: |
           cat ../ui-captures/SUMMARY.md || echo "no SUMMARY.md (the captures failed)"
           cat ../ui-captures/SUMMARY.md >> "$GITHUB_STEP_SUMMARY" || true
+          { echo; echo "## Checks (offscreen / Windows real / manual)"; echo; tail -n +2 ../ui-checks.md; } >> "$GITHUB_STEP_SUMMARY" || true
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: ui-captures
           path: ui-captures/
-          retention-days: 7   # in practice < 24 h: see the comment above the job
+          retention-days: 14   # kept 14 days: clean-artifacts.yml keeps ui-captures 14 days too

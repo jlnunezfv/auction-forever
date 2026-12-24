@@ -2890,6 +2890,27 @@ def html() -> str:
     return "\n".join(parts)
 
 
+# Qt lays out a space that starts a new format run (the space after </b>,
+# </span>, </code>...) with the line before it when the line breaks there, so
+# that line is up to a space wider than the text and the text scrolls sideways
+# by a pixel (Windows fonts, Help at 1366x768 150 %: 842 px in an 841 px view;
+# PO 24-12). The space goes inside the run it follows: the same text, and the
+# line ends inside the view. <pre> keeps its spaces as they are. Used by the
+# texts of the new window (gui/fit.py); html() itself is unchanged, and so
+# are the classic Help and Save as HTML (delta review 24-12, P2-3). A link
+# (</a>) keeps its space after it: moved inside, the underline and the
+# click target would run one space past the link's text (P3-4).
+_SPACE_AFTER_RUN = re.compile(r"(</(?:b|i|em|strong|span|code|tt|sub|sup)>)[ \t\r\n]+")
+_PRE = re.compile(r"(<pre\b.*?</pre>)", re.S | re.I)
+
+
+def keep_spaces_in_their_run(text: str) -> str:
+    """'<b>censored</b>\\nthere' -> '<b>censored </b>there' outside <pre>."""
+    return "".join(part if part[:4].lower() == "<pre" else
+                   _SPACE_AFTER_RUN.sub(lambda m: " " + m.group(1), part)
+                   for part in _PRE.split(text))
+
+
 def markdown() -> str:
     """The same text as Markdown (default values), for docs/methodology.md."""
     out = ["# Formulas & methodology", "",

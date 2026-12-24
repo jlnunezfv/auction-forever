@@ -25,6 +25,12 @@ What only this window shows:
   developer tools" (Settings › Preferences or the ☰ menu);
 * provisional panels of Help (Getting started, workflow, shortcuts, release
   notes), Data › Status and Lab › Profiling (§2.1) above the page they host.
+* the window sizes of §3.2 (UX N-13, gui/fit.py): it fits 853x432 logical
+  px; each hosted page scrolls vertically (Today, Flips and Sell queue never
+  sideways), header buttons and sub page tabs that do not fit go to "⋯",
+  every destination stays visible, dialogs fit the available space with
+  their buttons visible, the first window takes 90 % of the available space
+  and a saved geometry that does not fit is moved inside.
 
 No economic logic lives here: the market chip only opens Settings at
 "Auction house shown now" (what the pages show; it does not write your own
@@ -36,14 +42,14 @@ from __future__ import annotations
 
 import time
 
-from PySide6.QtCore import QEvent, QStringListModel, Qt
+from PySide6.QtCore import QEvent, QRect, QStringListModel, Qt
 from PySide6.QtGui import QKeySequence, QShortcut
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QCompleter, QFrame, QGridLayout, QHBoxLayout,
+from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QCompleter, QFrame, QGridLayout, QHBoxLayout,
                                QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu,
-                               QPushButton, QStackedWidget, QToolButton, QVBoxLayout, QWidget)
+                               QPushButton, QTabBar, QToolButton, QVBoxLayout, QWidget)
 
 from .. import __version__
-from . import d04, host, nav
+from . import d04, fit, host, nav
 from .main_window import MainWindow
 from .syncbuttons import SyncButton
 from .ui.style import Themed, qss
@@ -88,6 +94,12 @@ QToolButton#ShellSignal {{ color: {text_muted}; }}
 """
 RAIL_LIST = ("QListWidget::item {{ padding: 9px 0px; margin: 1px 6px;"
              " border-radius: {r_control}px; }}")
+# UX N-13: a window too low for the destinations: lower rows (sidebar or rail).
+ROW_PAD, ROW_PAD_COMPACT = 9, 3
+COMPACT_LIST = ("QListWidget::item {{ padding: 3px 14px; margin: 0px 8px;"
+                " border-radius: {r_control}px; }}")
+COMPACT_RAIL = ("QListWidget::item {{ padding: 3px 0px; margin: 0px 6px;"
+                " border-radius: {r_control}px; }}")
 
 
 class _Chrome(Themed, QWidget):
@@ -124,9 +136,20 @@ class ShellWindow(MainWindow):
         self._side_mode = "expanded"           # expanded / rail / overlay
         self._side_choice: str | None = None   # ☰ in a wide window: expanded or rail
         self._overlay_open = False
+        self._side_expanded = True
+        self._nav_style: tuple[bool, bool] | None = None   # (expanded, compact) applied
         self.panels: dict[str, QWidget] = {}
+        # (available space, frame) used instead of the screen's (tools/ui_matrix.py)
+        self.area_override: tuple[QRect, tuple[int, int]] | None = None
         super().__init__(shared)
         self.setWindowTitle(f"Auction Forever {__version__} · new layout")
+        # UX N-13 (plan 25 §3.2): the smallest approved space, 853x432, fits.
+        self.setMinimumSize(fit.MIN_WINDOW)
+        self.place_window(bool(shared.prefs["window"]))
+        self.dialog_fitter = fit.DialogFitter(self)
+        app = QApplication.instance()
+        if app is not None:
+            app.installEventFilter(self.dialog_fitter)
         self._update_side_mode()
 
     # -- building (hooks of MainWindow) -------------------------------------------------
@@ -151,7 +174,10 @@ class ShellWindow(MainWindow):
         sub_layout.setContentsMargins(16, 4, 16, 0)
         self.subnav = self._subnav()
         sub_layout.addWidget(self.subnav)
+        self.subnav_more = fit.more_button("More sub pages")
+        sub_layout.addWidget(self.subnav_more)
         sub_layout.addStretch(1)
+        self.subnav_holder.installEventFilter(self)
         right.addWidget(self.subnav_holder)
         # A sub page hosting several pages (Results › Trades, Data › Downloads).
         self.hostbar_holder = QFrame(objectName="HostBar")
@@ -161,7 +187,10 @@ class ShellWindow(MainWindow):
         self.hostbar.tabBarClicked.disconnect()
         self.hostbar.tabBarClicked.connect(self._hostbar_clicked)
         host_layout.addWidget(self.hostbar)
+        self.hostbar_more = fit.more_button("More pages of this sub page")
+        host_layout.addWidget(self.hostbar_more)
         host_layout.addStretch(1)
+        self.hostbar_holder.installEventFilter(self)
         self.hostbar_holder.hide()
         right.addWidget(self.hostbar_holder)
         # The band and the provisional panels of the route shown.
@@ -175,7 +204,8 @@ class ShellWindow(MainWindow):
             self.panels[route] = panel
             panel_layout.addWidget(panel)
         right.addWidget(self.panel_area)
-        self.stack = QStackedWidget()
+        # Each page in a scroll area (UX N-13): it never forces the window's size.
+        self.stack = fit.PageStack()
         right.addWidget(self.stack, 1)
         body.addLayout(right, 1)
         outer.addWidget(self.body, 1)
@@ -296,7 +326,7 @@ class ShellWindow(MainWindow):
         self.sync_addon.clicked.connect(self._addon_clicked)
         self.tiles = QWidget()
         tiles = QVBoxLayout(self.tiles)
-        tiles.setContentsMargins(8, 0, 8, 0)
+        tiles.setContentsMargins(6, 0, 6, 0)   # N-13: "Import in-game" whole
         tiles.setSpacing(6)
         for button in self.addon_buttons.values():
             tiles.addWidget(button)
@@ -551,6 +581,23 @@ class ShellWindow(MainWindow):
         self.go("help/shortcuts")
 
     # -- sidebar and sub pages ---------------------------------------------------------
+    def _subnav(self) -> QTabBar:
+        """The tabs of the sub pages: never elided nor scrolled (UX N-13); those
+        that do not fit go to the "⋯" beside them (_fit_tabs)."""
+        bar = fit.TabStrip(objectName="SubNav")
+        bar.setExpanding(False)
+        bar.setDrawBase(False)
+        bar.setDocumentMode(True)
+        bar.setFocusPolicy(Qt.NoFocus)
+        bar.tabBarClicked.connect(self._subnav_clicked)
+        return bar
+
+    def _fit_tabs(self) -> None:
+        for bar, more, holder in ((self.subnav, self.subnav_more, self.subnav_holder),
+                                  (self.hostbar, self.hostbar_more, self.hostbar_holder)):
+            margins = holder.layout().contentsMargins()
+            fit.fit_tabs(bar, more, holder.width() - margins.left() - margins.right())
+
     def nav_row(self, key: str) -> int:
         dest = (key or "").partition("#")[0].partition("/")[0]
         for i in range(self.nav.count()):
@@ -573,6 +620,7 @@ class ShellWindow(MainWindow):
         dest = sid.partition("/")[0]
         subs = self._visible_subs(dest)
         bar = self.subnav
+        fit.unfold_tabs(bar)
         bar.blockSignals(True)
         if self._subnav_dest != dest:
             while bar.count():
@@ -584,6 +632,7 @@ class ShellWindow(MainWindow):
         bar.setCurrentIndex(next((i for i in range(bar.count()) if bar.tabData(i) == sid), 0))
         bar.blockSignals(False)
         self.subnav_holder.setVisible(len(subs) > 1)
+        self._fit_tabs()
 
     def _subnav_clicked(self, index: int) -> None:
         sid = self.subnav.tabData(index)
@@ -592,6 +641,7 @@ class ShellWindow(MainWindow):
 
     def _fill_hostbar(self, base: str, sub: nav.Sub, index: int) -> None:
         bar = self.hostbar
+        fit.unfold_tabs(bar)
         bar.blockSignals(True)
         while bar.count():
             bar.removeTab(0)
@@ -603,6 +653,7 @@ class ShellWindow(MainWindow):
             bar.setCurrentIndex(index)
         bar.blockSignals(False)
         self.hostbar_holder.setVisible(len(sub.hosts) > 1)
+        self._fit_tabs()
 
     def _hostbar_clicked(self, index: int) -> None:
         route = self.hostbar.tabData(index)
@@ -656,6 +707,7 @@ class ShellWindow(MainWindow):
                 self.subnav.setTabText(i, f"{sub.label}  ({count} new)")
             else:
                 self.subnav.setTabText(i, self._sub_text(sid, sub.label))
+        self._fit_tabs()
         self.market_chip.setText(self.shared.ctx.name)
         self._update_signals()
 
@@ -692,6 +744,7 @@ class ShellWindow(MainWindow):
         self.dev_tools = on
         self.shared.prefs[host.DEV_TOOLS_PREF] = on
         self._fill_sidebar_texts()
+        self._fit_sidebar_height()
         if not on and self.route is not None and not nav.shown(self.route, False):
             self.history = [r for r in self.history if r == "item" or nav.shown(r, False)]
             self.forward_history = [r for r in self.forward_history
@@ -724,24 +777,59 @@ class ShellWindow(MainWindow):
             if layout.indexOf(self.sidebar) >= 0:
                 layout.removeWidget(self.sidebar)
             self._side_mode = mode
+            # the rows' texts first: the rail hides the "APP" header, so the
+            # height of the destinations is measured with the rows of this mode
+            self._fill_sidebar_texts()
             self._set_sidebar_width(expanded=True)
             if not self._overlay_open:
                 self.sidebar.hide()
-            self._fill_sidebar_texts()
             return
         self._overlay_open = False
         if layout.indexOf(self.sidebar) < 0:
             layout.insertWidget(0, self.sidebar)
         self._side_mode = mode
+        self._fill_sidebar_texts()
         self._set_sidebar_width(expanded=mode == "expanded")
         self.sidebar.show()
-        self._fill_sidebar_texts()
 
     def _set_sidebar_width(self, expanded: bool) -> None:
         self.sidebar.setFixedWidth(SIDEBAR_WIDTH if expanded else RAIL_WIDTH)
-        self.app_title.setVisible(expanded)
-        self.tiles.setVisible(expanded)
-        self.nav.setStyleSheet("" if expanded else qss(RAIL_LIST))
+        self._side_expanded = expanded
+        self._fit_sidebar_height()
+
+    def nav_height(self, compact: bool = False) -> int:
+        """The height the destinations take in the sidebar, every row shown."""
+        pad = ROW_PAD_COMPACT if compact else ROW_PAD
+        line = self.nav.fontMetrics().height()
+        rows = sum(line + 2 * pad + (0 if compact else 2) for i in range(self.nav.count())
+                   if not self.nav.item(i).isHidden())
+        return rows + 2 * self.nav.frameWidth() + 4
+
+    def _fit_sidebar_height(self) -> None:
+        """UX N-13: every destination stays visible. In a window too low for
+        the destinations, the sync tiles give way first (their state is in the
+        top bar's signals and in Data › Status; Ctrl+D downloads), then the
+        app's title, then the rows get lower."""
+        expanded = self._side_expanded
+        if not self.body.isVisible():   # not laid out yet: decided when shown (resize)
+            self.tiles.setVisible(expanded)
+            self.app_title.setVisible(expanded)
+            return
+        side = self.sidebar.layout()
+        margins, gap = side.contentsMargins(), max(0, side.spacing())
+        height = self.body.height() - margins.top() - margins.bottom()
+        # each part above or below the list also takes the layout's spacing
+        title = self.app_title.sizeHint().height() + gap if expanded else 0
+        tiles = self.tiles.sizeHint().height() + max(16, gap) if expanded else 0
+        nav = self.nav_height()
+        self.tiles.setVisible(expanded and title + nav + tiles <= height)
+        self.app_title.setVisible(expanded and title + nav <= height)
+        compact = nav > height - (title if self.app_title.isVisibleTo(self.sidebar) else 0)
+        if self._nav_style != (expanded, compact):
+            self._nav_style = (expanded, compact)
+            sheet = ((COMPACT_LIST if expanded else COMPACT_RAIL) if compact
+                     else ("" if expanded else RAIL_LIST))
+            self.nav.setStyleSheet(qss(sheet) if sheet else "")
 
     def _open_overlay(self) -> None:
         self._overlay_open = True
@@ -759,6 +847,7 @@ class ShellWindow(MainWindow):
         super().resizeEvent(event)
         if hasattr(self, "body"):
             self._update_side_mode()
+            self._fit_tabs()
             # The signals and the switch's text give way in a narrow window.
             narrow = self.width() < OVERLAY_BELOW
             self.signal_ingame.setVisible(not narrow)
@@ -766,10 +855,36 @@ class ShellWindow(MainWindow):
                                       else host.SWITCH_TEXT[host.CLASSIC])
 
     def eventFilter(self, obj, event) -> bool:  # noqa: N802 - Qt name
-        if obj is getattr(self, "body", None) and event.type() == QEvent.Resize \
-                and self._overlay_open:
-            self.sidebar.setGeometry(0, 0, SIDEBAR_WIDTH, self.body.height())
+        if obj is getattr(self, "body", None) and event.type() == QEvent.Resize:
+            if self._overlay_open:
+                self.sidebar.setGeometry(0, 0, SIDEBAR_WIDTH, self.body.height())
+            self._fit_sidebar_height()
+        elif event.type() == QEvent.Resize and obj in (getattr(self, "subnav_holder", None),
+                                                       getattr(self, "hostbar_holder", None)):
+            self._fit_tabs()
         return super().eventFilter(obj, event)
+
+    # -- the window's size (UX N-13, plan 25 §3.2) ----------------------------------------
+    def inner_area(self) -> tuple[QRect, tuple[int, int]]:
+        """(The available space of the window's screen, the window frame): what
+        dialogs must fit in. The frame is measured when the system draws one."""
+        if self.area_override is not None:
+            return self.area_override
+        screen = self.screen() or QApplication.primaryScreen()
+        frame = fit.FRAME
+        fg, g = self.frameGeometry(), self.geometry()
+        if fg.width() > g.width() and fg.height() > g.height():
+            frame = (fg.width() - g.width(), fg.height() - g.height())
+        return screen.availableGeometry(), frame
+
+    def place_window(self, saved: bool) -> None:
+        """The first window takes 90 % of the available space; a saved geometry
+        (restored by MainWindow) is moved and shrunk inside it when it does not fit."""
+        if self.isMaximized() or self.isFullScreen():
+            return
+        area, frame = self.inner_area()
+        self.setGeometry(fit.place(area, self.geometry() if saved else None, frame))
+
 
     # -- B1 ----------------------------------------------------------------------------
     def auto_buy_list_notice(self) -> bool:
