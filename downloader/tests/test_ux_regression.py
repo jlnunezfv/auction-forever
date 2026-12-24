@@ -42,7 +42,7 @@ from auction_forever.gui.shell import ShellWindow  # noqa: E402
 from auction_forever.gui.ui.sync import UNKNOWN, SyncModel  # noqa: E402
 from auction_forever.prefs import Prefs  # noqa: E402
 from test_shell import dispose, settled  # noqa: E402
-from test_sizes import SIZES, at_size  # noqa: E402
+from test_sizes import SIZES, at_size, themed  # noqa: E402
 
 # Prototype v2.3.1, scenario "recent" (resultados/scroll_9_tamanos.txt, line 2;
 # RESULTADOS_PRUEBAS_V2_3_1.md §3): px to scroll on Today before the first
@@ -88,6 +88,7 @@ def window(qapp, tmp_path_factory):
     shared.actions.update({"config": lambda: cfg, "save_config": lambda c: "",
                            "interval": lambda: 15, "progress": lambda: None})
     w = ShellWindow(shared)
+    themed(w, "dark")   # the app's style sheet (its font sizes and paddings), as shipped
     w.show()
     settled(w)
     # the stage is set by the scenario, not read from the app's records
@@ -162,6 +163,7 @@ def measure(window, size: str, want: tuple[int, int]) -> dict:
         "hidden": fit.hidden(),
         "font_px": QFontInfo(view.font()).pixelSize(),
         "app_font_px": QFontInfo(QApplication.font()).pixelSize(),
+        "page_font_px": QFontInfo(page.font()).pixelSize(),
         "queue_scroll": queue_need,
         "first_sell_scroll": sell_need,
         "sell_rows_visible": visible,
@@ -189,12 +191,23 @@ def test_today_at_the_nine_sizes(window):
         for size, available in SIZES.items():
             want = at_size(window, available)
             m = measure(window, size, want)
+            m["want"] = list(want)
             results[f"{size} {what_moved}"] = m
+    out = os.environ.get("AF_UX_MEASURE_OUT")
+    if out:     # written before the checks, so that a failing run is measured too
+        Path(out).write_text(json.dumps({"prototype_queue_scroll": PROTOTYPE_QUEUE_SCROLL,
+                                         "results": results}, indent=1), encoding="utf-8")
+    for key, m in results.items():
+        size, what_moved = key.split(" ")
+        want = tuple(m["want"])
+        if True:
             label = (size, what_moved, m)
             assert m["window_over"] == 0 and m["page_hscroll"] == 0, label
             assert m["table_hscroll"] == 0, label
             assert m["p1_ok"], label
-            assert m["font_px"] == m["app_font_px"] and m["font_px"] >= MIN_FONT_PX, label
+            # no shrink: the table's text is not smaller than the page's or the
+            # application's (a full run's earlier tests may leave the two apart)
+            assert m["font_px"] >= max(m["app_font_px"], m["page_font_px"], MIN_FONT_PX), label
             assert m["queue_scroll"] is not None, label
             assert m["sell_rows_visible"] >= (3 if what_moved == "closed" else 1) or \
                 m["queue_scroll"] > 0, label
@@ -208,10 +221,6 @@ def test_today_at_the_nine_sizes(window):
             assert m["queue_scroll"] <= PROTOTYPE_QUEUE_SCROLL[size], label
             if what_moved == "closed":
                 assert m["queue_scroll"] == 0, label
-    out = os.environ.get("AF_UX_MEASURE_OUT")
-    if out:
-        Path(out).write_text(json.dumps({"prototype_queue_scroll": PROTOTYPE_QUEUE_SCROLL,
-                                         "results": results}, indent=1), encoding="utf-8")
     closed = [results[f"{s} closed"]["queue_scroll"] for s in SIZES]
     assert sum(1 for v in closed if v == 0) >= 7          # the prototype: 7 of 9 at 0
 
