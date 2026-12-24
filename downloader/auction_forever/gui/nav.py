@@ -121,7 +121,7 @@ def classic_tuples() -> tuple[tuple, tuple]:
 _PROFIT = ("Profit by item", "Profit by day")
 NEW: tuple[Dest, ...] = (
     Dest("today", "Today", "\u2302", (
-        Sub("today", "Today", (Host("home"),), note="page_today from N-20"),), "Ctrl+1"),
+        Sub("today", "Today", (Host("today"),), note="page_today (N-20)"),), "Ctrl+1"),
     Dest("sell", "Sell", "$", (
         Sub("auctions", "My auctions", (Host("myauctions"),),
             note="My results and Selling results go to Results > Trades in N-31"),
@@ -184,7 +184,13 @@ DETAIL_PAGES = ("item",)
 
 # Pages only the new window has (its own pages, plan 25 §2.1): the classic
 # window never makes them.
-SHELL_PAGES = ("status",)
+SHELL_PAGES = ("status", "today")
+
+# Classic pages that a page of the new window replaces there (phase 2, design
+# 30): classic page key -> the new page. The new window does not make the
+# classic page; the classic window keeps it, unchanged. Rollback of one: host
+# the classic page again in NEW and remove it here.
+REPLACED = {"home": "today"}
 
 # Keys the new window keeps for itself (plan 25 §1.1), besides the
 # destinations' own (Dest.shortcut).

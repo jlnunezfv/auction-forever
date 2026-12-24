@@ -265,8 +265,9 @@ def test_rules_and_keys_are_checked(qapp, tmp_path):
 
 def test_no_classic_table_uses_a_new_key():
     gui = Path(__file__).resolve().parents[1] / "auction_forever" / "gui"
+    # page_today.py: Today of the new window only (nav.SHELL_PAGES, N-20)
     text = "\n".join(p.read_text(encoding="utf-8") for p in gui.rglob("*.py")
-                     if p.name != "fitcols.py")
+                     if p.name not in ("fitcols.py", "page_today.py"))
     for key in NEW_TABLE_KEYS:
         assert f'"{key}"' not in text and f"'{key}'" not in text, key
 

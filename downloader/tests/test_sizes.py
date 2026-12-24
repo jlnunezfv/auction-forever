@@ -774,7 +774,11 @@ def test_classic_pages_keep_their_rows(qapp, tmp_path):
     try:
         assert s.pages["crafting"].findChildren(QWidget, "FlowRow")
         assert fit.PRE_WRAP in s.pages["methodology"].text.document().defaultStyleSheet()
-        for key in fit.NO_HSCROLL:                    # Today, Flips, Sell queue: N-20 / N-23
+        # Today, Flips, Sell queue (N-20 / N-23); "home" is the classic Today,
+        # replaced in the new window by "today" (nav.REPLACED)
+        kept = [k for k in fit.NO_HSCROLL if k in s.pages]
+        assert set(fit.NO_HSCROLL) - set(kept) == set(nav.REPLACED) and "today" in kept
+        for key in kept:
             assert not s.pages[key].findChildren(QWidget, "FlowRow"), key
     finally:
         dispose(s)
