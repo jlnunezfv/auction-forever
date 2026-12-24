@@ -447,7 +447,26 @@ def test_a_space_after_a_format_run_goes_inside_it_outside_pre():
     assert methodology.keep_spaces_in_their_run(pre + " <b>e</b> f") == pre + " <b>e </b>f"
     page = methodology.keep_spaces_in_their_run(methodology.html())
     outside = re.sub(r"<pre\b.*?</pre>", "", page, flags=re.S)
-    assert not re.search(r"</(a|b|i|em|strong|span|code|tt|sub|sup)>\s", outside)
+    assert not re.search(r"</(b|i|em|strong|span|code|tt|sub|sup)>\s", outside)
+    # delta review 24-12, P3-4: a link never underlines a space after its text
+    assert not re.search(r"\s</a>", outside)
+    assert re.findall(r"<a\b[^>]*>.*?</a>", page, flags=re.S) == \
+        re.findall(r"<a\b[^>]*>.*?</a>", methodology.html(), flags=re.S)
+
+
+# The two tables of methodology.html() exactly as on main (delta review 24-12,
+# P2-3: the classic Help and Save as HTML are unchanged; neither has a width).
+MAIN_TABLE_TAGS = ['<table border="1" cellspacing="0" cellpadding="3">',
+                   "<table cellpadding='3'>"]
+
+
+def test_classic_methodology_tables_are_as_on_main():
+    from auction_forever import methodology
+    text = methodology.html()
+    assert re.findall(r"<table[^>]*>", text) == MAIN_TABLE_TAGS
+    # the new window's transform never touches a table tag either
+    assert re.findall(r"<table[^>]*>", methodology.keep_spaces_in_their_run(text)) == \
+        MAIN_TABLE_TAGS
 
 
 def test_methodology_tables_take_their_natural_width():
