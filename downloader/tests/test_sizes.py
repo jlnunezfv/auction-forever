@@ -347,8 +347,9 @@ def test_wide_pages_wrap_their_rows_instead_of_scrolling_sideways(qapp, tmp_path
             scroll = w.stack.scroll_of(page)
             assert page.minimumSizeHint().width() <= scroll.viewport().width(), (size, route)
             assert scroll.horizontalScrollBar().maximum() == 0, (size, route)
-            assert sideways(page) == [], (size, route, text_widths(page),
-                                          overflow_report(page))
+            report = overflow_report(page)
+            print("\n".join([f"{size} {route}"] + report))   # whole, in "Captured stdout"
+            assert sideways(page) == [], (size, route, text_widths(page), report)
     finally:
         dispose(w)
 
@@ -509,9 +510,11 @@ def test_help_texts_are_never_wider_than_their_view(qapp, tmp_path, size):
                 assert text.property(fit.KEEP_RUN_SPACES), route   # set by wrap_preformatted
             for _ in range(2):
                 QApplication.processEvents()
-            assert sideways(page) == [], (size, route, text_widths(page), overflow_report(page))
+            report = overflow_report(page)
+            print("\n".join([f"{size} {route}"] + report))   # whole, in "Captured stdout"
+            assert sideways(page) == [], (size, route, text_widths(page), report)
             wide = [(v, d) for _n, v, _tw, d, _i, _m in text_widths(page) if d > v]
-            assert wide == [], (size, route, text_widths(page), overflow_report(page))
+            assert wide == [], (size, route, text_widths(page), report)
     finally:
         dispose(w)
 
