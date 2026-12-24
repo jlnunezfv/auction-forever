@@ -465,7 +465,7 @@ class ShellWindow(MainWindow):
         grid.addWidget(QLabel("<b>Interface</b>: the new layout (a preview; the classic window"
                               " is still the default)."), 0, 0)
         back = QPushButton(host.SWITCH_TEXT[host.CLASSIC])
-        back.setToolTip(host.SWITCH_TIP[host.CLASSIC])
+        back.setToolTip(host.switch_tip(host.CLASSIC))
         back.clicked.connect(lambda: self.switch_layout(host.CLASSIC))
         grid.addWidget(back, 0, 1)
         self.dev_check = QCheckBox("Show developer tools (Lab: App accuracy, Validation Center,"
@@ -771,6 +771,11 @@ class ShellWindow(MainWindow):
         self.what_moved_short.setTextInteractionFlags(Qt.TextBrowserInteraction)  # Tab, Enter
         self.what_moved_short.setToolTip("The list of every key is also in More ☰ › Keyboard"
                                          " shortcuts.")
+        # delta review 24-12, P3-5: links in a label are read worse than buttons by a
+        # screen reader: the label says what it is and which links it holds, and
+        # it takes the keyboard focus (Tab moves between the links, Enter opens one)
+        self.what_moved_short.setFocusPolicy(Qt.StrongFocus)
+        self._name_what_moved_short()
         self.what_moved_short.linkActivated.connect(self._what_moved_link)
         self.what_moved_short.hide()
         layout.addWidget(self.what_moved_short, 1)
@@ -801,6 +806,14 @@ class ShellWindow(MainWindow):
         frame.hide()
         return frame
 
+    def _name_what_moved_short(self) -> None:
+        """The compact line's accessible name and description (P3-5)."""
+        toggle = WHAT_MOVED_HIDE if self.what_moved_opened else WHAT_MOVED_SHOW
+        self.what_moved_short.setAccessibleName("What moved: new keys in this layout")
+        self.what_moved_short.setAccessibleDescription(
+            f"Links: {toggle}, Got it, Keep classic shortcuts. Tab moves between the links;"
+            " Enter or Space opens one.")
+
     def _what_moved_link(self, href: str) -> None:
         if href == WHAT_MOVED_TOGGLE:
             self.open_what_moved(not self.what_moved_opened)
@@ -813,6 +826,7 @@ class ShellWindow(MainWindow):
         """The compact card's "Show what moved" / "Hide the list"."""
         self.what_moved_opened = opened
         self.what_moved_short.setText(what_moved_line(opened))
+        self._name_what_moved_short()
         self._fit_what_moved()
 
     def _what_moved_height(self, label: QLabel) -> int:
@@ -860,6 +874,7 @@ class ShellWindow(MainWindow):
         if not compact and self.what_moved_opened:     # a lower window starts closed
             self.what_moved_opened = False
             self.what_moved_short.setText(what_moved_line(False))
+            self._name_what_moved_short()
         opened = compact and self.what_moved_opened
         card.layout().setContentsMargins(*WHAT_MOVED_MARGINS[form])
         self.what_moved_short.setVisible(compact)

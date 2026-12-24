@@ -9,7 +9,7 @@ from PySide6.QtWidgets import (QComboBox, QHBoxLayout, QLineEdit, QMenu, QPushBu
                                QSpinBox, QSplitter, QTabWidget, QToolButton, QVBoxLayout,
                                QWidget)
 
-from .. import crafting, dbfiles, fmt, matrisk, tsm_data
+from .. import crafting, dbfiles, fmt, matrisk, preview, tsm_data
 from .core import saved_text
 from .page import Page
 from .theme import colors
@@ -388,8 +388,10 @@ class CraftingPage(Page):
             self.info.setText(
                 "No recipe yet. Install Price Broker Forever 1.2.0 or newer (Settings), then in"
                 " the game open the window of each profession of your characters: the addon"
-                " records every recipe of it. Log out or type /reload so WoW saves the file;"
-                " the app reads it within 5 minutes. " + status["tsm"])
+                " records every recipe of it. Log out or type /reload so WoW saves the file"
+                # delta review 24-12, P2-2: in preview the app never reads it
+                + (f". {preview.GAME_FILES_OFF} " if preview.active() else
+                   "; the app reads it within 5 minutes. ") + status["tsm"])
         else:
             self.info.setText(
                 f"{status['recipes']:,} recipes of {status['professions']} professions;"

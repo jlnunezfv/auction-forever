@@ -356,13 +356,16 @@ def data_allows(data_time: float | None, now: float) -> Row:
 def blizzard_flow(data_time: float | None, market: str, interval_min: float | None,
                   last_run_at: float | None, requests_hour: int | None,
                   now: float) -> Flow:
-    rows = [Row("Last download", _clock(data_time) if data_time else "none yet",
-                "" if data_time else BAD),
+    from . import preview
+    # delta review 24-12, P3-3: no data in the copy is not a fault in preview
+    missing = MUTED if preview.active() else BAD
+    rows = [Row("Last download", _clock(data_time) if data_time else
+                ("none in the copy" if preview.active() else "none yet"),
+                "" if data_time else missing),
             Row("Snapshot age", age_text(now - data_time) if data_time else "unknown",
-                "" if data_time else BAD),
+                "" if data_time else missing),
             data_allows(data_time, now),
             Row("Market", market or "\u2014")]
-    from . import preview
     if interval_min and preview.active():
         # PO 24-12: the saved interval, and that no automatic download runs
         rows.append(Row("Automatic download", preview.effective(f"every {interval_min:g} min"),
@@ -380,6 +383,18 @@ def game_flow(ingame: dict | None, ack_load_at: float | None, now: float) -> Flo
     ingame = ingame or {}
     copied = ingame.get("last_copy_at")
     checked = ingame.get("last_check_at")
+    from . import preview
+    if preview.active():   # delta review 24-12, P3-3: the game's files are not read
+        off = f" \u00b7 {preview.OFF}"
+        return Flow("game", FLOW_TITLES["game"], (
+            Row("In-game scan read", (f"{_clock(copied)} (in the copy)" if copied else
+                                      "no scan in the copy") + off, MUTED),
+            Row("Addon files checked", (_clock(checked) if checked else "not checked") + off,
+                MUTED),
+            Row("In-game scans stored", f"{int(ingame.get('scans') or 0):,}"),
+            Row("Newest addon load seen", (f"{_clock(ack_load_at)} (it does not say which"
+                                           " Data.lua)" if ack_load_at else
+                                           "none imported") + off, MUTED)))
     rows = [Row("In-game scan read", _clock(copied) if copied else "no scan yet",
                 "" if copied else MUTED),
             Row("Addon files checked", _clock(checked) if checked else "not yet"),

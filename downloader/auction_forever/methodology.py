@@ -2921,8 +2921,11 @@ def html() -> str:
 # by a pixel (Windows fonts, Help at 1366x768 150 %: 842 px in an 841 px view;
 # PO 24-12). The space goes inside the run it follows: the same text, and the
 # line ends inside the view. <pre> keeps its spaces as they are. Used by the
-# texts of the new window (gui/fit.py); html() itself is unchanged.
-_SPACE_AFTER_RUN = re.compile(r"(</(?:a|b|i|em|strong|span|code|tt|sub|sup)>)[ \t\r\n]+")
+# texts of the new window (gui/fit.py); html() itself is unchanged, and so
+# are the classic Help and Save as HTML (delta review 24-12, P2-3). A link
+# (</a>) keeps its space after it: moved inside, the underline and the
+# click target would run one space past the link's text (P3-4).
+_SPACE_AFTER_RUN = re.compile(r"(</(?:b|i|em|strong|span|code|tt|sub|sup)>)[ \t\r\n]+")
 _PRE = re.compile(r"(<pre\b.*?</pre>)", re.S | re.I)
 
 
