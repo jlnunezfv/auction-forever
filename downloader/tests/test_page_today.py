@@ -377,13 +377,14 @@ def test_columns_and_analyst_sells_in_24h(window, monkeypatch):
     shown = [c.key for i, c in enumerate(page.table.cols) if not page.table.view.isColumnHidden(i)]
     assert "sell_prob_24h" not in shown           # Simple view (D-F2-04)
     assert "market_name" not in shown             # one market only
-    from auction_forever.gui.widgets import set_pro_view
-    set_pro_view(window.shared.prefs, True)
+    # Analyst view for this table only: set_pro_view() walks every widget of
+    # the process, which in a full run includes other tests' dead ones.
+    window.shared.prefs["pro_columns"] = True
     page.table.apply_view()
     fit.refit()
     shown = [c.key for i, c in enumerate(page.table.cols) if not page.table.view.isColumnHidden(i)]
     assert "sell_prob_24h" in shown
-    set_pro_view(window.shared.prefs, False)
+    window.shared.prefs["pro_columns"] = False
     page.table.apply_view()
     # rows of more than one market (or of none known): the Market column shows
     monkeypatch.setattr(page, "_load", fake_load())
