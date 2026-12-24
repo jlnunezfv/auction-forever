@@ -9,7 +9,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QComboBox, QHBoxLayout, QLineEdit, QPushButton, QSplitter,
                                QVBoxLayout, QWidget)
 
-from .. import fmt, markets
+from .. import fmt, markets, preview
 from ..ingame import MATCH_TEXT, TIME_LEFT_TEXT
 from ..suffixes import full_name
 from .page import Page
@@ -211,7 +211,11 @@ class InGamePage(Page):
         folder = (getattr(cfg, "wow_addons_path", "") or getattr(cfg, "wow_savedvariables_path", "")
                   if cfg is not None else "")
         status = self.data.ingame_status()
-        if not folder:
+        if preview.active():   # delta review 24-12, P2-1: the folders are read-only
+            self.notice.setText(f"{preview.GAME_FILES_OFF} The scans already in the copy"
+                                " are shown.")
+            self.notice.show()
+        elif not folder:
             self.notice.setText("Choose the AddOns folder of WoW: Forever, or the"
                                 " SavedVariables folder, in <a href='#'>Settings</a> so the"
                                 " window can find the addon's scans.")

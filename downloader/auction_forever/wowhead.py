@@ -65,7 +65,12 @@ def _get(url: str) -> str:
 
 def fetch_name(item_id: int, get=_get) -> str | None:
     """Ask Wowhead for one item's name. None if Wowhead does not know it.
-    Raises OSError (urllib errors) when Wowhead cannot be reached."""
+    Raises OSError (urllib errors) when Wowhead cannot be reached, and
+    preview.PreviewNetworkBlocked (an OSError) in preview, which uses no
+    network (delta review 24-12, P2-4)."""
+    from . import preview
+    if preview.active():
+        raise preview.PreviewNetworkBlocked(f"{preview.NO_NETWORK}: preview uses no network.")
     url = item_url(item_id)
     try:
         name = name_from_xml(get(url + "&xml"))

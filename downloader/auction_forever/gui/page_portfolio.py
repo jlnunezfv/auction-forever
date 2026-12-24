@@ -7,7 +7,7 @@ from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QFormLayout
                                QMessageBox, QPushButton, QSpinBox, QTabWidget, QVBoxLayout,
                                QWidget)
 
-from .. import buylist, fmt, markets
+from .. import buylist, fmt, markets, preview
 from .core import saved_text
 from .page import Page
 from .theme import colors
@@ -22,6 +22,25 @@ def named(rows: list[dict]) -> list[dict]:
         name = r.get("name") or r.get("wowhead_name") or f"Item {r['item_id']}"
         r["name"] = f"{name} {r['suffix']}" if r.get("suffix") else name
     return rows
+
+
+SHOP_TEXT = ("Sent to the Buy tab of Price Broker Forever with the next export."
+             " Add items from Buy, Flips (right-click a row). An entry stays"
+             " here until you remove it, also when its cheap listing is gone:"
+             " tick entries and click Remove selected, or remove the ones not"
+             " for sale. The game shows the change after the next export and"
+             " /reload.")
+SHOP_TEXT_PREVIEW = (f"Saved in the app. {preview.NOTHING_SENT} (game sync is disabled), so"
+                     " the Buy tab of Price Broker Forever does not change. Add items from"
+                     " Buy, Flips (right-click a row). An entry stays here until you remove"
+                     " it, also when its cheap listing is gone: tick entries and click Remove"
+                     " selected, or remove the ones not for sale.")
+
+
+def shop_text() -> str:
+    """The Shopping list's note: what really happens to the list (delta review
+    24-12, P2-2: in preview nothing is sent with an export)."""
+    return SHOP_TEXT_PREVIEW if preview.active() else SHOP_TEXT
 
 
 class TradeDialog(QDialog):
@@ -230,12 +249,7 @@ class PortfolioPage(Page):
         shop = QWidget()
         lay = QVBoxLayout(shop)
         lay.setContentsMargins(0, 6, 0, 0)
-        lay.addWidget(label("Sent to the Buy tab of Price Broker Forever with the next export."
-                            " Add items from Buy, Flips (right-click a row). An entry stays"
-                            " here until you remove it, also when its cheap listing is gone:"
-                            " tick entries and click Remove selected, or remove the ones not"
-                            " for sale. The game shows the change after the next export and"
-                            " /reload.", muted=True, wrap=True))
+        lay.addWidget(label(shop_text(), muted=True, wrap=True))
         bar = QHBoxLayout()
         self.shop_buttons = {}
         for key, text, tip, fn in (

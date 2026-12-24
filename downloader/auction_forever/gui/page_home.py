@@ -27,7 +27,7 @@ def push_text(info: dict) -> str:
     line = broker_export.push_line(info)
     if not preview.active():
         return line
-    return f"{line} {preview.NOTHING_SENT} in preview (game sync is disabled)."
+    return f"{line} {preview.NOTHING_SENT} (game sync is disabled)."
 
 
 PUSH_REFRESH_MS = 15_000  # the "x min ago" of the last price push is redrawn this often

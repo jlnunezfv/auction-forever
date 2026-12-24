@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (QApplication, QButtonGroup, QComboBox, QDialog, Q
                                QLineEdit, QPushButton, QRadioButton, QSpinBox, QSplitter,
                                QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
-from .. import fmt, markets, wowhead
+from .. import fmt, markets, preview, wowhead
 from ..dashboard_data import (AUCTION_COLUMNS, FactionScan, parse_ids, raw_auction,
                               raw_file_path)
 from ..suffixes import full_name
@@ -192,6 +192,8 @@ class AuctionDetail(QWidget):
         self._add(sec, "Name", fmt.item_name(item.get("name")))
         if info.get("wowhead_name") is not None:
             self._add(sec, "Name on Wowhead", info["wowhead_name"] or "not found on Wowhead")
+        elif preview.active():   # delta review 24-12, P2-4: preview uses no network
+            self._add(sec, "Name on Wowhead", preview.NO_NETWORK)
         else:
             row = self._add(sec, "Name on Wowhead", "looking it up on Wowhead...")
             self._lookup_wowhead(a["item_id"], row, token)

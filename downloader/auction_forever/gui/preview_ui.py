@@ -18,8 +18,8 @@ import os
 from typing import Callable
 
 from PySide6.QtCore import QEvent, QObject
-from PySide6.QtWidgets import (QAbstractButton, QFileDialog, QLabel, QLineEdit, QMainWindow,
-                               QMessageBox, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QAbstractButton, QFileDialog, QFormLayout, QHBoxLayout, QLabel,
+                               QLineEdit, QMainWindow, QMessageBox, QVBoxLayout, QWidget)
 
 from .. import preview
 
@@ -56,6 +56,9 @@ DISABLED_BUTTONS = (
     "Delete selected...", "Finish interrupted deletion...",
     # Downloads, in-game scans, exports to the addon
     "Download now", "Check now", "Send to Price Broker now", "Send to addon",
+    # delta review 24-12: the test plan is only sent with a price file (never in
+    # preview, P2-2); Wowhead is a network request (preview uses none, P2-4)
+    "Prepare test session", "Get all Wowhead names: Start",
 )
 # Sidebar tiles (MainWindow attributes): download, import, addon versions
 DISABLED_TILES = ("sync_download", "sync_addon")
@@ -73,6 +76,37 @@ SAVED_NOT_USED = {
     "broker_tsm_bridge": "Nothing is sent to the addon in preview (game sync is disabled).",
     "scanner_free_imported": "Import in-game is off in preview: the game's files are not read.",
 }
+
+
+# The visible cue next to a field of SAVED_NOT_USED (delta review 24-12, P3-6)
+SAVED_ONLY_SUFFIX = "(saved \u00b7 not used in preview)"
+
+
+def mark_saved_only(field: QWidget, what: str) -> QLabel | None:
+    """Puts a small muted "(saved · not used in preview)" after `field` in
+    its form row, so saved and effective values differ at a glance (not
+    only in the tooltip). Returns the label, None when the field is not in
+    a form (it keeps its tooltip then)."""
+    parent = field.parentWidget()
+    form = parent.layout() if parent is not None else None
+    if not isinstance(form, QFormLayout):
+        return None
+    row, role = form.getWidgetPosition(field)
+    if row < 0:
+        return None
+    form.removeWidget(field)
+    holder = QWidget(parent)
+    line = QHBoxLayout(holder)
+    line.setContentsMargins(0, 0, 0, 0)
+    line.addWidget(field)
+    suffix = QLabel(SAVED_ONLY_SUFFIX, objectName="Muted")
+    suffix.setProperty("previewSavedOnly", True)
+    suffix.setToolTip(what)
+    line.addWidget(suffix)
+    line.addStretch(1)
+    form.setWidget(row, role, holder)
+    field.show()
+    return suffix
 
 
 def saved_not_used_tip(key: str, tip: str = "") -> str:
@@ -160,6 +194,7 @@ def apply(window: QMainWindow) -> QLabel:
         if isinstance(field, QWidget):
             field.setToolTip(saved_not_used_tip(key, field.toolTip()))
             field.setProperty("previewSavedOnly", True)
+            mark_saved_only(field, SAVED_NOT_USED[key])
     simple = getattr(settings, "simple", None)
     addons = getattr(simple, "addons", None)
     if isinstance(addons, QLineEdit):
