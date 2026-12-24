@@ -161,8 +161,8 @@ def trade(page: Page, row: dict, kind: str, acquisition: Acquisition | None = No
     shown in it; a region change while it is open writes nothing. A purchase
     is recorded for the auction house chosen in the dialog (ECO-F8), never
     silently for the one the window shows. `acquisition` says what is known
-    of it; None: the row is a flip of the auction house the window shows,
-    which is only a suggestion."""
+    of it; None: nothing is known, and the auction house the window shows
+    is offered only as a labelled suggestion."""
     shared = page.shared
     market = shared.ctx.market
     region = page.data.region
@@ -179,8 +179,7 @@ def trade(page: Page, row: dict, kind: str, acquisition: Acquisition | None = No
     if kind == "buy":
         if acquisition is None:
             acquisition = Acquisition(market, "suggested",
-                                      f"the prices filled in are those of the"
-                                      f" {markets.long_name(market)}, shown in the window")
+                                      f"the window shows the {markets.long_name(market)}")
         offered = market_choices(page.data, acquisition.market)
     item_id, suffix = row["item_id"], row.get("suffix") or ""
     dialog = TradeDialog(page, titles[kind], row.get("name") or "", units, price, resell, kind,
@@ -332,13 +331,16 @@ class PortfolioPage(Page):
                             " record one here or from Buy, Flips.")
         # ECO-F8: the Record a purchase button records the item last picked in
         # Holdings or Profit by item (never an older pick of the other table),
-        # and only from rows of the region shown
+        # and only from rows of the region shown. A pick is a row really
+        # selected (click, right-click, arrow keys): a keyboard focus entering
+        # a table only makes a row "current" without selecting it, which is
+        # not a pick (review 1 of #182).
         self._purchase_from: DataTable | None = None
         self._shown_region: str | None = None
         for table in (self.holdings, self.items):
-            table.current_changed.connect(
-                lambda r, t=table: r is not None and self._picked_for_purchase(t))
-            table.view.pressed.connect(   # a click on the row already current
+            table.view.selectionModel().selectionChanged.connect(
+                lambda *_a, t=table: self._selection_changed(t))
+            table.view.pressed.connect(   # a click on the row already selected
                 lambda _i, t=table: self._picked_for_purchase(t))
         for table in (self.holdings, self.items, self.paper, self.shopping, self.buys,
                       self.prepared):
@@ -600,13 +602,28 @@ class PortfolioPage(Page):
             self._remove_entries(rows)
 
     def _picked_for_purchase(self, table: DataTable) -> None:
-        self._purchase_from = table
+        if self._picked_row(table) is not None:
+            self._purchase_from = table
+
+    def _selection_changed(self, table: DataTable) -> None:
+        if self._picked_row(table) is not None:
+            self._purchase_from = table
+
+    @staticmethod
+    def _picked_row(table: DataTable) -> dict | None:
+        """The row selected (highlighted) in `table`, None when no row or
+        several are: never a row that is only current (focus)."""
+        rows = {i.row() for i in table.view.selectionModel().selectedRows()}
+        if len(rows) != 1:
+            return None
+        n = rows.pop()
+        return table.model.rows[n] if n < len(table.model.rows) else None
 
     def _add_buy(self) -> None:
-        """The Record a purchase button: the item last picked in Holdings or
-        Profit by item."""
+        """The Record a purchase button: the item last picked (selected) in
+        Holdings or Profit by item."""
         table = self._purchase_from
-        row = table.current() if table is not None else None
+        row = self._picked_row(table) if table is not None else None
         if not row:
             self.count.setText("Select an item in Holdings or Profit by item first, or record"
                                " purchases from Buy, Flips or the item sheet.")

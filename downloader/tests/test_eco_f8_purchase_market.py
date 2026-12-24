@@ -267,6 +267,53 @@ def test_an_older_holdings_pick_does_not_replace_the_profit_by_item_pick(env):
     assert [p[:3] for p in purchases(env)] == [("eu", A, 2589), ("eu", A, 4306)]
 
 
+def test_keyboard_focus_entering_holdings_is_not_a_pick(env):
+    """Review 1 of #182: Tab into Holdings makes its first row "current"
+    (no visible selection); Purchases must still record the Profit by item
+    pick, not that row."""
+    from PySide6.QtCore import QEvent, Qt
+    from PySide6.QtGui import QFocusEvent
+    pf = env.pf
+    pf.tabs.setCurrentIndex(1)
+    select(pf.items, 4306)              # Silk, picked in Profit by item
+    pf.tabs.setCurrentIndex(0)          # Holdings, entered with the keyboard
+    view = pf.holdings.view
+    assert not view.currentIndex().isValid()
+    QApplication.sendEvent(view, QFocusEvent(QEvent.FocusIn, Qt.TabFocusReason))
+    assert pf.holdings.current() is not None                  # current, not selected
+    assert view.selectionModel().selectedRows() == []
+    pf.tabs.setCurrentIndex(5)
+    env.script = lambda d: choose(d, A)
+    pf._add_buy()
+    assert [p[:3] for p in purchases(env)] == [("eu", A, 4306)]
+    # a real pick in Holdings (arrow key: selects) does become the source
+    pf.tabs.setCurrentIndex(0)
+    from PySide6.QtTest import QTest
+    view.setFocus()
+    QTest.keyClick(view, Qt.Key_Down)
+    QTest.keyClick(view, Qt.Key_Up)
+    picked = pf._picked_row(pf.holdings)
+    assert picked is not None
+    pf.tabs.setCurrentIndex(5)
+    pf._add_buy()
+    assert picked["item_id"] in [p[2] for p in purchases(env)]
+    assert len(purchases(env)) == 2
+
+
+def test_known_evidence_preselects_and_says_so(app):
+    """The "known" branch (no caller produces it yet): preselected, labelled
+    as known, OK on; still editable."""
+    from auction_forever.gui.page_portfolio import Acquisition, TradeDialog
+    dialog = TradeDialog(None, "Record a purchase", "Linen Cloth", kind="buy", region="eu",
+                         offered=[A, B], acquisition=Acquisition(B, "known", "the mail of"
+                                                                 " the purchase says so"))
+    assert dialog.chosen_market() == B and dialog.ok.isEnabled()
+    assert dialog.market_note.text() == "Bought there: the mail of the purchase says so."
+    choose(dialog, A)
+    assert dialog.chosen_market() == A
+    dialog.deleteLater()
+
+
 def test_the_button_with_nothing_picked_asks_for_a_pick(env):
     env.pf._add_buy()
     assert env.opened == [] and purchases(env) == []
