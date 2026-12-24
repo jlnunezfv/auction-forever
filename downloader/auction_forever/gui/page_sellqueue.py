@@ -7,15 +7,18 @@ from __future__ import annotations
 from PySide6.QtWidgets import QHBoxLayout, QMessageBox, QPushButton
 
 from .. import markets
-from .core import region_view, rows_region, rows_stale
+from .core import region_view, rows_region, rows_stale, stale_region
 from .page import Page
 from .widgets import Col, DataTable, label
 
 
-def _refused(page) -> bool:
+def _refused(page, region: str | None = None) -> bool:
     """True when the rows shown are not of the active region (ECO-F4):
-    nothing is written, and the queue of the active region is read."""
-    stale = rows_stale(page)
+    nothing is written, and the queue of the active region is read.
+    region: the region taken before a confirmation box (the rows the user
+    confirmed); default: the region the rows shown are stamped with."""
+    stale = (rows_stale(page) if region is None
+             else stale_region(page.data.region, region))
     if not stale:
         return False
     page.refresh()
@@ -127,7 +130,7 @@ class SellQueuePage(Page):
         if _refused(self):
             return   # never cleared in another region
         region, market = rows_region(self), self.shared.ctx.market
-        rows = self.shared.data.sell_queue(market)
+        rows = region_view(self.data, region).sell_queue(market)
         count = len(rows)
         if not count:
             self.refresh()
@@ -142,8 +145,13 @@ class SellQueuePage(Page):
             QMessageBox.Yes | QMessageBox.Cancel, QMessageBox.Cancel)
         if answer != QMessageBox.Yes:
             return
-        if _refused(self) or market != self.shared.ctx.market:
-            return   # the region or market changed while the question was open
+        # the region taken before the box, not the stamp: a region change while
+        # the box is open restamps the page with the new region (review 2 P2-1)
+        if _refused(self, region):
+            return   # the region changed while the question was open
+        if market != self.shared.ctx.market:
+            self.refresh()
+            return   # the market changed while the question was open
         self.shared.store.clear_sell_queue(region, market)
         self.refresh()
 

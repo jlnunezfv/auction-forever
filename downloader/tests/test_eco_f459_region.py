@@ -885,3 +885,67 @@ def test_app_apply_config_changes_the_region_at_run_time(env, path):
     shared.region_changed.connect(lambda: seen.append(1))
     apply_config(new_cfg)                  # the same region: nothing read again
     assert seen == []
+
+
+# -- review 2, P2-1: the region changes while a confirmation box is open ------------------
+def _box_unlisted(page):
+    for r in page.shopping.rows():   # every entry not for sale at the last download
+        r["for_sale"] = "no"
+    page._remove_unlisted()
+
+
+BOXED = {"sellqueue_clear": ("sellqueue", lambda page: page._clear()),
+         "buylist_clear": ("portfolio", lambda page: page._clear_shopping()),
+         "buylist_unlisted": ("portfolio", _box_unlisted)}
+
+
+def act_with_region_change_in_box(env, monkeypatch, action, regions, reload_done):
+    """Shows the page of `action` (eu), then acts; while its confirmation box
+    is open the region changes through `regions` (reload_done: the page's
+    reload ends before the box closes) and the box is answered Yes."""
+    key, act = BOXED[action]
+    page = show(env, key)
+    assert page._shown_region == "eu"
+    boxes = []
+
+    def question(_parent, title, text, *_a, **_k):
+        boxes.append(title)
+        for region in regions:
+            set_region(env.shared, region)
+            if reload_done:
+                settle(env)
+        return QMessageBox.Yes
+    monkeypatch.setattr(QMessageBox, "question", question)
+    act(page)
+    assert len(boxes) == 1
+    return page
+
+
+@pytest.mark.parametrize("reload_done", [False, True])
+@pytest.mark.parametrize("action", sorted(BOXED))
+def test_region_change_while_the_box_is_open_writes_nothing(env, monkeypatch, action,
+                                                            reload_done):
+    """Review 2 P2-1: the user confirmed the eu rows; the region is us when
+    the box closes. Main wrote them anyway (the Sell queue cleared eu while us
+    was active, the buy list deleted the eu keys in us). Nothing is written,
+    nothing is exported, and the page reads us."""
+    rev = lists_rev(env)
+    page = act_with_region_change_in_box(env, monkeypatch, action, ["us"], reload_done)
+    unchanged(env)
+    assert lists_rev(env) == rev
+    settle(env)
+    assert page._shown_region == "us"
+    which = "sellqueue_clear" if action == "sellqueue_clear" else "buylist_clear"
+    assert shown(env, which) == rows_of(which, "us")
+
+
+@pytest.mark.parametrize("reload_done", [False, True])
+@pytest.mark.parametrize("action", sorted(BOXED))
+def test_eu_us_eu_while_the_box_is_open_writes_the_eu_rows_to_eu(env, monkeypatch, action,
+                                                                 reload_done):
+    """eu -> us -> eu while the box is open: the eu rows confirmed are
+    removed from eu, and us is untouched."""
+    act_with_region_change_in_box(env, monkeypatch, action, ["us", "eu"], reload_done)
+    settle(env)
+    which = "sellqueue_clear" if action == "sellqueue_clear" else "buylist_clear"
+    assert (queue(env), shopping(env)) == expected(which, "eu")

@@ -97,7 +97,10 @@ def region_view(data, region: str):
     the GUI thread when it starts a load, stamps its rows with it
     (_shown_region) and passes it to the loader, which reads through this
     view: the rows shown are always of the region they are stamped with,
-    also when the region changes (even A -> B -> A) while the load runs."""
+    also when the region changes (even A -> B -> A) while the load runs.
+    It is a shallow copy: the other attributes (db_path, name_source) are
+    also frozen for that load, which is harmless (a change of name source
+    reads again)."""
     view = copy.copy(data)
     view.region = region
     return view

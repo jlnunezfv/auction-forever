@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QFormLayout
                                QWidget)
 
 from .. import buylist, fmt, markets
-from .core import region_view, rows_region, rows_stale, saved_text
+from .core import region_view, rows_region, rows_stale, saved_text, stale_region
 from .page import Page
 from .theme import colors
 from .widgets import Card, Col, DataTable, MoneyEdit, card_row, label
@@ -104,11 +104,14 @@ def trade(page: Page, row: dict, kind: str) -> bool:
     return True
 
 
-def _region_refused(page) -> bool:
+def _region_refused(page, region: str | None = None) -> bool:
     """True when the rows shown (holdings, buy list) are not of the active
     region (ECO-F5, ECO-F9): nothing is written, the actions that write go off
-    and the page reads the active region."""
-    stale = rows_stale(page)
+    and the page reads the active region. region: the region taken before a
+    confirmation box (the rows the user confirmed); default: the region the
+    rows shown are stamped with."""
+    stale = (rows_stale(page) if region is None
+             else stale_region(page.data.region, region))
     if not stale:
         return False
     page._shopping_buttons()
@@ -484,10 +487,15 @@ class PortfolioPage(Page):
         return QMessageBox.question(self, title, text, QMessageBox.Yes | QMessageBox.No,
                                     QMessageBox.No) == QMessageBox.Yes
 
-    def _remove_entries(self, rows: list[dict]) -> None:
-        if _region_refused(self):
+    def _remove_entries(self, rows: list[dict], region: str | None = None) -> None:
+        """Removes `rows` from the buy list of `region`: the region taken
+        before a confirmation box (default: the stamp of the rows shown). A
+        reload that ends while the box is open restamps the page, so the stamp
+        is not read again after the box (review 2 P2-1)."""
+        if region is None:
+            region = rows_region(self)
+        if _region_refused(self, region):
             return   # never removed from another region (ECO-F9)
-        region = rows_region(self)
         with self.shared.sync.batch():   # one export for them all (report 45 C1)
             for r in rows:
                 self.shared.store.remove_shopping(region, r["market"], r["item_id"],
@@ -505,22 +513,24 @@ class PortfolioPage(Page):
     def _remove_unlisted(self) -> None:
         from .. import buylist
         rows = [r for r in self.shopping.rows() if r.get("for_sale") == "no"]
+        region = rows_region(self)   # the region of these rows, before the box
         if rows and self._confirm(
                 "Remove not for sale",
                 f"Remove the {len(rows)} entries that were not listed in their auction house"
                 " at the last download?\n\nEntries listed above your limit are kept.\n\n"
                 + buylist.exclusion_note()):
-            self._remove_entries(rows)
+            self._remove_entries(rows, region)
 
     def _clear_shopping(self) -> None:
         from .. import buylist
         rows = self.shopping.rows()
+        region = rows_region(self)   # the region of these rows, before the box
         if rows and self._confirm(
                 "Clear buy list",
                 f"Remove all {len(rows)} entries of the buy list?\n\n"
                 + buylist.exclusion_note()
                 + " Buy list, Prepared for addon shows what the next export sends."):
-            self._remove_entries(rows)
+            self._remove_entries(rows, region)
 
     def _add_buy(self) -> None:
         row = self.holdings.current() or self.items.current()
