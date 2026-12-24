@@ -209,11 +209,12 @@ def test_3_help_settings_and_what_moved_show_the_registry(window):
     assert window.shared.prefs[sc.WHAT_MOVED_PREF]
 
 
-def test_3c_what_moved_is_one_line_when_the_page_would_be_too_low(window, monkeypatch):
+def test_3c_what_moved_is_compact_when_the_page_would_be_too_low(window, monkeypatch):
     """P2-1 of the phase 1 integration review: the card and the D-04 band
     above the page left 68 px of Results › Trades at 853x432. The card keeps
     its list only while the page keeps shell.PAGE_MIN_HEIGHT below it, then
-    is one line, then waits (shown again when there is room)."""
+    is compact (one line and "Show what moved"); PO 24-12: it never hides
+    itself, even when the line leaves less (shown again in full with room)."""
     from auction_forever.gui import shell
 
     window.show()
@@ -236,21 +237,73 @@ def test_3c_what_moved_is_one_line_when_the_page_would_be_too_low(window, monkey
 
     page_min(room - top - short_h)                  # room for the line, not the list
     assert card.isVisibleTo(window) and short.isVisibleTo(window)
-    assert not full.isVisibleTo(window)
-    assert "Keyboard shortcuts" in short.text()
+    assert window.what_moved_toggle.isVisibleTo(window)
+    assert not full.isVisibleTo(window) and window.what_moved_form == "compact"
     assert all(b.isVisibleTo(window) for b in window.what_moved_buttons)
     assert window.stack.height() + card.height() + top == room      # the same total
     window._fit_what_moved()
     assert short.isVisibleTo(window)                                # stable
-    page_min(room - top - short_h + 1)              # not even the line: it waits
-    assert not card.isVisibleTo(window) and not window.shared.prefs[sc.WHAT_MOVED_PREF]
-    assert window.stack.height() + top == room
+    page_min(room)                                  # not even the line: still compact
+    assert card.isVisibleTo(window) and short.isVisibleTo(window)
+    assert window.what_moved_toggle.isVisibleTo(window)
+    assert not window.shared.prefs[sc.WHAT_MOVED_PREF]
     page_min(0)                                     # room again: the whole list
     assert card.isVisibleTo(window) and full.isVisibleTo(window)
-    assert not short.isVisibleTo(window)
+    assert not short.isVisibleTo(window) and not window.what_moved_toggle.isVisibleTo(window)
     window.what_moved_buttons[0].click()            # Got it: never again
     page_min(0)
     assert not card.isVisibleTo(window)
+
+
+def test_3d_what_moved_opens_on_demand_at_853x432(window):
+    """PO 24-12: at 853x432 (1280x720 at 150 %) the card is compact; "Show what
+    moved" opens the whole list in the card (it scrolls when taller than the
+    room left, the page keeps shell.PAGE_OPEN_MIN_HEIGHT), "Hide the list"
+    makes it one line again. Every key that moved is reachable."""
+    from auction_forever.gui import shell
+
+    try:
+        from auction_forever.gui import fit
+        frame = fit.FRAME
+    except ImportError:
+        frame = (16, 39)
+    window.show()
+    window.resize(853 - frame[0], 432 - frame[1])   # the available space minus the frame
+    for _ in range(5):
+        QApplication.processEvents()
+    if window.height() > 432 - frame[1]:
+        pytest.skip("this branch has no window sizes of N-13 (853x432 runs on the integration)")
+    for route in ("results/trades", "today/today"):
+        window.go(route)
+        settled(window)
+        for _ in range(5):
+            QApplication.processEvents()
+        card, toggle, area = window.what_moved, window.what_moved_toggle, window.what_moved_list
+        assert card.isVisibleTo(window) and window.what_moved_form == "compact", route
+        assert toggle.isVisibleTo(window) and toggle.text() == shell.WHAT_MOVED_SHOW
+        assert not area.isVisibleTo(window)
+        before = window.stack.height()
+        toggle.click()
+        for _ in range(5):
+            QApplication.processEvents()
+        assert area.isVisibleTo(window) and toggle.text() == shell.WHAT_MOVED_HIDE
+        assert window.what_moved_list_text.isVisibleTo(window)
+        assert not window.what_moved_text.isVisibleTo(window)
+        assert window.stack.height() >= shell.PAGE_OPEN_MIN_HEIGHT, window.stack.height()
+        bar = area.verticalScrollBar()
+        text_h = window.what_moved_list_text.height()
+        # the whole list: shown, or reachable by scrolling inside the card
+        assert area.viewport().height() + bar.maximum() >= text_h - 1
+        assert area.horizontalScrollBar().maximum() == 0
+        text = window.what_moved_list_text.text()
+        assert text == window.what_moved_text.text()
+        for key, _before, _now in sc.moved():
+            assert f"<b>{key}</b>" in text
+        toggle.click()                       # Hide the list: one line again
+        for _ in range(5):
+            QApplication.processEvents()
+        assert not area.isVisibleTo(window) and toggle.text() == shell.WHAT_MOVED_SHOW
+        assert window.stack.height() == before
 
 
 def test_3b_keep_classic_from_what_moved(window):

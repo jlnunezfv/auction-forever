@@ -49,8 +49,8 @@ from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (QAbstractSpinBox, QApplication, QButtonGroup, QCheckBox,
                                QComboBox, QCompleter, QFrame, QGridLayout, QHBoxLayout, QLabel,
                                QLineEdit, QListWidget, QListWidgetItem, QMenu, QMessageBox,
-                               QPlainTextEdit, QPushButton, QRadioButton, QStackedWidget,
-                               QTabWidget, QTextEdit, QToolButton, QVBoxLayout, QWidget)
+                               QPlainTextEdit, QPushButton, QRadioButton, QScrollArea,
+                               QStackedWidget, QTabWidget, QTextEdit, QToolButton, QVBoxLayout, QWidget)
 
 from .. import __version__
 from . import d04, host, nav
@@ -66,11 +66,17 @@ OVERLAY_BELOW = 960
 SIDEBAR_WIDTH = 200
 RAIL_WIDTH = 60
 # The page keeps at least this height under the "What moved" card: in a lower
-# window (853x432, a sub page with its band) the card is one line (P2-1 of the
-# phase 1 integration review).
+# window (853x432, a sub page with its band) the card is one line with "Show
+# what moved" (P2-1 of the phase 1 integration review, PO 24-12).
 PAGE_MIN_HEIGHT = 150
 WHAT_MOVED_SHORT = ("<b>What moved</b>: the new layout has its own keys (Ctrl+1 … Ctrl+3 as"
-                    " before). The list: More ☰ › Keyboard shortcuts.")
+                    " before). Also in More ☰ › Keyboard shortcuts.")
+WHAT_MOVED_SHOW = "Show what moved"
+WHAT_MOVED_HIDE = "Hide the list"
+# Opened from its compact form the list leaves the page at least this height
+# and scrolls inside the card when it is taller (never less than one row).
+PAGE_OPEN_MIN_HEIGHT = 80
+WHAT_MOVED_LIST_MIN = 40
 
 LAB_HIDDEN = ("{label} is in Lab, shown with Show developer tools (Settings › Preferences, or"
               " the ☰ menu).")
@@ -618,16 +624,24 @@ class ShellWindow(MainWindow):
             item.setToolTip(f"{label}  ({keys[key]})" if key in keys else label)
 
     def _what_moved_card(self) -> QFrame:
+        """The card: the whole list, or (in a low window) one line with "Show
+        what moved", which opens the whole list under the line, scrolling when
+        it is taller than the room left; "Hide the list" closes it again (PO
+        24-12: compact, opened on demand, never out of reach)."""
         frame = QFrame(objectName="ShellPanel")
         frame.setAccessibleName("What moved")
-        layout = QHBoxLayout(frame)
-        layout.setContentsMargins(12, 8, 12, 8)
+        outer = QVBoxLayout(frame)
+        outer.setContentsMargins(12, 8, 12, 8)
+        outer.setSpacing(4)
+        layout = self.what_moved_row = QHBoxLayout()
+        layout.setContentsMargins(0, 0, 0, 0)
+        outer.addLayout(layout)
         e = html.escape
         rows = "".join(f"<tr><td><b>{e(k)}</b>&nbsp;&nbsp;</td><td>{e(b)} &rarr; {e(n)}</td></tr>"
                        for k, b, n in sc.moved())
-        self.what_moved_text = QLabel(
-            "<b>What moved</b>: the new layout has its own keys. Ctrl+1 … Ctrl+3 are as"
-            f" before.<table cellpadding='1'>{rows}</table>")
+        whole = ("<b>What moved</b>: the new layout has its own keys. Ctrl+1 … Ctrl+3 are as"
+                 f" before.<table cellpadding='1'>{rows}</table>")
+        self.what_moved_text = QLabel(whole)
         self.what_moved_text.setTextFormat(Qt.RichText)
         self.what_moved_text.setWordWrap(True)
         layout.addWidget(self.what_moved_text, 1)
@@ -637,6 +651,12 @@ class ShellWindow(MainWindow):
         self.what_moved_short.setWordWrap(True)
         self.what_moved_short.hide()
         layout.addWidget(self.what_moved_short, 1)
+        self.what_moved_toggle = QPushButton(WHAT_MOVED_SHOW)
+        self.what_moved_toggle.setCheckable(True)
+        self.what_moved_toggle.setAccessibleName("Show or hide the list of what moved")
+        self.what_moved_toggle.toggled.connect(self._what_moved_toggled)
+        self.what_moved_toggle.hide()
+        layout.addWidget(self.what_moved_toggle, 0, Qt.AlignTop)
         got = QPushButton("Got it")
         got.setDefault(True)
         got.clicked.connect(lambda: self.close_what_moved(keep_classic=False))
@@ -645,24 +665,54 @@ class ShellWindow(MainWindow):
         self.what_moved_buttons = (got, keep)
         for b in (got, keep):
             layout.addWidget(b, 0, Qt.AlignTop)
+        # the whole list opened from the one line: it scrolls inside the card
+        self.what_moved_list_text = QLabel(whole)
+        self.what_moved_list_text.setTextFormat(Qt.RichText)
+        self.what_moved_list_text.setWordWrap(True)
+        self.what_moved_list_text.setAlignment(Qt.AlignLeft | Qt.AlignTop)
+        self.what_moved_list = QScrollArea()
+        self.what_moved_list.setFrameShape(QFrame.NoFrame)
+        self.what_moved_list.setWidgetResizable(True)
+        # the text wraps at the area's width: nothing is ever to the right
+        self.what_moved_list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.what_moved_list.setWidget(self.what_moved_list_text)
+        self.what_moved_list.viewport().setAutoFillBackground(False)
+        self.what_moved_list_text.setAutoFillBackground(False)
+        self.what_moved_list.hide()
+        outer.addWidget(self.what_moved_list)
+        self.what_moved_form = "full"
         frame.hide()
         return frame
 
+    def _what_moved_text_width(self) -> int:
+        card = self.what_moved
+        m = card.layout().contentsMargins()
+        spacing = self.what_moved_row.spacing()
+        return max(1, card.width() - m.left() - m.right()
+                   - sum(b.sizeHint().width() + spacing for b in self.what_moved_buttons))
+
     def _what_moved_height(self, label: QLabel) -> int:
         """The card's height with `label` (the whole list or the one line), at
-        its width now."""
+        its width now; the one line with its "Show what moved" button."""
         card = self.what_moved
-        layout = card.layout()
-        m = layout.contentsMargins()
-        buttons = list(self.what_moved_buttons)
-        text_w = (card.width() - m.left() - m.right()
-                  - sum(b.sizeHint().width() + layout.spacing() for b in buttons))
-        text_h = label.heightForWidth(max(1, text_w))
-        tallest = max([text_h] + [b.sizeHint().height() for b in buttons])
+        m = card.layout().contentsMargins()
+        text_w = self._what_moved_text_width()
+        if label is self.what_moved_short:
+            toggle = self.what_moved_toggle.sizeHint()
+            text_h = max(label.heightForWidth(
+                max(1, text_w - toggle.width() - self.what_moved_row.spacing())),
+                toggle.height())
+        else:
+            text_h = label.heightForWidth(text_w)
+        tallest = max([text_h] + [b.sizeHint().height() for b in self.what_moved_buttons])
         return tallest + m.top() + m.bottom()
 
     def _what_moved_full_height(self) -> int:
         return self._what_moved_height(self.what_moved_text)
+
+    def _what_moved_toggled(self, opened: bool) -> None:
+        self.what_moved_toggle.setText(WHAT_MOVED_HIDE if opened else WHAT_MOVED_SHOW)
+        self._fit_what_moved()
 
     def _fit_what_moved_soon(self) -> None:
         """After the layout pass under way: the card's own height is set after
@@ -673,31 +723,43 @@ class ShellWindow(MainWindow):
 
     def _fit_what_moved(self) -> None:
         """Until it is closed, the card shows its whole list while the page
-        keeps PAGE_MIN_HEIGHT below it; otherwise one line (the list is in
-        More ☰ › Keyboard shortcuts); and when even the line leaves less, the
-        card waits (it is shown again on a taller window or another route).
-        The space of the card and the page together is measured the same way
-        whatever is shown, so the choice is stable."""
+        keeps PAGE_MIN_HEIGHT below it; otherwise it is compact: one line and
+        "Show what moved" (PO 24-12). Opened, the list takes the room the page
+        can spare down to PAGE_OPEN_MIN_HEIGHT and scrolls inside the card
+        when it is taller; "Hide the list" makes it one line again. The card
+        is never hidden before Got it / Keep classic shortcuts. The space of
+        the card and the page together is measured the same way whatever is
+        shown, so the choice is stable."""
         self._what_moved_due = False
         card = self.what_moved
         if self.shared.prefs[sc.WHAT_MOVED_PREF] or not self.isVisible():
             return
-        top = self.notes.contentsMargins().top()     # kept while the card waits
+        top = self.notes.contentsMargins().top()
         room = self.stack.height() + top + (0 if card.isHidden() else card.height())
-        if room - self._what_moved_full_height() - top >= PAGE_MIN_HEIGHT:
-            form = "full"
-        elif room - self._what_moved_height(self.what_moved_short) - top >= PAGE_MIN_HEIGHT:
-            form = "short"
-        else:
-            form = "waits"
-        short = form == "short"
-        if form != "waits" and self.what_moved_short.isHidden() == short:
-            shown, hidden = ((self.what_moved_short, self.what_moved_text) if short
-                             else (self.what_moved_text, self.what_moved_short))
-            hidden.hide()
-            shown.show()
-        if card.isHidden() != (form == "waits"):
-            card.setVisible(form != "waits")
+        full_h = self._what_moved_full_height()
+        compact = room - full_h - top < PAGE_MIN_HEIGHT
+        self.what_moved_form = "compact" if compact else "full"
+        if not compact and self.what_moved_toggle.isChecked():
+            self.what_moved_toggle.blockSignals(True)     # a lower window starts closed
+            self.what_moved_toggle.setChecked(False)
+            self.what_moved_toggle.setText(WHAT_MOVED_SHOW)
+            self.what_moved_toggle.blockSignals(False)
+        opened = compact and self.what_moved_toggle.isChecked()
+        self.what_moved_short.setVisible(compact)
+        self.what_moved_toggle.setVisible(compact)
+        self.what_moved_text.setVisible(not compact)
+        self.what_moved_list.setVisible(opened)
+        if opened:
+            m = card.layout().contentsMargins()
+            line_h = self._what_moved_height(self.what_moved_short) - m.top() - m.bottom()
+            spare = (room - top - line_h - m.top() - m.bottom() - card.layout().spacing()
+                     - PAGE_OPEN_MIN_HEIGHT)
+            whole_w = card.width() - m.left() - m.right()
+            text_h = self.what_moved_list_text.heightForWidth(
+                max(1, whole_w - self.what_moved_list.verticalScrollBar().sizeHint().width()))
+            self.what_moved_list.setFixedHeight(max(WHAT_MOVED_LIST_MIN, min(text_h, spare)))
+        if card.isHidden():
+            card.show()
 
     def close_what_moved(self, keep_classic: bool) -> None:
         self.shared.prefs[sc.WHAT_MOVED_PREF] = __version__
