@@ -360,7 +360,7 @@ class DataTable(QWidget):
         self._save_timer = QTimer(self, singleShot=True, interval=600)
         self._save_timer.timeout.connect(self._save_widths)
         self._restoring_order = False
-        # UX N-25: a gui.ui.fitcols.ColumnFit of the new window, or None (every
+        # UX N-25: a ColumnFit (ui/fitcols.py) of the new window, or None (every
         # classic table): then nothing below changes.
         self.fit: Any = None
         self._apply_prefs()
