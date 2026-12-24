@@ -273,13 +273,20 @@ def test_3d_what_moved_opens_on_demand_at_853x432(window):
         QApplication.processEvents()
     if window.height() > 432 - frame[1]:
         pytest.skip("this branch has no window sizes of N-13 (853x432 runs on the integration)")
-    for route in ("results/trades", "today/today"):
+    for route in ("results/trades", "sell/inventory", "today/today"):
         window.go(route)
         settled(window)
         for _ in range(5):
             QApplication.processEvents()
         card, toggle, area = window.what_moved, window.what_moved_toggle, window.what_moved_list
-        assert card.isVisibleTo(window) and window.what_moved_form == "compact", route
+        assert card.isVisibleTo(window)
+        if window.what_moved_form == "full":   # room for the whole list: nothing to open
+            assert route != "results/trades"       # the page with a band is compact here
+            assert window.what_moved_text.isVisibleTo(window)
+            assert not toggle.isVisibleTo(window) and not area.isVisibleTo(window)
+            assert window.stack.height() >= shell.PAGE_MIN_HEIGHT
+            continue
+        assert window.what_moved_form == "compact", route
         assert toggle.isVisibleTo(window) and toggle.text() == shell.WHAT_MOVED_SHOW
         assert not area.isVisibleTo(window)
         before = window.stack.height()
