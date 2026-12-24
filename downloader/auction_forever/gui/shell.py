@@ -796,7 +796,7 @@ class ShellWindow(MainWindow):
         card = self.what_moved
         m = card.layout().contentsMargins()
         spacing = self.what_moved_row.spacing()
-        return max(1, card.width() - m.left() - m.right()
+        return max(1, card.width() - m.left() - m.right() - 2 * card.frameWidth()
                    - sum(b.sizeHint().width() + spacing for b in self.what_moved_buttons))
 
     def _what_moved_height(self, label: QLabel) -> int:
@@ -813,7 +813,7 @@ class ShellWindow(MainWindow):
         else:
             text_h = label.heightForWidth(text_w)
         tallest = max([text_h] + [b.sizeHint().height() for b in self.what_moved_buttons])
-        return tallest + m.top() + m.bottom()
+        return tallest + m.top() + m.bottom() + 2 * card.frameWidth()   # its border too
 
     def _what_moved_full_height(self) -> int:
         return self._what_moved_height(self.what_moved_text)
@@ -859,10 +859,9 @@ class ShellWindow(MainWindow):
         self.what_moved_list.setVisible(opened)
         if opened:
             m = card.layout().contentsMargins()
-            line_h = self._what_moved_height(self.what_moved_short) - m.top() - m.bottom()
-            spare = (room - top - line_h - m.top() - m.bottom() - card.layout().spacing()
-                     - PAGE_OPEN_MIN_HEIGHT)
-            whole_w = card.width() - m.left() - m.right()
+            line_card = self._what_moved_height(self.what_moved_short)   # margins, border
+            spare = room - top - line_card - card.layout().spacing() - PAGE_OPEN_MIN_HEIGHT
+            whole_w = card.width() - m.left() - m.right() - 2 * card.frameWidth()
             text_h = self.what_moved_list_text.heightForWidth(
                 max(1, whole_w - self.what_moved_list.verticalScrollBar().sizeHint().width()))
             self.what_moved_list.setFixedHeight(max(WHAT_MOVED_LIST_MIN, min(text_h, spare)))
