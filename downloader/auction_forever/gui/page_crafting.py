@@ -5,11 +5,11 @@ from __future__ import annotations
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QAction
-from PySide6.QtWidgets import (QComboBox, QHBoxLayout, QLineEdit, QMenu, QPushButton,
-                               QSpinBox, QSplitter, QTabWidget, QToolButton, QVBoxLayout,
+from PySide6.QtWidgets import (QComboBox, QHBoxLayout, QLineEdit, QMenu, QMessageBox,
+                               QPushButton, QSpinBox, QSplitter, QTabWidget, QToolButton, QVBoxLayout,
                                QWidget)
 
-from .. import crafting, dbfiles, fmt, matrisk, tsm_data
+from .. import crafting, dbfiles, fmt, markets, matrisk, tsm_data
 from .core import saved_text
 from .page import Page
 from .theme import colors
@@ -69,6 +69,14 @@ class CraftingPage(Page):
         super().__init__(shared, parent)
         self.prices = None
         self.all_rows: list[dict] = []
+        # ECO-F2/F3: the (region, market) the recipes and the craft list shown
+        # were read for, and the one of the load in flight (None when none).
+        # Add to craft list, Set, Remove and Clear write only to the context
+        # shown, and only while it is still the active region and market
+        # (same guard as Buy, Flips: page_lists.OpportunitiesPage).
+        self._shown_context: tuple[str, str] | None = None
+        self._loading_context: tuple[str, str] | None = None
+        shared.context_changed.connect(self._context_check)
         bar = QHBoxLayout()
         self.profession = QComboBox()
         self.profession.addItem(ALL)
@@ -249,15 +257,19 @@ class CraftingPage(Page):
         pl = QVBoxLayout(plan)
         pl.setContentsMargins(0, 6, 0, 0)
         row = QHBoxLayout()
-        for text, fn, tip in (
-                ("Remove", self._remove, "Take the selected recipe off the craft list"),
-                ("Clear", self._clear, "Empty the craft list of this market"),
-                ("Send to addon", self._send, "Send the craft list to Price Broker Forever"
-                 " (also sent after every download); /reload in the game")):
+        self.plan_buttons: dict[str, QPushButton] = {}
+        for key, text, fn, tip in (
+                ("remove", "Remove", self._remove, "Take the selected recipe off the craft"
+                 " list"),
+                ("clear", "Clear", self._clear, "Empty the craft list of this market (asks"
+                 " first)"),
+                ("send", "Send to addon", self._send, "Send the craft list to Price Broker"
+                 " Forever (also sent after every download); /reload in the game")):
             b = QPushButton(text)
             b.setToolTip(tip)
             b.clicked.connect(fn)
             row.addWidget(b)
+            self.plan_buttons[key] = b
         row.addSpacing(12)
         row.addWidget(label("Crafts:"))
         self.plan_crafts = QSpinBox(minimum=1, maximum=100000, value=1)
@@ -267,6 +279,7 @@ class CraftingPage(Page):
         b.setToolTip("Change the number of crafts of the selected recipe of the craft list")
         b.clicked.connect(self._set_plan_crafts)
         row.addWidget(b)
+        self.plan_buttons["set"] = b
         row.addSpacing(12)
         row.addWidget(label("Buy list for:"))
         self.buyers_button = QToolButton()
@@ -352,9 +365,19 @@ class CraftingPage(Page):
     def refresh(self) -> None:
         get = self.shared.actions.get("config")
         cfg = get() if get else None
+        context = self._active_context()
+        self._loading_context = context
+        if context != self._shown_context:
+            self._update_actions()   # off until the rows of this context show
         self.load_async((self.shared.ctx.market, self.data.region,
                          cfg.wow_addons_path if cfg else "", cfg.tsm_path if cfg else ""),
-                        self._load, self._show, "recipes and prices")
+                        self._load, lambda result: self._show(result, context),
+                        "recipes and prices", on_error=self._load_failed)
+
+    def _load_failed(self, _message: str) -> None:
+        # the rows shown stay those of the last load that showed
+        self._loading_context = None
+        self._update_actions()
 
     def _load(self, params):
         market, region, addons, tsm_path = params
@@ -373,8 +396,10 @@ class CraftingPage(Page):
         status["tsm_folder"] = str(tsm_data.folder(addons, tsm_path) or "")
         return prices, rows, status, plan, plan_mats, chars, buyers
 
-    def _show(self, result) -> None:
+    def _show(self, result, context: tuple[str, str] | None = None) -> None:
         self.prices, self.all_rows, status, plan, plan_mats, chars, buyers = result
+        self._shown_context = context
+        self._loading_context = None
         self._fill_buyers(chars, buyers)
         current = self.profession.currentText()
         self.profession.blockSignals(True)
@@ -401,6 +426,7 @@ class CraftingPage(Page):
                 f"  ·  {self.shared.context_text()}")
         self._filter()
         self._show_plan(plan, plan_mats)
+        self._update_actions()
 
     def _filter(self) -> None:
         prof = self.profession.currentText()
@@ -509,7 +535,7 @@ class CraftingPage(Page):
         mats = crafting.materials(self.prices, row["recipe_id"], n)
         value = crafting.value(self.prices, row)
         cost = sum(m["cost"] for m in mats)
-        self.add_button.setEnabled(True)
+        self.add_button.setEnabled(self._rows_usable())
         self.detail_title.setText(f"<b>{row['name']}</b>  ({row['profession']})"
                                   + (f"  ·  known by {row['known_by']}" if row["known_by"]
                                      else "  ·  none of your characters knows it"))
@@ -560,17 +586,73 @@ class CraftingPage(Page):
                 r["learn_item"], None, "book")))
         return items
 
+    # -- the context the rows belong to -----------------------------------------------
+    def _active_context(self) -> tuple[str, str]:
+        return self.data.region, self.shared.ctx.market
+
+    def _rows_usable(self) -> bool:
+        """True when the recipes and the craft list shown were read for the
+        active region and market and no load of another region or market is
+        in flight."""
+        shown = self._shown_context
+        return (shown is not None and shown == self._active_context()
+                and self._loading_context in (None, shown))
+
+    def _update_actions(self) -> None:
+        """The buttons that write the craft list are on only while the rows
+        shown are of the active region and market."""
+        usable = self._rows_usable()
+        self.add_button.setEnabled(usable and self.table.current() is not None
+                                   and self.prices is not None)
+        for key in ("remove", "clear", "set"):
+            self.plan_buttons[key].setEnabled(usable)
+
+    def _context_check(self) -> None:
+        self._update_actions()
+
+    def _refused(self) -> bool:
+        """True when an action must not write from the rows shown, because
+        they are not of the active region and market. Then nothing is written
+        and the buttons go off. A region change made with no reload (Settings
+        reloaded or imported) starts the reload of the new region here: no
+        other load would come."""
+        if self._rows_usable():
+            return False
+        self._update_actions()
+        shown, active = self._shown_context, self._active_context()
+        if (self._loading_context is None and shown is not None
+                and shown[0] != active[0]):
+            self.refresh()
+            text = ("The region changed: the recipes and the craft list are loading again"
+                    " for the new region. Try again when they show.")
+        else:
+            text = ("Showing the recipes and the craft list of another auction house or"
+                    " region: wait for them to load, then try again.")
+        self.plan_info.setText(text)
+        self.shared.status.emit(text)
+        return True
+
+    @staticmethod
+    def _among(rows: list[dict], shown: list[dict]) -> bool:
+        """True when every row is one of the rows shown (the same objects)."""
+        return all(any(r is s for s in shown) for r in rows)
+
     def _add_to_list(self) -> None:
+        if self._refused():
+            return   # never written for another market or region
         rows = self.table.selected()
         if not rows:
             return
+        if not self._among(rows, self.table.rows()):
+            self.plan_info.setText("Pick recipes of the list shown, then add them again.")
+            return
+        region, market = self._shown_context
         batch = self.how_many.currentData() == "batch"
         added = []
         with self.shared.sync.batch():
             for row in rows:
                 n = (row.get("batch_crafts") if batch else None) or self.crafts.value()
-                self.shared.store.set_craft(self.data.region, self.shared.ctx.market,
-                                            row["recipe_id"], int(n))
+                self.shared.store.set_craft(region, market, row["recipe_id"], int(n))
                 added.append(f"{n} x {row['name']}")
         shown = ", ".join(added[:5]) + (f" and {len(added) - 5} more" if len(added) > 5 else "")
         self.plan_info.setText(f"Added: {shown}. {saved_text(self.shared.store)}")
@@ -604,11 +686,25 @@ class CraftingPage(Page):
         if row:
             self.plan_crafts.setValue(int(row["crafts"]))
 
-    def _set_plan_crafts(self) -> None:
+    def _plan_row(self) -> dict | None:
+        """The craft-list row selected, when the craft list shown may be
+        written (else None, after saying why)."""
+        if self._refused():
+            return None   # never written for another market or region
         row = self.plan.current()
+        if row is None:
+            return None
+        if not self._among([row], self.plan.rows()):
+            self.plan_info.setText("Pick a recipe of the craft list shown, then try again.")
+            return None
+        return row
+
+    def _set_plan_crafts(self) -> None:
+        row = self._plan_row()
         if row:
-            self.shared.store.set_craft(self.data.region, self.shared.ctx.market,
-                                        row["recipe_id"], self.plan_crafts.value())
+            region, market = self._shown_context
+            self.shared.store.set_craft(region, market, row["recipe_id"],
+                                        self.plan_crafts.value())
             self.refresh()
 
     # -- who gets the buy list --------------------------------------------------------------
@@ -661,14 +757,38 @@ class CraftingPage(Page):
                                + saved_text(self.shared.store))
 
     def _remove(self) -> None:
-        row = self.plan.current()
+        row = self._plan_row()
         if row:
-            self.shared.store.set_craft(self.data.region, self.shared.ctx.market,
-                                        row["recipe_id"], 0)
+            region, market = self._shown_context
+            self.shared.store.set_craft(region, market, row["recipe_id"], 0)
             self.refresh()
 
     def _clear(self) -> None:
-        self.shared.store.clear_crafts(self.data.region, self.shared.ctx.market)
+        """Empties the craft list of the region and market shown, after a
+        confirmation that names them and how many recipes go (ECO-F3, as the
+        sell queue's Clear, report 45 F7)."""
+        if self._refused():
+            return   # never cleared for another market or region
+        region, market = context = self._shown_context
+        count = len(self.plan.rows())
+        if not count:
+            self.plan_info.setText(f"The craft list of {markets.name(market)}"
+                                   f" ({region.upper()}) is already empty.")
+            return
+        answer = QMessageBox.question(
+            self, "Clear the craft list",
+            f"Remove all {count} recipe(s) from the craft list of {markets.name(market)}"
+            f" ({region.upper()})? Their reagents are no longer sent to the Broker Buy tab"
+            " of Price Broker Forever.",
+            QMessageBox.Yes | QMessageBox.Cancel, QMessageBox.Cancel)
+        if answer != QMessageBox.Yes:
+            self.plan_info.setText("Craft list not changed.")
+            return
+        if self._refused() or self._shown_context != context:
+            return   # the context changed while the question was open
+        self.shared.store.clear_crafts(region, market)
+        self.plan_info.setText(f"Craft list of {markets.name(market)} ({region.upper()})"
+                               f" cleared. {saved_text(self.shared.store)}")
         self.refresh()
 
     def _send(self) -> None:
