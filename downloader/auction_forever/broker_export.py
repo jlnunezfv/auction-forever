@@ -119,6 +119,10 @@ INT_FIELDS = {"p2", "p8", "p24", "floor", "p50", "max", "stack", "minNow", "l2",
 OBJECTIVE_NAMES = {0: "chance", 1: "gold per hour", 2: "balanced"}
 JOURNAL = True        # T3: keep what the app told the addon, for the items you follow
 JOURNAL_DAYS = 90     # T3: days kept
+# The longest wait for the journal's own short write after an export from a
+# read-only connection (the window's): the prices are written by then, so a
+# busy database leaves the journal for the next export of the same data time.
+JOURNAL_WAIT_SECONDS = 10
 
 
 class ExportError(Exception):
@@ -133,11 +137,24 @@ class ExportResult:
     generated_at: int
     constants: int = 0   # different values in Data.lua (the game refuses > 262,143)
     stamp: listsync.Stamp | None = None   # what it was made from (report 45 C1)
+    # The recommendation journal (T3), apart from the export: the rows added
+    # (None: journal off, or not recorded) and why it was not recorded. A
+    # journal problem never makes the export a failure.
+    journal_rows: int | None = None
+    journal_error: str = ""
 
     def text(self) -> str:
         when = time.strftime("%Y-%m-%d %H:%M", time.localtime(self.generated_at))
-        return (f"Prices sent at {when}: {self.items:,} item(s) in {self.markets} market(s),"
+        text = (f"Prices sent at {when}: {self.items:,} item(s) in {self.markets} market(s),"
                 f" to {self.folder}. In the game type /reload to load them.")
+        if self.journal_error:
+            text += " " + journal_problem_text(self.journal_error)
+        return text
+
+
+def journal_problem_text(error: str) -> str:
+    return ("The prices reached the addon, but the recommendation journal was not recorded: "
+            + error)
 
 
 # -- where -------------------------------------------------------------------
@@ -748,11 +765,18 @@ def export(conn: sqlite3.Connection, region: str, folder: Path | None,
         raise ExportError(problem)
     _prune_queue(conn, region)   # a write: before the read transaction
     began = not conn.in_transaction
+    advice: list | None = None
+    advice_error = ""
     if began:
         conn.execute("BEGIN")
     try:
         stamp = listsync.read_stamp(conn, settings_rev)
         data = collect(conn, region, preferred_home, now, budget, prune=False)
+        if JOURNAL:   # the journal's rows from the same snapshot as the file
+            try:
+                advice = journal_rows(conn, region, now)
+            except Exception as exc:   # never stops the prices
+                advice_error = str(exc) or type(exc).__name__
     finally:
         if began and conn.in_transaction:
             conn.commit()
@@ -774,24 +798,46 @@ def export(conn: sqlite3.Connection, region: str, folder: Path | None,
         synchealth.record_publication(conn, data, str(exc) or type(exc).__name__)
         raise
     synchealth.record_publication(conn, data)   # 10G.2-D: state 6 is observed here
-    if JOURNAL:
-        try:
-            journal(conn, region, now)
-        except sqlite3.Error as exc:   # the prices did reach the addon
-            log.warning("The recommendation journal could not be written: %s", exc)
     items = sum(len(m["items"]) + sum(len(v) for v in m["variants"].values())
                 for m in data["markets"].values())
     log.info("Price Broker Forever: %d items in %d markets written to %s (%d of %d Lua values)",
              items, len(data["markets"]), folder, constants, luacheck.MAX_CONSTANTS)
-    return ExportResult(folder, len(data["markets"]), items, data["generatedAt"], constants,
-                        stamp)
+    result = ExportResult(folder, len(data["markets"]), items, data["generatedAt"], constants,
+                          stamp)
+    if JOURNAL:   # only now: the file was written (never for a file left out)
+        _record_advice(conn, region, advice, advice_error, now, result)
+    return result
+
+
+def _record_advice(conn: sqlite3.Connection, region: str, advice: list | None, error: str,
+                   now: float | None, result: ExportResult) -> None:
+    """Writes the journal's rows of an export that succeeded, into `result`
+    (journal_rows / journal_error). Never raises: Data.lua is written."""
+    if advice is not None:
+        try:
+            result.journal_rows = record_journal(conn, region, advice, now)
+        except Exception as exc:
+            error = str(exc) or type(exc).__name__
+    if error:
+        result.journal_error = error
+        log.warning("Price Broker Forever: Data.lua was written; the recommendation journal"
+                    " could not be recorded: %s", error)
+    else:
+        log.info("Price Broker Forever: recommendation journal: %d new row(s) of %d",
+                 result.journal_rows or 0, len(advice or ()))
 
 
 def journal(conn: sqlite3.Connection, region: str, now: float | None = None) -> int:
     """T3: writes what the app advises now for the items you hold, list,
     posted in the last 30 days or may flip (rec_journal, addon.db), and drops
-    rows older than JOURNAL_DAYS. Returns the rows written."""
-    from .dbtx import addon_tx
+    rows older than JOURNAL_DAYS. Returns the rows added (a row already
+    recorded for the same data time is kept, never repeated)."""
+    return record_journal(conn, region, journal_rows(conn, region, now), now)
+
+
+def journal_rows(conn: sqlite3.Connection, region: str, now: float | None = None) -> list:
+    """The rows journal() writes, read only (export reads them in its read
+    transaction, so they come from the same data as Data.lua)."""
     now = int(now or time.time())
     since = now - 30 * 86400
     rows = conn.execute(
@@ -804,16 +850,45 @@ def journal(conn: sqlite3.Connection, region: str, now: float | None = None) -> 
         " OR (k.item_id, k.suffix) IN (SELECT p.item_id, p.suffix FROM my_posts p"
         "  WHERE p.region = ?1 AND p.posted_at >= ?2))",
         (region, since)).fetchall()
-    rows = [(region, r[0], int(r[1] or now), *r[2:]) for r in rows if markets.is_market(r[0])]
+    return [(region, r[0], int(r[1] or now), *r[2:]) for r in rows if markets.is_market(r[0])]
+
+
+def record_journal(conn: sqlite3.Connection, region: str, rows: list,
+                   now: float | None = None) -> int:
+    """Writes journal_rows' `rows` in their own short write transaction
+    (addon.db's lock only, once split). On a read-only connection (the
+    window's exports) a short-lived write connection to the same database is
+    used, waiting at most JOURNAL_WAIT_SECONDS. Returns the rows added."""
+    now = int(now or time.time())
+    try:
+        return _write_journal(conn, region, rows, now)
+    except sqlite3.OperationalError as exc:
+        if "readonly" not in str(exc).replace("-", "").lower():
+            raise
+    path = next((r[2] for r in conn.execute("PRAGMA database_list") if r[1] == "main"), None)
+    if not path:
+        raise sqlite3.OperationalError("the database file is unknown")
+    from . import dbfiles
+    w = dbfiles.connect(path, timeout=JOURNAL_WAIT_SECONDS)
+    try:
+        return _write_journal(w, region, rows, now)
+    finally:
+        w.close()
+
+
+def _write_journal(conn: sqlite3.Connection, region: str, rows: list, now: int) -> int:
+    from .dbtx import addon_tx
     with addon_tx(conn):
+        before = conn.total_changes
         conn.executemany(
             "INSERT OR IGNORE INTO rec_journal (region, market, at, item_id, suffix,"
             " rec_price, rec_prob_8h, price_8h, sell_floor, min_now, p50, sell_when, flip_ok)"
             " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)", rows)
+        added = conn.total_changes - before
         if JOURNAL_DAYS:
             conn.execute("DELETE FROM rec_journal WHERE region = ? AND at < ?",
                          (region, now - int(JOURNAL_DAYS * 86400)))
-    return len(rows)
+    return added
 
 
 def flip_budget(base: Path | None) -> int:
@@ -842,7 +917,8 @@ def save_status(data_dir: Path, result: ExportResult | None, error: str = "") ->
     info = {"at": int(time.time()), "error": error}
     if result is not None:
         info.update(folder=str(result.folder), markets=result.markets, items=result.items,
-                    generated_at=result.generated_at, constants=result.constants)
+                    generated_at=result.generated_at, constants=result.constants,
+                    journal_rows=result.journal_rows, journal_error=result.journal_error)
     else:  # a failed try keeps the last prices that did reach the addon
         old = load_status(data_dir)
         info.update({k: old[k] for k in ("folder", "markets", "items", "generated_at", "constants")
@@ -899,7 +975,8 @@ def status_text(info: dict) -> str:
     if info.get("error"):
         return "Last try failed: " + info["error"]
     result = ExportResult(Path(info.get("folder", "?")), info.get("markets", 0),
-                          info.get("items", 0), info.get("generated_at", info.get("at", 0)))
+                          info.get("items", 0), info.get("generated_at", info.get("at", 0)),
+                          journal_error=str(info.get("journal_error") or ""))
     return result.text()
 
 
