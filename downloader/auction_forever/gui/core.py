@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import copy
 import itertools
 import logging
 import threading
@@ -72,6 +73,21 @@ def saved_text(store) -> str:
         return ("Waiting to be saved: another task is writing to the database. It is saved"
                 " and sent to Price Broker Forever as soon as it can be.")
     return "Saved; sending it to Price Broker Forever..."
+
+
+def region_view(data, region: str):
+    """ECO-F4/F5/F9: a copy of `data` (MarketData) that reads `region`,
+    whatever the active region is when it reads. A page takes the region on
+    the GUI thread when it starts a load, stamps its rows with it
+    (_shown_region) and passes it to the loader, which reads through this
+    view: the rows shown are always of the region they are stamped with,
+    also when the region changes (even A -> B -> A) while the load runs.
+    It is a shallow copy: the other attributes (db_path, name_source) are
+    also frozen for that load, which is harmless (a change of name source
+    reads again)."""
+    view = copy.copy(data)
+    view.region = region
+    return view
 
 
 def _send_lists(shared, on_done) -> None:

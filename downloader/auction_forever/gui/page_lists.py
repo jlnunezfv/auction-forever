@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog,
                                QVBoxLayout, QWidget)
 
 from .. import flipbudget, fmt
-from .core import saved_text
+from .core import region_view, saved_text
 from .page import Page
 from .page_item import AlertDialog
 from .page_portfolio import trade
@@ -442,8 +442,11 @@ class OpportunitiesPage(Page):
         self._loading_context = context
         if context != self._shown_context:
             self._invalidate_picks()
-        self.load_async((self.shared.ctx, grades, self.near.isChecked()), self._load,
-                        lambda result: self._show(result, context),
+        # the loader reads the region stamped here (context), not the active
+        # one when it runs: the rows shown are always of the context they are
+        # stamped with, also after eu -> us -> eu during one load (review 2, P2-2)
+        self.load_async((self.shared.ctx, grades, self.near.isChecked(), context[0]),
+                        self._load, lambda result: self._show(result, context),
                         on_error=self._load_failed)
 
     def _load_failed(self, _message: str) -> None:
@@ -452,10 +455,11 @@ class OpportunitiesPage(Page):
         self._context_check()
 
     def _load(self, params):
-        ctx, grades, near = params
-        return (_named(self.data.opportunities(ctx, grades=grades, near=near)),
-                _named(self.data.vendor_flips(ctx)), _named(self.data.spreads(ctx)),
-                self.data.flip_results(ctx.market))
+        ctx, grades, near, region = params
+        data = region_view(self.data, region)   # reads `region` only
+        return (_named(data.opportunities(ctx, grades=grades, near=near)),
+                _named(data.vendor_flips(ctx)), _named(data.spreads(ctx)),
+                data.flip_results(ctx.market))
 
     def _show(self, result, context: tuple[str, str] | None = None) -> None:
         flips, vendor, between, mine = result
