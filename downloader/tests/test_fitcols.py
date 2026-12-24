@@ -179,6 +179,19 @@ def hscroll(table: DataTable) -> int:
     return table.view.horizontalScrollBar().maximum()
 
 
+def expected_hidden(table: DataTable, cf: ColumnFit) -> list[str]:
+    """What the rule hides with the widths measured here (fonts differ between
+    systems: the design's own widths are checked by the pure tests)."""
+    order = [k for k in table.column_order() if k not in cf.absent()]
+    natural = {k: cf.natural_width(k) for k in order}
+    shown = plan(order, cf.rules, natural, cf.available_width())
+    return [k for k in order if k not in shown]
+
+
+def indicator(n: int) -> str:
+    return f"{n} column{'s' if n != 1 else ''} hidden \u00b7 {ALL_COLUMNS}"
+
+
 # -- the rule, pure (the PO's tables) -------------------------------------------
 def _design_widths(spec):
     return {k: r.min_width for k, r in spec.items()}
@@ -285,7 +298,8 @@ def test_the_table_follows_its_viewport(qapp, tmp_path, width):
 
 def test_hidden_values_reach_the_detail_panel(qapp, tmp_path):
     table, cf, _prefs = make(qapp, tmp_path, width=790)
-    assert cf.hidden() == ["flip_resell", "flip_why", "flip_cost", "grade", "flip_support"]
+    assert cf.hidden() == expected_hidden(table, cf)
+    assert {"flip_why", "grade", "flip_cost", "flip_support"} <= set(cf.hidden())
     row = table.rows()[0]
     values = {k: v for k, _t, v in cf.detail_values(row, only_hidden=True)}
     assert values["flip_why"] == "fits budget" and values["grade"] == "A"
@@ -302,11 +316,16 @@ def test_hidden_changed_and_the_indicator(qapp, tmp_path):
     button = cf.toggle_button()
     assert cf.hidden() == [] and cf.indicator_text() == "" and button.isHidden()
     set_viewport(table, 975)
-    assert seen[-1] == ["flip_cost", "grade", "flip_support"]
-    assert cf.indicator_text() == f"3 columns hidden \u00b7 {ALL_COLUMNS}"
+    assert seen[-1] == cf.hidden() == expected_hidden(table, cf)
+    assert {"flip_cost", "grade", "flip_support"} <= set(cf.hidden())
+    assert cf.indicator_text() == indicator(len(cf.hidden()))
     assert button.text() == cf.indicator_text() and not button.isHidden()
+    at_975 = set(cf.hidden())
     set_viewport(table, 1160)
-    assert cf.indicator_text() == f"1 column hidden \u00b7 {ALL_COLUMNS}"
+    assert seen[-1] == cf.hidden() == expected_hidden(table, cf)
+    assert cf.hidden() and set(cf.hidden()) < at_975
+    assert cf.indicator_text() == indicator(len(cf.hidden()))
+    assert indicator(1) == f"1 column hidden \u00b7 {ALL_COLUMNS}"
 
 
 def test_all_columns_is_the_only_sideways_scroll(qapp, tmp_path):
@@ -321,7 +340,7 @@ def test_all_columns_is_the_only_sideways_scroll(qapp, tmp_path):
     assert button.text() == ESSENTIAL_COLUMNS
     cf.show_all(False)
     pump()
-    assert hscroll(table) == 0 and len(cf.hidden()) == 5
+    assert hscroll(table) == 0 and cf.hidden() == expected_hidden(table, cf)
     assert prefs["hidden_columns"] == {} and prefs["column_widths"] == {}
 
 
@@ -353,14 +372,14 @@ def test_manual_widths_are_saved_under_the_new_key_only(qapp, tmp_path):
     prefs["column_widths"] = {"flips": {"name": 333}}       # the classic table's width
     assert "flip_cost" in shown(table)
     i = [c.key for c in table.cols].index("flip_resell")
-    table.view.setColumnWidth(i, 260)                      # the player widens Resell at
+    table.view.setColumnWidth(i, 400)                      # the player widens Resell at
     pump()
-    assert cf.manual_widths() == {"flip_resell": 260}
+    assert cf.manual_widths() == {"flip_resell": 400}
     assert "flip_cost" not in shown(table)                  # lower priorities go first
     assert hscroll(table) == 0
     table._save_widths()
     assert prefs["column_widths"] == {"flips": {"name": 333},
-                                      "flips_inbox": {"flip_resell": 260}}
+                                      "flips_inbox": {"flip_resell": 400}}
     cf.reset_widths()
     pump()
     assert cf.manual_widths() == {} and "flip_cost" in shown(table)
@@ -572,7 +591,8 @@ def test_ui_matrix_measures_p1_visible(qapp, tmp_path):
     pump()
     [entry] = ui_matrix.fit_tables(page)
     assert entry["table"] == "flips_inbox" and entry["p1"] == 7
-    assert entry["p1_missing"] == [] and entry["hscroll_px"] == 0 and entry["hidden"] == 5
+    assert entry["p1_missing"] == [] and entry["hscroll_px"] == 0
+    assert entry["hidden"] == len(cf.hidden()) > 0
     i = [c.key for c in table.cols].index("flip_prob")
     cf._busy = True                       # a width the fit did not choose
     table.view.setColumnWidth(i, 30)
