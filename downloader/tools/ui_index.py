@@ -107,6 +107,15 @@ def overflow(c: dict) -> dict:
     return {"window_px": window, "page_px": page, "tables": tables}
 
 
+def p1_visible(shell: dict) -> list[int] | None:
+    """[tables with every P1 column visible, tables fitted by ColumnFit], or
+    None when the capture has no such table (design 30 §2.6, N-25)."""
+    tables = shell.get("fit_tables") or []
+    if not tables:
+        return None
+    return [sum(not t["p1_missing"] for t in tables), len(tables)]
+
+
 def hidden_buttons(c: dict) -> list[dict]:
     """Buttons that cannot be clicked as shown: outside the visible area,
     partly cut, or under another widget."""
@@ -155,6 +164,8 @@ def captures(runs: list[dict]) -> list[dict]:
                 "hidden_buttons": hidden_buttons(c), "overflow": ov,
                 "destinations": ([shell["destinations_visible"], shell["destinations"]]
                                  if "destinations" in shell else None),
+                # N-25: [ColumnFit tables showing every P1 column, ColumnFit tables]
+                "p1": p1_visible(shell),
                 "switch_ms": c.get("switch_ms"), "first_visit": c.get("first_visit"),
                 "loaded": c.get("loaded", True), "errors": len(c.get("app_errors", [])),
                 "detail": {
@@ -313,10 +324,11 @@ def checks(runs: list[dict], caps: list[dict], dialogs: list[dict]) -> list[dict
         dl = [d for d in dialogs if d["shell"] == shell]
 
         def row(check: str, title: str, hit: int, total: int, detail: str = "",
-                measured: bool = True, shell: str = shell, source: str = source) -> None:
+                measured: bool = True, shell: str = shell, source: str = source,
+                unmeasured: str = "not measured by this version of the tool") -> None:
             rows.append({"check": check, "title": title, "shell": shell, "source": source,
                          "status": ("n/a" if not measured else "ok" if hit == 0 else "warn"),
-                         "result": ("not measured by this version of the tool" if not measured
+                         "result": (unmeasured if not measured
                                     else f"{hit} of {total} captures" if total else "-"),
                          "detail": detail})
 
@@ -362,6 +374,14 @@ def checks(runs: list[dict], caps: list[dict], dialogs: list[dict]) -> list[dict
             hit, n = _count(dest, lambda c: c["destinations"][0] < c["destinations"][1])
             row("destinations", "Every destination visible in the sidebar (or its ☰ overlay)",
                 hit, n)
+        fitted = [c for c in mine if c.get("p1") is not None]
+        hit, n = _count(fitted, lambda c: c["p1"][0] < c["p1"][1])
+        row("p1_visible", "P1 columns visible: in every table fitted by ColumnFit, each P1"
+            " column shown, not cut, at least its minimum width (design 30 §2.6)", hit, n,
+            ", ".join(sorted({c["page"] for c in fitted if c["p1"][0] < c["p1"][1]}))
+            if fitted else "", measured=bool(fitted),
+            unmeasured="no table fitted by ColumnFit in these captures (pages adopt it from"
+            " N-20 / N-23 on)")
         hit, n = _count(mine, lambda c: not c["loaded"] or c["errors"] > 0)
         row("pages_load", "Every page opens and loads its data in 30 s with no app error", hit, n,
             ", ".join(sorted({c["page"] for c in mine if not c["loaded"] or c["errors"]})))
@@ -483,6 +503,7 @@ function card(c){const d=el('div','card');
     [['outside','outside'],['clipped','cut'],['covered','covered'],['truncated','cut texts'],
      ['overlaps','overlaps']].forEach(([k,l])=>{if(c[k])b.appendChild(badge(c[k]+' '+l,'b-warn'));});
     if(c.hidden_buttons.length)b.appendChild(badge(c.hidden_buttons.length+' hidden buttons','b-warn'));
+    if(c.p1&&c.p1[0]<c.p1[1])b.appendChild(badge('P1 hidden '+c.p1.join('/'),'b-warn'));
     if(c.destinations&&c.destinations[0]<c.destinations[1])b.appendChild(
       badge('destinations '+c.destinations.join('/'),'b-warn'));
     if(c.switch_ms!==null&&c.switch_ms!==undefined)b.appendChild(badge(c.switch_ms+' ms','b-info'));
@@ -680,6 +701,9 @@ def flagged(check: str, shell: str, data: dict) -> list[tuple[int, dict, str]]:
                 and c["destinations"][0] < c["destinations"][1]:
             shown, every = c["destinations"]
             out.append((every - shown, c, f"{shown} of {every} destinations visible"))
+        elif check == "p1_visible" and c.get("p1") and c["p1"][0] < c["p1"][1]:
+            ok, every = c["p1"]
+            out.append((every - ok, c, f"{every - ok} of {every} tables hide a P1 column"))
         elif check == "pages_load" and (not c["loaded"] or c["errors"]):
             out.append((c["errors"], c, "not loaded in 30 s" if not c["loaded"]
                         else f"{c['errors']} app error(s)"))
