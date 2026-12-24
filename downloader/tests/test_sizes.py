@@ -18,6 +18,7 @@ with the theme, are measured by tests/test_ui_matrix.py (--shell new)."""
 from __future__ import annotations
 
 import os
+import re
 
 import pytest
 
@@ -437,6 +438,52 @@ def overflow_report(page) -> list[str]:
     return out
 
 
+def test_a_space_after_a_format_run_goes_inside_it_outside_pre():
+    from auction_forever import methodology
+    assert methodology.keep_spaces_in_their_run(
+        "is <b>censored</b>\nthere, <span class='set'>on</span> (off) <code>x</code>.") == \
+        "is <b>censored </b>there, <span class='set'>on </span>(off) <code>x</code>."
+    pre = '<pre class="f"><b>a</b>   = b\n<span>c</span>  d</pre>'
+    assert methodology.keep_spaces_in_their_run(pre + " <b>e</b> f") == pre + " <b>e </b>f"
+    page = methodology.keep_spaces_in_their_run(methodology.html())
+    outside = re.sub(r"<pre\b.*?</pre>", "", page, flags=re.S)
+    assert not re.search(r"</(a|b|i|em|strong|span|code|tt|sub|sup)>\s", outside)
+
+
+def test_methodology_tables_take_their_natural_width():
+    """A table with a percentage width spreads its free space over its
+    columns and can end a pixel past the text (odd widths); without one it
+    is as wide as its content, at most the text's width."""
+    from auction_forever import methodology
+    tables = re.findall(r"<table[^>]*>", methodology.html())
+    assert len(tables) == 2, tables
+    assert not [t for t in tables if "width" in t.lower()], tables
+
+
+def test_methodology_is_never_wider_than_its_text_width(qapp):
+    """The whole Formulas & methodology document (both tables, the formulas
+    in <pre>, lists) laid out as the Help pages lay it out, at text widths
+    from below the smallest Help view to above the largest: never wider than
+    the text width (PO 24-12, no tolerance). The line or table that would be
+    wider is named."""
+    from PySide6.QtGui import QTextDocument, QTextOption
+    from auction_forever import methodology
+    doc = QTextDocument()
+    doc.setDefaultFont(QApplication.font())
+    doc.setDefaultStyleSheet(fit.PRE_WRAP)
+    option = doc.defaultTextOption()
+    option.setWrapMode(QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)
+    doc.setDefaultTextOption(option)
+    doc.setHtml(methodology.keep_spaces_in_their_run(methodology.html()))
+    wider = []
+    for width in list(range(560, 1900, 9)) + [1731, 1733, 1843, 1863]:
+        doc.setTextWidth(width)
+        doc.idealWidth()                         # the whole layout, not a part
+        if doc.size().width() > width:
+            wider.append((width, doc.size().width()))
+    assert wider == []
+
+
 HELP_ROUTES = tuple(f"help/{s.key}" for d in nav.NEW if d.key == "help" for s in d.subs)
 
 
@@ -459,6 +506,7 @@ def test_help_texts_are_never_wider_than_their_view(qapp, tmp_path, size):
             page = w.current_page()
             for text in page.findChildren(QTextEdit):
                 text.document().idealWidth()
+                assert text.property(fit.KEEP_RUN_SPACES), route   # set by wrap_preformatted
             for _ in range(2):
                 QApplication.processEvents()
             assert sideways(page) == [], (size, route, text_widths(page), overflow_report(page))
