@@ -31,6 +31,9 @@ Reproduced on 24-12-2026, fictitious database (`tests/test_broker_export.make_db
 | `claude/ux-phase1-integration` bbc276e | `listexport.work_for` (N-06) | split | written (`ok, "written"`) | **0** + the warning |
 | `claude/ux-phase1-integration` bbc276e | same | not split | written | **0** + the warning |
 
+The integration SHA is the one of the analysis (24-12-2026); the integration branch is now
+`d4136af` and the fix applies and passes there too (independent review 1).
+
 The export after a download (`statsjob.run` → `broker_export.export_after_download`) uses the
 statistics job's own read-write connection (`HistoryDB.conn`), so it **does** write the journal.
 
@@ -122,13 +125,20 @@ No price, statistic, budget, flip or `Data.lua` value reads `rec_journal`.
    transaction** (`dbtx.addon_tx`: addon.db's lock only when split; history.db's when not). On
    a read-only connection a short-lived read-write connection to the same database is opened for
    it (the same pattern as `synchealth.record_publication`), waiting at most
-   `JOURNAL_WAIT_SECONDS`.
+   `JOURNAL_WAIT_SECONDS` (10 s; these exports run in a worker thread). The last export when
+   the app quits (`SettingsPage.export_now`) runs on the **window's thread**, so it waits at
+   most `JOURNAL_WAIT_AT_QUIT_SECONDS` (1 s): a busy database cannot freeze the window for
+   longer; the miss is logged ("could not be recorded (waited at most 1 s) ... The next export
+   of the same data time records it"), kept in the status file and completed by the next export
+   of the same data time (point 3). Both are technical timeouts, not behaviour choices, so they
+   are constants (`broker_export.py`) and not settings; the methodology text names them.
 3. **No duplicates**: the key `(region, market, at, item_id, suffix)` with `INSERT OR IGNORE`;
    `at` is the data time of the statistics, so exporting the same statistics again (window,
    list sync, quit) adds nothing; a failed journal write is completed by the next export of the
    same data time. The count returned is the rows actually added.
 4. **The export never fails because of the journal**: any error of the journal (read or write)
-   is caught after the export succeeded. `ExportResult` carries `journal_rows` (rows added,
+   is caught after the export succeeded (database and disk errors as such; any other error is a
+   bug and is logged with its traceback, still without failing the export). `ExportResult` carries `journal_rows` (rows added,
    None when the journal is off or was not written) and `journal_error`; the log says "Data.lua
    was written" and, apart, whether the journal was recorded; the status file
    (`price-broker-export.json`) keeps both, and the window's status line adds, only on a journal

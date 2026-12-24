@@ -123,6 +123,9 @@ JOURNAL_DAYS = 90     # T3: days kept
 # read-only connection (the window's): the prices are written by then, so a
 # busy database leaves the journal for the next export of the same data time.
 JOURNAL_WAIT_SECONDS = 10
+# The same wait for the last export when the app quits: it runs on the
+# window's thread, so a busy database must not hold the window longer.
+JOURNAL_WAIT_AT_QUIT_SECONDS = 1
 
 
 class ExportError(Exception):
@@ -751,7 +754,8 @@ def write(folder: Path, data: dict, guard=None) -> int:
 
 def export(conn: sqlite3.Connection, region: str, folder: Path | None,
            preferred_home: str = "", now: float | None = None, budget: int = 0,
-           settings_rev: int | None = None) -> ExportResult:
+           settings_rev: int | None = None,
+           journal_wait: float = JOURNAL_WAIT_SECONDS) -> ExportResult:
     """Writes Data.lua: the one export function of the app (statistics job,
     Send buttons, every change of a list or setting: listsync.py).
 
@@ -759,7 +763,10 @@ def export(conn: sqlite3.Connection, region: str, folder: Path | None,
     the newest recorded). The stamp is read first, then the data, in one read
     transaction; the file is replaced only if no Data.lua made from newer
     inputs was written meanwhile (listsync.StaleExport otherwise: the newer
-    file is kept, nothing is recorded as failed)."""
+    file is kept, nothing is recorded as failed).
+
+    journal_wait: the longest wait, in seconds, for the journal's own write on
+    a busy database (JOURNAL_WAIT_AT_QUIT_SECONDS for the export at quit)."""
     problem = check_folder(folder)
     if problem:
         raise ExportError(problem)
@@ -775,7 +782,11 @@ def export(conn: sqlite3.Connection, region: str, folder: Path | None,
         if JOURNAL:   # the journal's rows from the same snapshot as the file
             try:
                 advice = journal_rows(conn, region, now)
-            except Exception as exc:   # never stops the prices
+            except (sqlite3.Error, OSError) as exc:   # never stops the prices
+                advice_error = str(exc) or type(exc).__name__
+            except Exception as exc:   # a bug: logged with its traceback, still not fatal
+                log.exception("Price Broker Forever: the recommendation journal could not"
+                              " be read")
                 advice_error = str(exc) or type(exc).__name__
     finally:
         if began and conn.in_transaction:
@@ -805,23 +816,29 @@ def export(conn: sqlite3.Connection, region: str, folder: Path | None,
     result = ExportResult(folder, len(data["markets"]), items, data["generatedAt"], constants,
                           stamp)
     if JOURNAL:   # only now: the file was written (never for a file left out)
-        _record_advice(conn, region, advice, advice_error, now, result)
+        _record_advice(conn, region, advice, advice_error, now, result, journal_wait)
     return result
 
 
 def _record_advice(conn: sqlite3.Connection, region: str, advice: list | None, error: str,
-                   now: float | None, result: ExportResult) -> None:
+                   now: float | None, result: ExportResult,
+                   wait: float = JOURNAL_WAIT_SECONDS) -> None:
     """Writes the journal's rows of an export that succeeded, into `result`
     (journal_rows / journal_error). Never raises: Data.lua is written."""
     if advice is not None:
         try:
-            result.journal_rows = record_journal(conn, region, advice, now)
-        except Exception as exc:
+            result.journal_rows = record_journal(conn, region, advice, now, wait)
+        except (sqlite3.Error, OSError) as exc:
+            error = str(exc) or type(exc).__name__
+        except Exception as exc:   # a bug: logged with its traceback, still not fatal
+            log.exception("Price Broker Forever: the recommendation journal could not be"
+                          " written")
             error = str(exc) or type(exc).__name__
     if error:
         result.journal_error = error
         log.warning("Price Broker Forever: Data.lua was written; the recommendation journal"
-                    " could not be recorded: %s", error)
+                    " could not be recorded (waited at most %g s): %s. The next export of the"
+                    " same data time records it.", wait, error)
     else:
         log.info("Price Broker Forever: recommendation journal: %d new row(s) of %d",
                  result.journal_rows or 0, len(advice or ()))
@@ -854,11 +871,11 @@ def journal_rows(conn: sqlite3.Connection, region: str, now: float | None = None
 
 
 def record_journal(conn: sqlite3.Connection, region: str, rows: list,
-                   now: float | None = None) -> int:
+                   now: float | None = None, wait: float = JOURNAL_WAIT_SECONDS) -> int:
     """Writes journal_rows' `rows` in their own short write transaction
     (addon.db's lock only, once split). On a read-only connection (the
     window's exports) a short-lived write connection to the same database is
-    used, waiting at most JOURNAL_WAIT_SECONDS. Returns the rows added."""
+    used, waiting at most `wait` seconds. Returns the rows added."""
     now = int(now or time.time())
     try:
         return _write_journal(conn, region, rows, now)
@@ -869,7 +886,7 @@ def record_journal(conn: sqlite3.Connection, region: str, rows: list,
     if not path:
         raise sqlite3.OperationalError("the database file is unknown")
     from . import dbfiles
-    w = dbfiles.connect(path, timeout=JOURNAL_WAIT_SECONDS)
+    w = dbfiles.connect(path, timeout=wait)
     try:
         return _write_journal(w, region, rows, now)
     finally:

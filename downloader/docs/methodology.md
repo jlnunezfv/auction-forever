@@ -1282,8 +1282,10 @@ the recommended price and its chances, kept 90 days, for the items you hold,
 list, posted in the last 30 days or may flip: once per item, market and data time (the same
 statistics sent again add nothing), from the same data as the file, and only after the file was
 written (nothing for a file that was not written). It is recorded in its own short write after
-the file; if that write fails, the prices still reached the addon and the status line says the
-journal was not recorded. Past advice that was not recorded is never filled in.
+the file, waiting at most 10 seconds for a busy database (1 second for the last export when
+the app quits, which runs in the window); if that write fails, the prices still reached the addon,
+the log and the status line say the journal was not recorded, and the next export of the same
+statistics records it. Past advice that was not recorded is never filled in.
 
 **Pairing by auction id**: Price Broker 1.10.0 notes the id the game gives each posted
 auction; a result mail with the same id belongs to that post before any pairing by item,

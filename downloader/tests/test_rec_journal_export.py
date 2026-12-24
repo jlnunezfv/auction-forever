@@ -215,6 +215,66 @@ def test_quit_export_records_the_journal(split_env):
     assert len(journal(split_env)) == 2
 
 
+def test_quit_export_waits_only_briefly_for_the_journal(split_env, monkeypatch, caplog):
+    """Review 1 of #181: the export at quit runs on the window's thread, so a
+    busy addon.db holds it at most JOURNAL_WAIT_AT_QUIT_SECONDS (not the
+    JOURNAL_WAIT_SECONDS of the other exports); the miss is logged, Data.lua
+    is written, and the next export of the same data time records it."""
+    import time
+    assert be.JOURNAL_WAIT_AT_QUIT_SECONDS < be.JOURNAL_WAIT_SECONDS
+    monkeypatch.setattr(be, "JOURNAL_WAIT_AT_QUIT_SECONDS", 0.3)
+    monkeypatch.setattr(be, "JOURNAL_WAIT_SECONDS", 30)   # would show as a long freeze
+    blocker = sqlite3.connect(dbfiles.part_path(split_env.path, "addon"), isolation_level=None)
+    real = be.synchealth.record_publication
+
+    def publish_then_block(*a, **k):   # after the file and its guard, before the journal
+        out = real(*a, **k)
+        if not blocker.in_transaction:
+            blocker.execute("BEGIN IMMEDIATE")
+        return out
+    monkeypatch.setattr(be.synchealth, "record_publication", publish_then_block)
+    page = settings_stub(split_env, [])
+    began = time.monotonic()
+    ok, text, kind = page.export_now()
+    took = time.monotonic() - began
+    blocker.execute("ROLLBACK")
+    monkeypatch.setattr(be.synchealth, "record_publication", real)
+    assert ok and kind == listsync.WRITTEN and (split_env.folder / "Data.lua").exists()
+    assert took < 5, took
+    assert "journal was not recorded" in text and journal(split_env) == []
+    assert "waited at most 0.3 s" in caplog.text
+    assert "The next export of the same data time records it" in caplog.text
+    assert be.load_status(split_env.root)["journal_error"]
+    blocker.close()
+    ok, _text, _kind = page.export_now()
+    assert ok and len(journal(split_env)) == 2
+
+
+def test_a_journal_bug_is_logged_with_its_traceback(env, monkeypatch, caplog):
+    """Review 1 of #181: an error that is not of the database or the disk is
+    a bug: logged with its traceback, the export still succeeds."""
+    def bug(*_a, **_k):
+        raise TypeError("unexpected argument")
+    monkeypatch.setattr(be, "_write_journal", bug)
+    result = window_export(env)
+    assert (env.folder / "Data.lua").exists() and result.journal_error == "unexpected argument"
+    assert any(r.exc_info and r.exc_info[0] is TypeError for r in caplog.records)
+    monkeypatch.undo()
+    monkeypatch.setattr(be, "journal_rows", bug)
+    caplog.clear()
+    result = window_export(env)
+    assert (env.folder / "Data.lua").exists() and result.journal_error == "unexpected argument"
+    assert any(r.exc_info and r.exc_info[0] is TypeError for r in caplog.records)
+    assert journal(env) == []
+
+
+def test_the_methodology_names_the_journal_waits():
+    from auction_forever import methodology
+    text = methodology.html()
+    assert f"at most {be.JOURNAL_WAIT_SECONDS:g} seconds for a busy database" in text
+    assert f"({be.JOURNAL_WAIT_AT_QUIT_SECONDS:g} second for the last export when" in text
+
+
 def test_list_sync_export_records_the_journal(split_env):
     sends: list = []
     sh = shared_stub(split_env, sends)
