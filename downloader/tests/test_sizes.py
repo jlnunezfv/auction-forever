@@ -346,7 +346,8 @@ def test_wide_pages_wrap_their_rows_instead_of_scrolling_sideways(qapp, tmp_path
             scroll = w.stack.scroll_of(page)
             assert page.minimumSizeHint().width() <= scroll.viewport().width(), (size, route)
             assert scroll.horizontalScrollBar().maximum() == 0, (size, route)
-            assert sideways(page) == [], (size, route, text_widths(page))
+            assert sideways(page) == [], (size, route, text_widths(page),
+                                          overflow_report(page))
     finally:
         dispose(w)
 
@@ -358,6 +359,113 @@ def text_widths(page) -> list[tuple]:
              t.document().size().width(), t.document().idealWidth(),
              t.horizontalScrollBar().maximum())
             for t in page.findChildren(QTextEdit) if t.isVisible()]
+
+
+def overflow_report(page) -> list[str]:
+    """For a failure message: in each visible text wider than its view, the
+    parts of the document that end right of the text width (root frame
+    blocks and their longest lines, tables with their format and the right
+    edge of each column), with the document margin and widths."""
+    from PySide6.QtGui import QTextTable
+    out = []
+    for t in page.findChildren(QTextEdit):
+        if not t.isVisible():
+            continue
+        doc = t.document()
+        view_w, tw = t.viewport().width(), doc.textWidth()
+        if doc.size().width() <= view_w and t.horizontalScrollBar().maximum() == 0:
+            continue
+        lay = doc.documentLayout()
+        out.append(f"{type(t).__name__} view={view_w} textWidth={tw} doc={doc.size().width()}"
+                   f" ideal={doc.idealWidth()} margin={doc.documentMargin()}"
+                   f" wrap={t.wordWrapMode()}")
+        root = doc.rootFrame()
+        for frame in root.childFrames():
+            r = lay.frameBoundingRect(frame)
+            if r.right() <= tw - doc.documentMargin() + 0.001:
+                continue
+            fmt = frame.frameFormat()
+            line = (f"  frame {type(frame).__name__} x={r.x():.3f} w={r.width():.3f}"
+                    f" right={r.right():.3f} border={fmt.border()} padding={fmt.padding()}"
+                    f" margins={fmt.leftMargin()}/{fmt.rightMargin()}"
+                    f" width={fmt.width().type().name}:{fmt.width().rawValue()}")
+            if isinstance(frame, QTextTable):
+                tf = frame.format()
+                line += (f" cellspacing={tf.cellSpacing()} cellpadding={tf.cellPadding()}"
+                         f" collapse={tf.borderCollapse()} cols={frame.columns()}"
+                         f" rows={frame.rows()}")
+                for c in range(frame.columns()):
+                    rights = []
+                    for row in range(frame.rows()):
+                        cell = frame.cellAt(row, c)
+                        if cell.column() != c:
+                            continue
+                        b = cell.firstCursorPosition().block()
+                        end = cell.lastCursorPosition().block()
+                        while b.isValid():
+                            br = lay.blockBoundingRect(b)
+                            wid = max((b.layout().lineAt(i).naturalTextWidth()
+                                       for i in range(b.layout().lineCount())), default=0)
+                            rights.append((br.right(), wid, row, b.text()[:30]))
+                            if b == end:
+                                break
+                            b = b.next()
+                    if rights:
+                        far = max(rights)
+                        line += (f" | col{c} right={far[0]:.3f} line={far[1]:.3f}"
+                                 f" row{far[2]} {far[3]!r}")
+            out.append(line)
+        limit = tw - doc.documentMargin() + 0.001
+        block = doc.begin()
+        while block.isValid():   # every line, in tables and lists too
+            br = lay.blockBoundingRect(block)
+            bl = block.layout()
+            for i in range(bl.lineCount()):
+                ln = bl.lineAt(i)
+                right = br.x() + ln.x() + ln.naturalTextWidth()
+                if right > limit or br.x() + ln.x() + ln.width() > limit:
+                    text = block.text()[ln.textStart():ln.textStart() + ln.textLength()]
+                    frame = doc.frameAt(block.position())
+                    out.append(f"  line block@{br.x():.3f} line{i}@{ln.x():.3f}"
+                               f" width={ln.width():.3f} natural={ln.naturalTextWidth():.3f}"
+                               f" right={right:.3f} in={type(frame).__name__}"
+                               f" indent={block.blockFormat().indent()}"
+                               f" list={block.textList() is not None}"
+                               f" pre={block.blockFormat().nonBreakableLines()}"
+                               f" end={text[-30:]!r} chars={len(text)}")
+            block = block.next()
+    return out
+
+
+HELP_ROUTES = tuple(f"help/{s.key}" for d in nav.NEW if d.key == "help" for s in d.subs)
+
+
+@pytest.mark.parametrize("size", list(SIZES))
+def test_help_texts_are_never_wider_than_their_view(qapp, tmp_path, size):
+    """PO 24-12: every Help page (Formulas & methodology and its two tables
+    included) at the 9 sizes: no document is wider than its view, so no
+    text scrolls sideways and nothing is hidden on the right."""
+    w = build(tmp_path)
+    themed(w)
+    try:
+        w.show()
+        settled(w)
+        at_size(w, SIZES[size])
+        for route in HELP_ROUTES:
+            w.go(route)
+            settled(w)
+            for _ in range(10):
+                QApplication.processEvents()
+            page = w.current_page()
+            for text in page.findChildren(QTextEdit):
+                text.document().idealWidth()
+            for _ in range(2):
+                QApplication.processEvents()
+            assert sideways(page) == [], (size, route, text_widths(page), overflow_report(page))
+            wide = [(v, d) for _n, v, _tw, d, _i, _m in text_widths(page) if d > v]
+            assert wide == [], (size, route, text_widths(page), overflow_report(page))
+    finally:
+        dispose(w)
 
 
 def test_flow_row_keeps_a_label_with_its_field_and_wraps(qapp):
