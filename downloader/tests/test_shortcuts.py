@@ -237,19 +237,22 @@ def test_3c_what_moved_is_compact_when_the_page_would_be_too_low(window, monkeyp
 
     page_min(room - top - short_h)                  # room for the line, not the list
     assert card.isVisibleTo(window) and short.isVisibleTo(window)
-    assert window.what_moved_toggle.isVisibleTo(window)
     assert not full.isVisibleTo(window) and window.what_moved_form == "compact"
-    assert all(b.isVisibleTo(window) for b in window.what_moved_buttons)
+    # its links instead of the buttons: open the list, Got it, Keep classic
+    for href in (shell.WHAT_MOVED_TOGGLE, "got", "classic"):
+        assert f"href='{href}'" in short.text()
+    assert not any(b.isVisibleTo(window) for b in window.what_moved_buttons)
     assert window.stack.height() + card.height() + top == room      # the same total
     window._fit_what_moved()
     assert short.isVisibleTo(window)                                # stable
     page_min(room)                                  # not even the line: still compact
     assert card.isVisibleTo(window) and short.isVisibleTo(window)
-    assert window.what_moved_toggle.isVisibleTo(window)
+    assert shell.WHAT_MOVED_SHOW in short.text()
     assert not window.shared.prefs[sc.WHAT_MOVED_PREF]
     page_min(0)                                     # room again: the whole list
     assert card.isVisibleTo(window) and full.isVisibleTo(window)
-    assert not short.isVisibleTo(window) and not window.what_moved_toggle.isVisibleTo(window)
+    assert not short.isVisibleTo(window)
+    assert all(b.isVisibleTo(window) for b in window.what_moved_buttons)
     window.what_moved_buttons[0].click()            # Got it: never again
     page_min(0)
     assert not card.isVisibleTo(window)
@@ -278,22 +281,23 @@ def test_3d_what_moved_opens_on_demand_at_853x432(window):
         settled(window)
         for _ in range(5):
             QApplication.processEvents()
-        card, toggle, area = window.what_moved, window.what_moved_toggle, window.what_moved_list
+        card, short, area = window.what_moved, window.what_moved_short, window.what_moved_list
         assert card.isVisibleTo(window)
         if window.what_moved_form == "full":   # room for the whole list: nothing to open
             assert route != "results/trades"       # the page with a band is compact here
             assert window.what_moved_text.isVisibleTo(window)
-            assert not toggle.isVisibleTo(window) and not area.isVisibleTo(window)
+            assert not short.isVisibleTo(window) and not area.isVisibleTo(window)
             assert window.stack.height() >= shell.PAGE_MIN_HEIGHT
             continue
         assert window.what_moved_form == "compact", route
-        assert toggle.isVisibleTo(window) and toggle.text() == shell.WHAT_MOVED_SHOW
+        assert short.isVisibleTo(window) and shell.WHAT_MOVED_SHOW in short.text()
+        assert window.stack.height() >= shell.PAGE_MIN_HEIGHT, window.stack.height()
         assert not area.isVisibleTo(window)
         before = window.stack.height()
-        toggle.click()
+        short.linkActivated.emit(shell.WHAT_MOVED_TOGGLE)    # "Show what moved"
         for _ in range(5):
             QApplication.processEvents()
-        assert area.isVisibleTo(window) and toggle.text() == shell.WHAT_MOVED_HIDE
+        assert area.isVisibleTo(window) and shell.WHAT_MOVED_HIDE in short.text()
         assert window.what_moved_list_text.isVisibleTo(window)
         assert not window.what_moved_text.isVisibleTo(window)
         assert window.stack.height() >= shell.PAGE_OPEN_MIN_HEIGHT, window.stack.height()
@@ -306,11 +310,23 @@ def test_3d_what_moved_opens_on_demand_at_853x432(window):
         assert text == window.what_moved_text.text()
         for key, _before, _now in sc.moved():
             assert f"<b>{key}</b>" in text
-        toggle.click()                       # Hide the list: one line again
+        short.linkActivated.emit(shell.WHAT_MOVED_TOGGLE)    # "Hide the list": one line
         for _ in range(5):
             QApplication.processEvents()
-        assert not area.isVisibleTo(window) and toggle.text() == shell.WHAT_MOVED_SHOW
+        assert not area.isVisibleTo(window) and shell.WHAT_MOVED_SHOW in short.text()
         assert window.stack.height() == before
+
+
+def test_3e_the_compact_card_closes_from_its_links(window, monkeypatch):
+    from auction_forever.gui import shell
+    window.show()
+    settled(window)
+    monkeypatch.setattr(shell, "PAGE_MIN_HEIGHT", 10_000)   # always compact
+    window._fit_what_moved()
+    assert window.what_moved_form == "compact"
+    window.what_moved_short.linkActivated.emit("classic")
+    assert window.scheme == sc.CLASSIC and not window.what_moved.isVisibleTo(window)
+    assert window.shared.prefs[sc.WHAT_MOVED_PREF]
 
 
 def test_3b_keep_classic_from_what_moved(window):
