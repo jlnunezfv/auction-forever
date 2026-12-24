@@ -130,7 +130,7 @@ class SellQueuePage(Page):
         if _refused(self):
             return   # never cleared in another region
         region, market = rows_region(self), self.shared.ctx.market
-        rows = region_view(self.data, region).sell_queue(market)
+        rows = self.shared.data.sell_queue(market)   # the active region: checked above
         count = len(rows)
         if not count:
             self.refresh()
