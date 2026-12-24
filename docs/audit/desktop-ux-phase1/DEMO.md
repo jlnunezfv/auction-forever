@@ -35,7 +35,10 @@ What it does:
 4. Starts the real app: `python -m auction_forever --preview <folder>`
    (`--classic` added with `--classic`). In preview nothing is written outside
    the folder (N-05: no download, import, export, backup or addon install;
-   the red band "PREVIEW · nothing is written to the game").
+   the red band "PREVIEW · nothing is written to the game"), and the app
+   makes no network request at all: no Wowhead name lookup ("Not fetched in
+   preview"), no Battle.net, no GitHub (delta review 24-12; the audit hook
+   refuses every connection and name lookup).
 
 The folder stays after the app closes; delete it when done.
 
