@@ -708,6 +708,16 @@ listing time (at most 48 h): counted as sold when the market really bought at le
 many units at the resale price or more in that time, else valued at the lowest price
 then.
 
+- **While the accounting fix is not finished** (ECO-01, both windows): the cost of the
+units, and everything built on it, may be wrong. The cards "Profit made" (net realised
+profit) and "Not yet made" (holdings worth minus their cost, capital at cost) are hidden, and
+so are "Money won / lost" and "Profitability" of My flips. Profit by item, Holdings (In your
+bags / Inventory) and My flips keep their Cost, Profit, Return and Not yet made columns
+under a warning band. The Cash flow card stays: gold in minus gold out, it does not use the
+cost (the stock you still hold is not valued, so buying lowers it). On Today the card
+"Made in 7 days" is shown as "Cash flow, 7 d" for the same reason. Nothing is computed
+differently: only what is shown changes.
+
 ## 12. Crafting
 
 **Where the data comes from.** The Price Broker Forever addon records, in the game,

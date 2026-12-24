@@ -57,6 +57,9 @@ class BattleNetClient:
             return self._get_token_locked()
 
     def _get_token_locked(self) -> str:
+        from . import preview
+        if preview.active():   # delta review 24-12, P2-4: preview uses no network
+            raise ApiError(f"{preview.NO_NETWORK}: preview uses no network.")
         if self._token and time.time() < self._token_expires - 60:
             return self._token
         auth = base64.b64encode(f"{self.client_id}:{self.client_secret}".encode()).decode()

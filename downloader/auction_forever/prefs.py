@@ -44,6 +44,11 @@ DEFAULTS = {
     "column_widths": {},        # table key -> {column key: width}
     "column_order": {},         # table key -> [column keys, left to right] (moved by dragging)
     "window": None,             # saved geometry (base64)
+    # UX N-10 (plan 25 §5): the interface. The classic window ignores these keys.
+    "ui_shell": "classic",      # classic (MainWindow) / new (ShellWindow); switched in the window
+    "ui_shell_fallback": "",    # why the new interface last failed to start ("" = it did not)
+    "shell_page": "",           # route of the new interface shown last ("dest/sub[#tab]")
+    "dev_tools": False,         # new interface: Show developer tools (the Lab destination)
     "splitters": {},
 }
 

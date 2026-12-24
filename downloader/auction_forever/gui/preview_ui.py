@@ -18,8 +18,8 @@ import os
 from typing import Callable
 
 from PySide6.QtCore import QEvent, QObject
-from PySide6.QtWidgets import (QAbstractButton, QFileDialog, QLabel, QLineEdit, QMainWindow,
-                               QMessageBox, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QAbstractButton, QFileDialog, QFormLayout, QHBoxLayout, QLabel,
+                               QLineEdit, QMainWindow, QMessageBox, QVBoxLayout, QWidget)
 
 from .. import preview
 from .theme import LIGHT
@@ -59,12 +59,63 @@ DISABLED_BUTTONS = (
     "Delete selected...", "Finish interrupted deletion...",
     # Downloads, in-game scans, exports to the addon
     "Download now", "Check now", "Send to Price Broker now", "Send to addon",
+    # delta review 24-12: the test plan is only sent with a price file (never in
+    # preview, P2-2); Wowhead is a network request (preview uses none, P2-4)
+    "Prepare test session", "Get all Wowhead names: Start",
 )
 # Sidebar tiles (MainWindow attributes): download, import, addon versions
 DISABLED_TILES = ("sync_download", "sync_addon")
 # Settings fields holding a folder or file (read-only in preview)
 PATH_FIELDS = ("data_dir", "backup_dir", "archive_dir", "addon_export_path",
                "wow_addons_path", "wow_savedvariables_path", "broker_data_path", "tsm_path")
+
+# Settings whose saved value preview keeps but does not act on (PO 24-12):
+# the field keeps the saved value and says what preview does instead.
+SAVED_NOT_USED = {
+    "interval_minutes": "Downloads are off in preview: no automatic download runs.",
+    "parallel_downloads": "Downloads are off in preview.",
+    "keep_snapshots_days": "Downloads are off in preview: no download is removed for its age.",
+    "broker_enabled": "Nothing is sent to the addon in preview (game sync is disabled).",
+    "broker_tsm_bridge": "Nothing is sent to the addon in preview (game sync is disabled).",
+    "scanner_free_imported": "Import in-game is off in preview: the game's files are not read.",
+}
+
+
+# The visible cue next to a field of SAVED_NOT_USED (delta review 24-12, P3-6)
+SAVED_ONLY_SUFFIX = "(saved \u00b7 not used in preview)"
+
+
+def mark_saved_only(field: QWidget, what: str) -> QLabel | None:
+    """Puts a small muted "(saved · not used in preview)" after `field` in
+    its form row, so saved and effective values differ at a glance (not
+    only in the tooltip). Returns the label, None when the field is not in
+    a form (it keeps its tooltip then)."""
+    parent = field.parentWidget()
+    form = parent.layout() if parent is not None else None
+    if not isinstance(form, QFormLayout):
+        return None
+    row, role = form.getWidgetPosition(field)
+    if row < 0:
+        return None
+    form.removeWidget(field)
+    holder = QWidget(parent)
+    line = QHBoxLayout(holder)
+    line.setContentsMargins(0, 0, 0, 0)
+    line.addWidget(field)
+    suffix = QLabel(SAVED_ONLY_SUFFIX, objectName="Muted")
+    suffix.setProperty("previewSavedOnly", True)
+    suffix.setToolTip(what)
+    line.addWidget(suffix)
+    line.addStretch(1)
+    form.setWidget(row, role, holder)
+    field.show()
+    return suffix
+
+
+def saved_not_used_tip(key: str, tip: str = "") -> str:
+    """'Saved setting, kept for after preview. <what preview does>' + the field's own tip."""
+    what = SAVED_NOT_USED[key]
+    return f"Saved setting, kept as it is. {what}" + (f"\n\n{tip}" if tip else "")
 
 
 def band_text() -> str:
@@ -141,6 +192,12 @@ def apply(window: QMainWindow) -> QLabel:
         if isinstance(field, QLineEdit):
             field.setReadOnly(True)
             field.setToolTip(f"{preview.DISABLED}: folders cannot be changed")
+    for key in SAVED_NOT_USED:
+        field = fields.get(key)
+        if isinstance(field, QWidget):
+            field.setToolTip(saved_not_used_tip(key, field.toolTip()))
+            field.setProperty("previewSavedOnly", True)
+            mark_saved_only(field, SAVED_NOT_USED[key])
     simple = getattr(settings, "simple", None)
     addons = getattr(simple, "addons", None)
     if isinstance(addons, QLineEdit):

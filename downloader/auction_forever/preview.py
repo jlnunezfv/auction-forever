@@ -25,7 +25,11 @@ Layers (any one of them is enough to stop a write; they are all active):
    any file write, delete, rename, folder creation, SQLite open or child
    process outside the root, and any SQLite open outside it (read-only
    included). It cannot be removed and no app code can turn preview off;
-   it is installed only in preview.
+   it is installed only in preview. The same hook refuses every network
+   connection to an internet address (this computer's included, a proxy may
+   run there) and every name lookup that asks a name server
+   (``socket.connect``, ``socket.getaddrinfo`` ...): preview uses no
+   network at all (delta review 24-12, P2-4).
 
 The root is passed to child processes and restarts in the environment
 variable ``AUCTION_FOREVER_PREVIEW`` (and in ``--preview`` on a restart);
@@ -40,6 +44,7 @@ unchanged.
 from __future__ import annotations
 
 import errno
+import ipaddress
 import os
 import re
 import stat
@@ -50,6 +55,14 @@ from pathlib import Path
 ENV = "AUCTION_FOREVER_PREVIEW"
 BAND_TEXT = "PREVIEW · nothing is written to the game"
 DISABLED = "Disabled in preview"
+# Saved settings against what preview really does (PO 24-12): a text that
+# shows a saved behaviour that preview switches off says both.
+OFF = "off in preview"
+NOTHING_SENT = "Preview \u00b7 nothing is sent to the addon"
+DOWNLOADS_OFF = ("Downloads are off in preview: the pages show the market data already in"
+                 " the copy.")
+GAME_FILES_OFF = "Import in-game is off in preview: the game's files are not read."
+NO_NETWORK = "Not fetched in preview"
 TMP_NAME = "preview-tmp"
 # The file the product owner creates by hand in the root of the copy: preview
 # starts only on a folder that holds it (never create it in the real folder).
@@ -95,6 +108,10 @@ class PreviewWriteBlocked(PermissionError):
         return str(self.args[1])
 
 
+class PreviewNetworkBlocked(PreviewWriteBlocked):
+    """A network connection in preview was refused (preview uses no network)."""
+
+
 _root: str | None = None          # normcase(realpath) of the root, None = off
 _root_shown: str | None = None    # the same, as the operating system spells it
 _hook_installed = False
@@ -115,6 +132,23 @@ def root() -> Path | None:
 def disabled_text(what: str) -> str:
     """'Move data: Disabled in preview (nothing is written ...).'"""
     return f"{what}: {DISABLED} (nothing is written outside {_root_shown or 'the copy'})."
+
+
+def effective(saved: str) -> str:
+    """A saved behaviour and what it does now: in preview "every 15 min (saved)
+    \u00b7 off in preview", otherwise the saved value as it is."""
+    return f"{saved} (saved) \u00b7 {OFF}" if active() else saved
+
+
+def neutral_status(text: str) -> str:
+    """A status line of the list synchronisation in preview: "not sent to the
+    addon" is what preview does on purpose, not a failure (PO 24-12). Any
+    other line (a list that could not be saved) is kept as it is."""
+    if active() and "NOT sent to the addon" in text:
+        # no "saved in the app" here: the line also comes at the start, when the
+        # user has changed nothing (delta review 24-12, P3-2)
+        return NOTHING_SENT + " (game sync is disabled)."
+    return text
 
 
 # -- paths --------------------------------------------------------------------
@@ -406,6 +440,49 @@ def _env_ok(env) -> bool:
     return value is not None and _norm(value) == _root
 
 
+_NET_EVENTS = ("socket.connect", "socket.getaddrinfo", "socket.gethostbyname",
+               "socket.gethostbyname_ex", "socket.gethostbyaddr", "socket.sendto",
+               "socket.sendmsg")
+_LOOPBACK_NAMES = ("localhost", "localhost.", "ip6-localhost", "ip6-loopback")
+
+
+def _is_loopback(host) -> bool:
+    if isinstance(host, bytes):
+        host = host.decode("ascii", "replace")
+    if not isinstance(host, str):
+        return False
+    host = host.strip("[]").lower()
+    if host in _LOOPBACK_NAMES:
+        return True
+    try:
+        return ipaddress.ip_address(host.split("%", 1)[0]).is_loopback
+    except ValueError:
+        return False
+
+
+def _check_network(event: str, args: tuple) -> None:
+    """Preview makes no network request (delta review 24-12, P2-4): every
+    connection or datagram to an internet address is refused, this
+    computer's (loopback) included, because a proxy on this computer would
+    pass it on; so is every name lookup that would ask a name server (a
+    loopback name or address is answered locally). Local sockets (AF_UNIX,
+    a path: the processes of multiprocessing) are allowed. Nothing the app
+    does in preview needs more."""
+    if event in ("socket.connect", "socket.sendto", "socket.sendmsg"):
+        address = args[1] if len(args) > 1 else None
+        if address is None or isinstance(address, (str, bytes)):
+            return            # a local socket (AF_UNIX path) or no address (connected)
+        host = address[0] if isinstance(address, tuple) and address else address
+        raise PreviewNetworkBlocked(f"{NO_NETWORK}: preview uses no network"
+                                    f" ({event} to {host!r} refused).")
+    host = args[0] if args else None
+    if host is None and event == "socket.getaddrinfo":
+        return                # getaddrinfo(None, port): this computer
+    if not _is_loopback(host):
+        raise PreviewNetworkBlocked(f"{NO_NETWORK}: preview uses no network"
+                                    f" ({event} of {host!r} refused).")
+
+
 def _hook(event: str, args: tuple) -> None:
     top = _root
     if top is None or getattr(_busy, "on", False):
@@ -431,6 +508,9 @@ def _hook(event: str, args: tuple) -> None:
                     value = os.fsdecode(value)
                 if value is None or _norm(value) != top:
                     raise PreviewWriteBlocked(f"{DISABLED}: {ENV} cannot be changed.")
+            return
+        if event in _NET_EVENTS:
+            _check_network(event, args)
             return
         if event == "os.system":
             raise PreviewWriteBlocked(f"{DISABLED}: os.system is not used in preview.")

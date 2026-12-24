@@ -142,8 +142,12 @@ class MyAuctionsPage(Page):
         self.tabs.addTab(self.history, "My results (30 days)")
         self.tabs.addTab(self._build_selling(), "Selling results")
         self.add(self.tabs, 1)
-        shared.tasks_changed.connect(
-            lambda: self.update_button.setEnabled(not shared.busy(TASK)))
+        # A method, not a lambda: the connection ends with the page (UX N-10:
+        # a window that failed to start leaves nothing connected behind).
+        shared.tasks_changed.connect(self._update_button_state)
+
+    def _update_button_state(self) -> None:
+        self.update_button.setEnabled(not self.shared.busy(TASK))
 
     def _build_selling(self) -> QWidget:
         """Selling results: posts made with Price Broker Forever, what they

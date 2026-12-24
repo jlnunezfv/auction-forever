@@ -255,10 +255,13 @@ nothing is written). Inside the copy; `os.startfile` of a path outside is
 refused (L4). Tests: `test_the_app_in_preview_end_to_end`,
 `test_the_audit_hook_refuses_every_write_outside`.
 
-### W-22 Restart (Move data…, and the future switch of interface N-10 that re-launches with `sys.argv`)
-`gui/app.py restart` → `restart_command` → `preview.restart_args`: `--preview
-<root>` is always in the new command line and the variable is inherited; the
-new process checks everything again (W-00). Tests: `test_restart_keeps_preview`.
+### W-22 Restart (Move data…, and the switch of interface N-10 that re-launches with `sys.argv`)
+`gui/app.py restart` and `switch_restart` (N-10: the layout switch, after the
+normal quit check; the background jobs stop first) → `restart_command` →
+`preview.restart_args`: `--preview <root>` is always in the new command line
+(`--classic` is dropped) and the variable is inherited; the new process checks
+everything again (W-00). Tests: `test_restart_keeps_preview`; the switch in
+preview: `tests/test_shell.py`.
 
 ### W-23 Child processes
 `background.JobProcess` (statistics `statsjob`, addon import `addonjob`,
@@ -298,6 +301,21 @@ variable they are in preview like any process (L4). Tests:
 preview, nothing to send), `stop_background`, window geometry into
 `prefs.json` (inside). Tests: `test_the_window_shows_the_band_and_disables_the_features`,
 `test_the_app_in_preview_end_to_end`.
+
+### W-27 Network (Wowhead names, Battle.net, GitHub)
+Preview uses no network at all (delta review 24-12, P2-4). The item page and
+the auction details do not ask Wowhead for a missing name (the auction shows
+"Not fetched in preview"), "Get all Wowhead names" is disabled,
+`wowhead.fetch_name` and the Battle.net login (`api.BattleNetClient`) stop
+before any request, and the addon version check is off (W-13). Behind them
+the audit hook refuses every `socket.connect` / `sendto` / `sendmsg` to an
+internet address, loopback included (a proxy on this computer would pass the
+request on), and every name lookup (`socket.getaddrinfo`, `gethostbyname`
+...) that would ask a name server. Local sockets (AF_UNIX) stay allowed.
+Opening a web page with the "Wowhead" button is the user's own action in
+their browser (see Known limits). Tests: `test_preview_opens_no_network_connection`,
+`test_item_and_auction_pages_do_not_ask_wowhead_in_preview`,
+`test_network_is_untouched_without_preview`.
 
 ## Known limits (not writes of the app)
 
@@ -417,6 +435,7 @@ read-only included). The scan also counts log file handlers,
 | `gui/app.py` | `open_profiling_folder` | 1 | W-20 |
 | `gui/app.py` | `open_ingame_folder` | 1 | W-21 |
 | `gui/app.py` | `restart` | 1 | W-22 |
+| `gui/app.py` | `switch_restart` | 1 | W-22 |
 | `gui/page_methodology.py` | `_save` | 2 | W-19 |
 | `gui/page_settings.py` | `_browse_broker_dir` | 1 | W-18 |
 | `gui/page_settings.py` | `_browse_tsm_dir` | 1 | W-18 |
