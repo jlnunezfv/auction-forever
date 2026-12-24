@@ -1322,3 +1322,78 @@ def test_every_inventory_family_is_tested_here():
         for name in tests:
             assert name in globals(), f"{family}: {name} does not exist"
     assert families and families <= tested | families
+
+
+# -- PO decision of 24-12: saved settings against what preview does ----------------
+def test_effective_texts_tell_saved_from_what_preview_does(inst):
+    """Off preview a saved value is shown as it is; in preview it says it is
+    saved and off. A list line "NOT sent to the addon" is neutral in preview;
+    a list that could not be saved is still said as it is."""
+    from auction_forever import syncstate
+    assert preview.effective("every 15 min") == "every 15 min"
+    assert preview.neutral_status("Saved in the app; NOT sent to the addon: x") == \
+        "Saved in the app; NOT sent to the addon: x"
+    off = syncstate.download_tile(time.time() - 600, 15)
+    assert off.sub.startswith("next ~")
+    preview.activate(inst.copy)
+    try:
+        assert preview.effective("every 15 min") == "every 15 min (saved) \u00b7 off in preview"
+        line = preview.neutral_status("Saved in the app; NOT sent to the addon: Data.lua is not"
+                                      f" written ({preview.DISABLED}).")
+        assert line.startswith(preview.NOTHING_SENT) and "NOT" not in line
+        failed = "Your list could NOT be saved (the database is busy)."
+        assert preview.neutral_status(failed) == failed
+        for last in (None, time.time() - 600):
+            tile = syncstate.download_tile(last, 15)
+            assert tile.sub == preview.OFF and tile.color == syncstate.MUTED
+            assert "next" not in tile.sub and "Ctrl+D" not in tile.tooltip
+            assert "every 15 min (saved) \u00b7 off in preview" in tile.tooltip
+            addon = syncstate.addon_tile(last, last, False, 5,
+                                         state={"next": time.time() + 60})
+            assert addon.sub == preview.OFF and addon.configured
+            assert "Settings" not in addon.tooltip and "every 5 min (saved)" in addon.tooltip
+    finally:
+        preview._deactivate_for_tests()
+
+
+def test_today_recommends_no_disabled_action_in_preview(window, qapp):
+    """Today never says "Download now (Ctrl+D)" or "the first download starts by
+    itself" in preview, and its sent-prices line says nothing is sent."""
+    from auction_forever.gui import core
+    from auction_forever.gui.page_home import EMPTY_PREVIEW
+    home = window.pages["home"]
+    for data_time in (None, time.time() - 30 * 3600):          # no data, stale data
+        home._fill_notice(([], None), data_time)
+        text = home.notice.text()
+        assert preview.DOWNLOADS_OFF in text, text
+        assert "Ctrl+D" not in text and "by itself" not in text and "Download now" not in text
+    from auction_forever.gui.page_home import push_text
+    line = push_text({})
+    assert "never yet" in line and preview.NOTHING_SENT in line
+    assert home.table.empty.text() == EMPTY_PREVIEW and "Log in" not in EMPTY_PREVIEW
+    assert "sending it" not in core.saved_text(window.shared.store)
+    assert preview.NOTHING_SENT in core.saved_text(window.shared.store)
+
+
+def test_the_status_bar_says_nothing_is_sent_not_a_failure(window, qapp):
+    """A list change in preview: the status bar is neutral ("Preview · nothing is
+    sent to the addon"), never "NOT sent to the addon"."""
+    window.shared.sync.request()
+    deadline = time.time() + 6
+    while time.time() < deadline and not window.status_text.text():
+        qapp.processEvents()
+        time.sleep(0.02)
+    text = window.status_text.text()
+    assert text.startswith(preview.NOTHING_SENT), text
+    assert "NOT sent" not in text and preview.DISABLED not in text
+
+
+def test_settings_say_which_saved_values_preview_does_not_use(window):
+    from auction_forever.gui import preview_ui
+    fields = window.pages["settings"].fields
+    for key in preview_ui.SAVED_NOT_USED:
+        assert key in fields, f"setting renamed or gone: {key}"
+        tip = fields[key].toolTip()
+        assert tip.startswith("Saved setting, kept as it is."), (key, tip)
+        assert preview_ui.SAVED_NOT_USED[key] in tip
+        assert fields[key].isEnabled()          # the saved value can still be read

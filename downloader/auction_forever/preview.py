@@ -50,6 +50,12 @@ from pathlib import Path
 ENV = "AUCTION_FOREVER_PREVIEW"
 BAND_TEXT = "PREVIEW · nothing is written to the game"
 DISABLED = "Disabled in preview"
+# Saved settings against what preview really does (PO 24-12): a text that
+# shows a saved behaviour that preview switches off says both.
+OFF = "off in preview"
+NOTHING_SENT = "Preview \u00b7 nothing is sent to the addon"
+DOWNLOADS_OFF = ("Downloads are off in preview: the pages show the market data already in"
+                 " the copy.")
 TMP_NAME = "preview-tmp"
 # The file the product owner creates by hand in the root of the copy: preview
 # starts only on a folder that holds it (never create it in the real folder).
@@ -115,6 +121,21 @@ def root() -> Path | None:
 def disabled_text(what: str) -> str:
     """'Move data: Disabled in preview (nothing is written ...).'"""
     return f"{what}: {DISABLED} (nothing is written outside {_root_shown or 'the copy'})."
+
+
+def effective(saved: str) -> str:
+    """A saved behaviour and what it does now: in preview "every 15 min (saved)
+    \u00b7 off in preview", otherwise the saved value as it is."""
+    return f"{saved} (saved) \u00b7 {OFF}" if active() else saved
+
+
+def neutral_status(text: str) -> str:
+    """A status line of the list synchronisation in preview: "not sent to the
+    addon" is what preview does on purpose, not a failure (PO 24-12). Any
+    other line (a list that could not be saved) is kept as it is."""
+    if active() and "NOT sent to the addon" in text:
+        return NOTHING_SENT + " (saved in the app; game sync is disabled)."
+    return text
 
 
 # -- paths --------------------------------------------------------------------
