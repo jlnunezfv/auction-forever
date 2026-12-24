@@ -18,6 +18,7 @@ with the theme, are measured by tests/test_ui_matrix.py (--shell new)."""
 from __future__ import annotations
 
 import os
+import re
 
 import pytest
 
@@ -507,7 +508,6 @@ def sideways(page) -> list[tuple[str, int]]:
     return [(type(a).__name__, a.horizontalScrollBar().maximum())
             for a in page.findChildren(QAbstractScrollArea)
             if a.isVisible() and not isinstance(a, QAbstractItemView)
-            and a.horizontalScrollBarPolicy() != Qt.ScrollBarPolicy.ScrollBarAlwaysOff
             and a.horizontalScrollBar().maximum() > 0]
 
 
@@ -534,10 +534,8 @@ def test_wide_pages_wrap_their_rows_instead_of_scrolling_sideways(qapp, tmp_path
             scroll = w.stack.scroll_of(page)
             assert page.minimumSizeHint().width() <= scroll.viewport().width(), (size, route)
             assert scroll.horizontalScrollBar().maximum() == 0, (size, route)
-            assert sideways(page) == [], (size, route, text_widths(page))
-            # what the text hides on the right is at most a border's pixel
-            assert all(doc_w <= view_w + 1 for _, view_w, _, doc_w, _, _ in
-                       text_widths(page)), (size, route, text_widths(page))
+            assert sideways(page) == [], (size, route, text_widths(page),
+                                          overflow_report(page))
     finally:
         dispose(w)
 
@@ -549,6 +547,160 @@ def text_widths(page) -> list[tuple]:
              t.document().size().width(), t.document().idealWidth(),
              t.horizontalScrollBar().maximum())
             for t in page.findChildren(QTextEdit) if t.isVisible()]
+
+
+def overflow_report(page) -> list[str]:
+    """For a failure message: in each visible text wider than its view, the
+    parts of the document that end right of the text width (root frame
+    blocks and their longest lines, tables with their format and the right
+    edge of each column), with the document margin and widths."""
+    from PySide6.QtGui import QTextTable
+    out = []
+    for t in page.findChildren(QTextEdit):
+        if not t.isVisible():
+            continue
+        doc = t.document()
+        view_w, tw = t.viewport().width(), doc.textWidth()
+        if doc.size().width() <= view_w and t.horizontalScrollBar().maximum() == 0:
+            continue
+        lay = doc.documentLayout()
+        out.append(f"{type(t).__name__} view={view_w} textWidth={tw} doc={doc.size().width()}"
+                   f" ideal={doc.idealWidth()} margin={doc.documentMargin()}"
+                   f" wrap={t.wordWrapMode()}")
+        root = doc.rootFrame()
+        for frame in root.childFrames():
+            r = lay.frameBoundingRect(frame)
+            if r.right() <= tw - doc.documentMargin() + 0.001:
+                continue
+            fmt = frame.frameFormat()
+            line = (f"  frame {type(frame).__name__} x={r.x():.3f} w={r.width():.3f}"
+                    f" right={r.right():.3f} border={fmt.border()} padding={fmt.padding()}"
+                    f" margins={fmt.leftMargin()}/{fmt.rightMargin()}"
+                    f" width={fmt.width().type().name}:{fmt.width().rawValue()}")
+            if isinstance(frame, QTextTable):
+                tf = frame.format()
+                line += (f" cellspacing={tf.cellSpacing()} cellpadding={tf.cellPadding()}"
+                         f" collapse={tf.borderCollapse()} cols={frame.columns()}"
+                         f" rows={frame.rows()}")
+                for c in range(frame.columns()):
+                    rights = []
+                    for row in range(frame.rows()):
+                        cell = frame.cellAt(row, c)
+                        if cell.column() != c:
+                            continue
+                        b = cell.firstCursorPosition().block()
+                        end = cell.lastCursorPosition().block()
+                        while b.isValid():
+                            br = lay.blockBoundingRect(b)
+                            wid = max((b.layout().lineAt(i).naturalTextWidth()
+                                       for i in range(b.layout().lineCount())), default=0)
+                            rights.append((br.right(), wid, row, b.text()[:30]))
+                            if b == end:
+                                break
+                            b = b.next()
+                    if rights:
+                        far = max(rights)
+                        line += (f" | col{c} right={far[0]:.3f} line={far[1]:.3f}"
+                                 f" row{far[2]} {far[3]!r}")
+            out.append(line)
+        limit = tw - doc.documentMargin() + 0.001
+        block = doc.begin()
+        while block.isValid():   # every line, in tables and lists too
+            br = lay.blockBoundingRect(block)
+            bl = block.layout()
+            for i in range(bl.lineCount()):
+                ln = bl.lineAt(i)
+                right = br.x() + ln.x() + ln.naturalTextWidth()
+                if right > limit or br.x() + ln.x() + ln.width() > limit:
+                    text = block.text()[ln.textStart():ln.textStart() + ln.textLength()]
+                    frame = doc.frameAt(block.position())
+                    out.append(f"  line block@{br.x():.3f} line{i}@{ln.x():.3f}"
+                               f" width={ln.width():.3f} natural={ln.naturalTextWidth():.3f}"
+                               f" right={right:.3f} in={type(frame).__name__}"
+                               f" indent={block.blockFormat().indent()}"
+                               f" list={block.textList() is not None}"
+                               f" pre={block.blockFormat().nonBreakableLines()}"
+                               f" end={text[-30:]!r} chars={len(text)}")
+            block = block.next()
+    return out
+
+
+def test_a_space_after_a_format_run_goes_inside_it_outside_pre():
+    from auction_forever import methodology
+    assert methodology.keep_spaces_in_their_run(
+        "is <b>censored</b>\nthere, <span class='set'>on</span> (off) <code>x</code>.") == \
+        "is <b>censored </b>there, <span class='set'>on </span>(off) <code>x</code>."
+    pre = '<pre class="f"><b>a</b>   = b\n<span>c</span>  d</pre>'
+    assert methodology.keep_spaces_in_their_run(pre + " <b>e</b> f") == pre + " <b>e </b>f"
+    page = methodology.keep_spaces_in_their_run(methodology.html())
+    outside = re.sub(r"<pre\b.*?</pre>", "", page, flags=re.S)
+    assert not re.search(r"</(a|b|i|em|strong|span|code|tt|sub|sup)>\s", outside)
+
+
+def test_methodology_tables_take_their_natural_width():
+    """A table with a percentage width spreads its free space over its
+    columns and can end a pixel past the text (odd widths); without one it
+    is as wide as its content, at most the text's width."""
+    from auction_forever import methodology
+    tables = re.findall(r"<table[^>]*>", methodology.html())
+    assert len(tables) == 2, tables
+    assert not [t for t in tables if "width" in t.lower()], tables
+
+
+def test_methodology_is_never_wider_than_its_text_width(qapp):
+    """The whole Formulas & methodology document (both tables, the formulas
+    in <pre>, lists) laid out as the Help pages lay it out, at text widths
+    from below the smallest Help view to above the largest: never wider than
+    the text width (PO 24-12, no tolerance). The line or table that would be
+    wider is named."""
+    from PySide6.QtGui import QTextDocument, QTextOption
+    from auction_forever import methodology
+    doc = QTextDocument()
+    doc.setDefaultFont(QApplication.font())
+    doc.setDefaultStyleSheet(fit.PRE_WRAP)
+    option = doc.defaultTextOption()
+    option.setWrapMode(QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)
+    doc.setDefaultTextOption(option)
+    doc.setHtml(methodology.keep_spaces_in_their_run(methodology.html()))
+    wider = []
+    for width in list(range(560, 1900, 9)) + [1731, 1733, 1843, 1863]:
+        doc.setTextWidth(width)
+        doc.idealWidth()                         # the whole layout, not a part
+        if doc.size().width() > width:
+            wider.append((width, doc.size().width()))
+    assert wider == []
+
+
+HELP_ROUTES = tuple(f"help/{s.key}" for d in nav.NEW if d.key == "help" for s in d.subs)
+
+
+@pytest.mark.parametrize("size", list(SIZES))
+def test_help_texts_are_never_wider_than_their_view(qapp, tmp_path, size):
+    """PO 24-12: every Help page (Formulas & methodology and its two tables
+    included) at the 9 sizes: no document is wider than its view, so no
+    text scrolls sideways and nothing is hidden on the right."""
+    w = build(tmp_path)
+    themed(w)
+    try:
+        w.show()
+        settled(w)
+        at_size(w, SIZES[size])
+        for route in HELP_ROUTES:
+            w.go(route)
+            settled(w)
+            for _ in range(10):
+                QApplication.processEvents()
+            page = w.current_page()
+            for text in page.findChildren(QTextEdit):
+                text.document().idealWidth()
+                assert text.property(fit.KEEP_RUN_SPACES), route   # set by wrap_preformatted
+            for _ in range(2):
+                QApplication.processEvents()
+            assert sideways(page) == [], (size, route, text_widths(page), overflow_report(page))
+            wide = [(v, d) for _n, v, _tw, d, _i, _m in text_widths(page) if d > v]
+            assert wide == [], (size, route, text_widths(page), overflow_report(page))
+    finally:
+        dispose(w)
 
 
 def test_flow_row_keeps_a_label_with_its_field_and_wraps(qapp):
