@@ -8,7 +8,7 @@ from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import QMessageBox, QPushButton
 
 from .. import alerts, broker_export, fmt
-from .core import rows_region, rows_stale, saved_text
+from .core import region_view, rows_region, rows_stale, saved_text
 from .page import Page
 from .widgets import Card, Col, DataTable, card_row, label
 
@@ -304,12 +304,17 @@ class HomePage(Page):
         return rows
 
     def refresh(self) -> None:
+        # ECO-F5: the region is taken here, once; the loader reads it and the
+        # rows are stamped with it, so they are always of the region stamped
         region = self.data.region
-        self.load_async(self.shared.ctx, self._load, lambda d: self._show(d, region))
+        self.load_async((self.shared.ctx, region), self._load,
+                        lambda d: self._show(d, region))
 
-    def _load(self, ctx) -> dict:
-        """In a thread: everything the page shows."""
-        data = self.data
+    def _load(self, params) -> dict:
+        """In a thread: everything the page shows, for the region taken when
+        the load started (never the one active when the thread reads)."""
+        ctx, region = params
+        data = region_view(self.data, region)
         return {
             "totals": data.latest_totals(), "usage": data.api_usage(),
             "ingame": next((x for x in data.ingame_scans(20) if x["status"] == "complete"),

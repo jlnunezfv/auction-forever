@@ -79,18 +79,50 @@ def app():
 
 class Gates:
     """hold(region) makes the next loads of that region wait, fail(region)
-    makes them raise (every wrapped page loader)."""
+    makes them raise (every wrapped page loader). hold_before(page) holds
+    the next load of a page before its loader reads anything (the region
+    included), hold_after(page) once it has read everything, before its
+    rows are shown (review 1, P1-1)."""
 
     def __init__(self):
         self.gates: dict[str, threading.Event] = {}
         self.failing: set[str] = set()
         self.calls: list[tuple] = []
+        self.before: dict[str, threading.Event] = {}
+        self.after: dict[str, threading.Event] = {}
+        self.waiting: set[str] = set()   # "before:<page>" / "after:<page>" now held
+        self.read: list[tuple] = []      # (page, region) the loader really read
 
     def hold(self, region):
         self.gates[region] = threading.Event()
 
     def release(self, region):
         self.gates.pop(region).set()
+
+    def hold_before(self, page):
+        self.before[page] = threading.Event()
+
+    def hold_after(self, page):
+        self.after[page] = threading.Event()
+
+    def release_before(self, page):
+        self.before.pop(page).set()
+
+    def release_after(self, page):
+        self.after.pop(page).set()
+
+    def _wait(self, where, page, gates):
+        gate = gates.get(page)
+        if gate is not None:
+            self.waiting.add(f"{where}:{page}")
+            gate.wait(10)
+            self.waiting.discard(f"{where}:{page}")
+
+    def start(self, page):
+        self._wait("before", page, self.before)
+
+    def done(self, page):
+        self._wait("after", page, self.after)
 
     def enter(self, page, region):
         self.calls.append((page, region))
@@ -101,34 +133,58 @@ class Gates:
             raise RuntimeError("database is locked")
 
 
-def wrap_loaders(shared, window, gates):
-    data = shared.data
-    home, pf = window.pages["home"], window.pages["portfolio"]
-    home_load, pf_load = home._load, pf._load
+def wrap_loaders(shared, window, gates, monkeypatch):
+    """The holdings and auctions are fictitious: each read gives those of the
+    region of the data object it reads through (MarketData.region of that
+    object, read when the read runs), as the real reads do. The page
+    loaders are wrapped to hold or fail them."""
+    from auction_forever.market import MarketData
+    real_portfolio = MarketData.portfolio
 
-    def home_wrapped(ctx):
-        region = data.region
-        gates.enter("home", region)
-        d = home_load(ctx)
-        d["portfolio"].holdings = [dict(h) for h in HELD.get(region, [])]
+    def portfolio(self, *a, **k):
+        gates.read.append(("data.portfolio", self.region))
+        result = real_portfolio(self, *a, **k)
+        result.holdings = [dict(h) for h in HELD.get(self.region, [])]
+        return result
+
+    def my_auctions(self, progress=None):
+        gates.read.append(("data.my_auctions", self.region))
+        return myauctions.MyAuctions(listed=[dict(r) for r in LISTED.get(self.region, [])],
+                                     summary={"listed": len(LISTED.get(self.region, []))})
+
+    monkeypatch.setattr(MarketData, "portfolio", portfolio)
+    monkeypatch.setattr(MarketData, "my_auctions", my_auctions)
+    home, pf, mya = window.pages["home"], window.pages["portfolio"], window.pages["myauctions"]
+    home_load, pf_load = home._load, pf._load
+    mya_load = getattr(mya, "_load", None)   # none before review 1
+
+    # before review 1 the loaders took no region (it was read in the thread):
+    # the region active when they start, for the regression run
+    def home_wrapped(params):
+        gates.start("home")
+        gates.enter("home", params[1] if isinstance(params, tuple) else shared.data.region)
+        d = home_load(params)
+        gates.done("home")
         return d
 
     def pf_wrapped(params):
-        region = data.region
-        gates.enter("portfolio", region)
+        gates.start("portfolio")
+        gates.enter("portfolio", params[3] if len(params) == 4 else shared.data.region)
         result = pf_load(params)
-        result[0].holdings = [dict(h) for h in HELD.get(region, [])]
+        gates.done("portfolio")
         return result
 
-    def my_auctions(progress=None):
-        region = data.region
+    def mya_wrapped(report, region):
+        gates.start("myauctions")
         gates.enter("myauctions", region)
-        return myauctions.MyAuctions(listed=[dict(r) for r in LISTED.get(region, [])],
-                                     summary={"listed": len(LISTED.get(region, []))})
+        result = mya_load(report, region)
+        gates.done("myauctions")
+        return result
 
     home._load = home_wrapped
     pf._load = pf_wrapped
-    data.my_auctions = my_auctions
+    if mya_load is not None:
+        mya._load = mya_wrapped
 
 
 @pytest.fixture
@@ -174,7 +230,7 @@ def env(app, tmp_path, monkeypatch):
     w = MainWindow(shared)
     gates = Gates()
     settle(SimpleNamespace(window=w, shared=shared))   # the first load of Today
-    wrap_loaders(shared, w, gates)
+    wrap_loaders(shared, w, gates, monkeypatch)
     w.dirty = set(w.pages)    # every page reads through the wrapped loaders
     monkeypatch.setattr(QFileDialog, "getOpenFileName",
                         lambda *a, **k: (str(tmp_path / "settings.json"), ""))
@@ -493,6 +549,160 @@ def test_failed_reload_keeps_the_old_rows_refused(env, action):
     assert (queue(env), shopping(env)) == expected(action, "us")
 
 
+# -- review 1, P1-1: the region changes while a loader has not read it yet ------------------
+OTHER = "methodology"    # a page that writes nothing and reads no region
+LOADED = [a for a in sorted(ACTIONS) if not a.startswith("sellqueue")]
+
+
+def shown(env, action) -> list[tuple]:
+    """What identifies the rows an action acts on (item, units)."""
+    key = ACTIONS[action][0]
+    page = env.window.pages[key]
+    if key == "home":
+        return [(r["item_id"], r["units"]) for r in page.table.rows()
+                if r["decision"] == "Sell"]
+    if key == "myauctions":
+        return [(r["item_id"], r["quantity"]) for r in page.listed.rows()]
+    if key == "sellqueue":
+        return [(r["item_id"], r["units"]) for r in page.table.rows()]
+    if action.startswith("buylist"):
+        return [(r["item_id"], r["units"]) for r in page.shopping.rows()]
+    return [(r["item_id"], r["units"]) for r in page.holdings.rows()]
+
+
+def rows_of(action, region) -> list[tuple]:
+    key = ACTIONS[action][0]
+    if key == "myauctions":
+        return [(r["item_id"], r["quantity"]) for r in LISTED[region]]
+    if key == "sellqueue":
+        return [(q[2], q[4]) for q in QUEUE_BEFORE if q[0] == region]
+    if action.startswith("buylist"):
+        return [(x[2], x[5]) for x in SHOP_BEFORE if x[0] == region]
+    return [(h["item_id"], h["units"]) for h in HELD[region]]
+
+
+def loaded(env, key):
+    page = env.window.pages[key]
+    wait(lambda: page.loading.isHidden() and not env.shared.busy("Analysing my auctions"))
+    return page
+
+
+def load_with_change_before_read(env, key, back: str | None):
+    """One load of `key` (not shown) started at eu, held before its loader
+    reads anything; the region changes to us; the loader then reads (with us
+    active) and is held again before its rows show; the region changes to
+    `back` (None: stays us); the rows show."""
+    page = show(env, key)
+    show(env, OTHER)
+    env.gates.hold_before(key)
+    env.gates.hold_after(key)
+    page.refresh()                         # stamped eu
+    wait(lambda: f"before:{key}" in env.gates.waiting)
+    set_region(env.shared, "us")           # not shown: only marked to read again
+    assert key in env.window.dirty
+    reads = len(env.gates.read)
+    env.gates.release_before(key)          # the loader reads now, us active
+    wait(lambda: f"after:{key}" in env.gates.waiting)
+    if back:
+        set_region(env.shared, back)       # eu again before its rows show
+    else:
+        env.gates.hold("us")               # any read of us now stays in flight
+    calls = len(env.gates.calls)
+    env.gates.release_after(key)
+    if key == "myauctions" and not back:
+        # its rows are of a region no longer active: it reads us at once
+        wait(lambda: ("myauctions", "us") in env.gates.calls[calls:])
+    else:
+        loaded(env, key)
+    return page, env.gates.read[reads:]
+
+
+@pytest.mark.parametrize("action", LOADED)
+def test_eu_us_eu_before_the_loader_reads_shows_and_writes_eu_rows(env, action):
+    """The reviewer's sequence: main showed the rows of us stamped eu and
+    wrote them to eu (Today queued us units in eu, the buy list deleted the
+    eu entry). The loader reads the region stamped, so they are eu rows."""
+    key, act = ACTIONS[action]
+    page, reads = load_with_change_before_read(env, key, back="eu")
+    assert page._shown_region == "eu"
+    assert shown(env, action) == rows_of(action, "eu")
+    assert reads and all(region == "eu" for _what, region in reads)
+    if key == "home":
+        assert button(page, "Queue the Sell rows").isEnabled()
+    if action.startswith("buylist"):
+        assert page.shop_buttons["clear"].isEnabled()
+    env.gates.hold("eu")                   # back to the page: it reads again (in flight)
+    env.window.go(key)
+    act(env)                               # on the eu rows shown, during that reload
+    assert (queue(env), shopping(env)) == expected(action, "eu")
+    env.gates.release("eu")
+    settle(env)
+
+
+@pytest.mark.parametrize("action", LOADED)
+def test_eu_us_before_the_loader_reads_refuses_the_eu_rows(env, action):
+    """The region changes once while the loader has not read it: it still
+    reads eu (the region stamped), those rows are refused in us."""
+    key, act = ACTIONS[action]
+    page, reads = load_with_change_before_read(env, key, back=None)
+    assert page._shown_region == "eu"
+    assert shown(env, action) == rows_of(action, "eu")
+    assert all(region == "eu" for _what, region in reads)
+    if key == "home":
+        assert not button(page, "Queue the Sell rows").isEnabled()
+    if action.startswith("buylist"):
+        assert not page.shop_buttons["clear"].isEnabled()
+    act(env)
+    unchanged(env)
+    env.gates.release("us")
+    env.window.go(key)
+    settle(env)                            # the rows of us now
+    assert page._shown_region == "us"
+    assert shown(env, action) == rows_of(action, "us")
+    act(env)
+    assert (queue(env), shopping(env)) == expected(action, "us")
+
+
+@pytest.mark.parametrize("hidden", [False, True])
+@pytest.mark.parametrize("action", [a for a in sorted(ACTIONS) if a.startswith("sellqueue")])
+def test_sell_queue_eu_us_eu_shows_and_writes_eu_rows(env, action, hidden, monkeypatch):
+    """The Sell queue reads with no thread, through the region it stamps:
+    after eu -> us -> eu (shown or not) its rows and its writes are eu."""
+    from auction_forever.market import MarketData
+    reads = []
+    real = MarketData.sell_queue
+
+    def sell_queue(self, market=None):
+        reads.append(self.region)
+        return real(self, market)
+    monkeypatch.setattr(MarketData, "sell_queue", sell_queue)
+    key, act = ACTIONS[action]
+    page = show(env, key)
+    if hidden:
+        show(env, OTHER)
+    set_region(env.shared, "us")
+    if not hidden:
+        assert page._shown_region == "us"
+        assert shown(env, action) == rows_of(action, "us")
+    set_region(env.shared, "eu")
+    if hidden:
+        show(env, key)
+    assert page._shown_region == "eu" and reads[-1] == "eu"
+    assert shown(env, action) == rows_of(action, "eu")
+    act(env)
+    assert (queue(env), shopping(env)) == expected(action, "eu")
+
+
+def test_region_view_reads_its_region_and_leaves_the_data_alone(env):
+    data = env.shared.data
+    view = core.region_view(data, "us")
+    set_region(env.shared, "eu")
+    assert view.region == "us" and data.region == "eu"
+    assert view.db_path == data.db_path
+    assert [(r["item_id"], r["units"]) for r in view.sell_queue(A)] == [(LINEN, 7)]
+    assert [(r["item_id"], r["units"]) for r in data.sell_queue(A)] == [(LINEN, 5)]
+
+
 # -- double clicks, a market change, Clear, the values saved, Data.lua ---------------------
 def test_double_click_queues_once_and_removes_once(env):
     page = show(env, "portfolio")
@@ -618,3 +828,60 @@ def _set_region_line() -> int:
     fn = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)
               and n.name == "set_region")
     return next(n.lineno for n in ast.walk(fn) if isinstance(n, ast.Assign))
+
+
+def _app_function(name: str, namespace: dict):
+    """A function of app.run_gui, run on its own: its source is compiled with
+    `namespace` as what it finds around it in run_gui."""
+    import textwrap
+    source = APP.read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    node = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)
+                and n.name == name)
+    exec(compile(textwrap.dedent(ast.get_source_segment(source, node)), str(APP), "exec"),
+         namespace)
+    return namespace[name]
+
+
+@pytest.mark.parametrize("path", ["apply_config", "reload_settings"])
+def test_app_apply_config_changes_the_region_at_run_time(env, path):
+    """Review 1, P3: the real apply_config (and reload_settings) of app.py run
+    with the window: the region changes through Shared.set_region, every
+    page is marked to read again and the page shown reads the new region.
+    The scheduler, the jobs and the export are stand-ins."""
+    shared = env.shared
+    show(env, "portfolio")
+    env.window.dirty.clear()
+    stand_in = SimpleNamespace(settings_changed=lambda: None,
+                               set_log_seconds=lambda _s: None,
+                               set_region=shared.set_region, wowhead_seconds=0)
+    new_cfg = dataclasses.replace(env.state["cfg"], region="us")
+    said = []
+    namespace = {
+        "state": {"cfg": env.state["cfg"], "problems": []},
+        "tuning": SimpleNamespace(apply=lambda _a: None),
+        "shared": stand_in,
+        "background": SimpleNamespace(LOG_SECONDS=1.0),
+        "scheduler": SimpleNamespace(reload=lambda *_a: None, start=lambda: None),
+        "make_downloader": lambda _c: None,
+        "check_ingame": lambda *_a, **_k: None,
+        "runners": {},
+        "load_valid_config": lambda _f: (new_cfg, []),
+        "cfg_file": None,
+        "status": said.append,
+    }
+    apply_config = _app_function("apply_config", namespace)
+    if path == "apply_config":
+        apply_config(new_cfg)
+    else:
+        _app_function("reload_settings", namespace)()
+        assert said == ["Settings reloaded."]
+    assert shared.data.region == "us"
+    assert env.window.dirty >= set(env.window.pages) - {"portfolio"}
+    page = loaded(env, "portfolio")
+    assert page._shown_region == "us"
+    assert shown(env, "bags_queue") == rows_of("bags_queue", "us")
+    seen = []
+    shared.region_changed.connect(lambda: seen.append(1))
+    apply_config(new_cfg)                  # the same region: nothing read again
+    assert seen == []

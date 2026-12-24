@@ -7,7 +7,7 @@ from __future__ import annotations
 from PySide6.QtWidgets import QHBoxLayout, QMessageBox, QPushButton
 
 from .. import markets
-from .core import rows_region, rows_stale
+from .core import region_view, rows_region, rows_stale
 from .page import Page
 from .widgets import Col, DataTable, label
 
@@ -84,8 +84,9 @@ class SellQueuePage(Page):
         self.add(self.table, 1)
 
     def refresh(self) -> None:
-        self._shown_region = self.data.region
-        rows = self.data.sell_queue(self.shared.ctx.market)
+        # ECO-F4: read here (no thread), for the region the rows are stamped with
+        self._shown_region = region = self.data.region
+        rows = region_view(self.data, region).sell_queue(self.shared.ctx.market)
         for r in rows:
             name = r.get("name") or f"Item {r['item_id']}"
             r["name"] = f"{name} {r['suffix']}" if r.get("suffix") else name

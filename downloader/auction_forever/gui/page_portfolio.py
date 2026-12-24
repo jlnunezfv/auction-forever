@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QFormLayout
                                QWidget)
 
 from .. import buylist, fmt, markets
-from .core import rows_region, rows_stale, saved_text
+from .core import region_view, rows_region, rows_stale, saved_text
 from .page import Page
 from .theme import colors
 from .widgets import Card, Col, DataTable, MoneyEdit, card_row, label
@@ -331,15 +331,20 @@ class PortfolioPage(Page):
     def refresh(self) -> None:
         days = self.period.currentData() or 30
         character = self.character.currentData() or None
+        # ECO-F5/F9: the region is taken here, once; the loader reads it and
+        # the rows are stamped with it, so they are always of the region stamped
         region = self.data.region
-        self.load_async((self.shared.ctx.market, days, character), self._load,
+        self.load_async((self.shared.ctx.market, days, character, region), self._load,
                         lambda result: self._show(result, region))
 
     def _load(self, params):
-        market, days, character = params
-        return (self.data.portfolio(market, days, character), named(self.data.shopping()),
-                named(self.data.buys()), self.data.broker_status(),
-                self.data.prepared_for_addon(self.prefs["home_market"] or ""))
+        """In a thread: the region taken when the load started (never the one
+        active when the thread reads)."""
+        market, days, character, region = params
+        data = region_view(self.data, region)
+        return (data.portfolio(market, days, character), named(data.shopping()),
+                named(data.buys()), data.broker_status(),
+                data.prepared_for_addon(self.prefs["home_market"] or ""))
 
     def _character_chosen(self) -> None:
         self.prefs["bags_character"] = self.character.currentData() or ""

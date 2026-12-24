@@ -10,7 +10,7 @@ from PySide6.QtWidgets import QPushButton, QTabWidget, QVBoxLayout, QWidget
 
 from .. import fmt, myauctions
 from ..fmt import format_money
-from .core import rows_region, rows_stale
+from .core import region_view, rows_region, rows_stale
 from .page import Page
 from .theme import colors
 from .widgets import Card, Col, DataTable, card_row, label, pro_toggle
@@ -234,10 +234,17 @@ class MyAuctionsPage(Page):
         if self.shared.busy(TASK):
             return
         self.note.setText("Reading your auctions...")
-        region = self.data.region   # ECO-F5: the region of the rows shown (_shown_region)
-        self.shared.run_task(TASK, lambda report: self.data.my_auctions(report),
+        # ECO-F5: the region is taken here, once; the loader reads it and the
+        # rows are stamped with it (_shown_region)
+        region = self.data.region
+        self.shared.run_task(TASK, lambda report: self._load(report, region),
                              lambda result: self._show(result, region),
                              lambda message: self.note.setText(message))
+
+    def _load(self, report, region: str):
+        """In a thread: your auctions in the region taken when the load
+        started (never the one active when the thread reads)."""
+        return region_view(self.data, region).my_auctions(report)
 
     def _show_selling(self, result) -> None:
         s = result.summary
