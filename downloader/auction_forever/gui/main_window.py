@@ -382,7 +382,7 @@ class MainWindow(QMainWindow):
         tray menu, in the new one in its top bar."""
         from . import host
         button = QPushButton(host.SWITCH_TEXT[target], objectName="ShellSwitch")
-        button.setToolTip(host.SWITCH_TIP[target])
+        button.setToolTip(host.switch_tip(target))
         button.setCursor(Qt.PointingHandCursor)
         button.clicked.connect(lambda: self.switch_layout(target))
         self.shell_switch = button
@@ -410,7 +410,7 @@ class MainWindow(QMainWindow):
                     QMessageBox.Cancel) != QMessageBox.Yes:
                 return False
         elif ask and QMessageBox.question(
-                self, host.SWITCH_TEXT[target], host.SWITCH_TIP[target] + "\n\nRestart now?",
+                self, host.SWITCH_TEXT[target], host.switch_tip(target) + "\n\nRestart now?",
                 QMessageBox.Yes | QMessageBox.No, QMessageBox.Yes) != QMessageBox.Yes:
             return False
         return bool(switch(target))

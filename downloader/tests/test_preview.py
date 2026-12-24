@@ -33,6 +33,7 @@ import pytest
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from auction_forever import preview  # noqa: E402
+from auction_forever.wowhead import fetch_name as REAL_FETCH_NAME  # noqa: E402
 from test_ingame import LUA, SCAN_AT, make_api  # noqa: E402
 
 DOWNLOADER = Path(__file__).resolve().parent.parent
@@ -1397,3 +1398,169 @@ def test_settings_say_which_saved_values_preview_does_not_use(window):
         assert tip.startswith("Saved setting, kept as it is."), (key, tip)
         assert preview_ui.SAVED_NOT_USED[key] in tip
         assert fields[key].isEnabled()          # the saved value can still be read
+
+
+# -- delta review 24-12 --------------------------------------------------------------
+def test_preview_opens_no_network_connection(on, monkeypatch):
+    """P2-4: preview makes no network request. The audit hook refuses every
+    connection and datagram to an internet address (loopback included) and
+    every name lookup sent to a name server. Wowhead and Battle.net are not
+    even tried."""
+    import socket
+    import urllib.request
+    from auction_forever import api, wowhead
+    with pytest.raises(preview.PreviewNetworkBlocked):
+        socket.create_connection(("www.wowhead.com", 443), timeout=1)
+    with pytest.raises(preview.PreviewNetworkBlocked):
+        socket.getaddrinfo("eu.battle.net", 443)
+    with pytest.raises(preview.PreviewNetworkBlocked):
+        socket.gethostbyname("www.wowhead.com")
+    for address in (("203.0.113.5", 443), ("2001:db8::1", 443, 0, 0)):
+        family = socket.AF_INET6 if ":" in address[0] else socket.AF_INET
+        try:
+            s = socket.socket(family, socket.SOCK_STREAM)
+        except OSError:
+            continue        # no IPv6 here
+        with s, pytest.raises(preview.PreviewNetworkBlocked):
+            s.connect(address)
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp, \
+            pytest.raises(preview.PreviewNetworkBlocked):
+        udp.sendto(b"x", ("198.51.100.7", 53))
+    with pytest.raises(OSError) as err:          # urllib wraps it in URLError
+        urllib.request.urlopen("https://www.wowhead.com/forever/item=2589&xml", timeout=1)
+    assert preview.NO_NETWORK in str(err.value)
+    # this computer too: a proxy on this computer would pass the request on
+    server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    with server:
+        server.bind(("127.0.0.1", 0))
+        server.listen(1)
+        with pytest.raises(preview.PreviewNetworkBlocked):
+            socket.create_connection(server.getsockname(), timeout=2)
+    assert socket.getaddrinfo("localhost", 80)       # answered here, no name server
+    if hasattr(socket, "AF_UNIX"):                     # multiprocessing's local sockets
+        a, b = socket.socketpair(socket.AF_UNIX)
+        a.close()
+        b.close()
+    # the app's own network code stops before any socket
+    opened = []
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **k: opened.append(a) or [])
+    monkeypatch.setattr(socket, "create_connection", lambda *a, **k: opened.append(a))
+    with pytest.raises(preview.PreviewNetworkBlocked):
+        REAL_FETCH_NAME(2589)
+    with pytest.raises(api.ApiError) as exc:
+        api.BattleNetClient("id", "secret", "eu")._get_token()
+    assert preview.NO_NETWORK in str(exc.value)
+    assert wowhead.fetch_name is not REAL_FETCH_NAME       # (the autouse fixture)
+    assert opened == []
+
+
+def test_network_is_untouched_without_preview(inst):
+    import socket
+    assert not preview.active()
+    server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    with server:
+        server.bind(("127.0.0.1", 0))
+        server.listen(1)
+        with socket.create_connection(server.getsockname(), timeout=2):
+            pass
+
+
+def test_item_and_auction_pages_do_not_ask_wowhead_in_preview(window, qapp, monkeypatch):
+    """P2-4: the item page and the auction details never call Wowhead in
+    preview; the auction says "Not fetched in preview"."""
+    from auction_forever import wowhead
+    from auction_forever.gui.page_auctions import AuctionDialog
+    from test_history import HOUSE
+    asked = []
+    monkeypatch.setattr(wowhead, "fetch_name", lambda *a, **k: asked.append(a))
+    window.pages["item"].show_item(2589)
+    dialog = AuctionDialog(window.pages["auctions"], "eu", HOUSE.id, 1, int(time.time()), window)
+    qapp.processEvents()
+    tree = dialog.detail.tree
+    rows = {}
+    for i in range(tree.topLevelItemCount()):
+        top = tree.topLevelItem(i)
+        for j in range(top.childCount()):
+            rows[top.child(j).text(0)] = top.child(j).text(1)
+    dialog.deleteLater()
+    assert rows.get("Name on Wowhead") == preview.NO_NETWORK, rows
+    deadline = time.time() + 1
+    while time.time() < deadline:
+        qapp.processEvents()
+    assert asked == []
+
+
+def test_game_folder_texts_ask_for_nothing_preview_blocks(window, qapp):
+    """P2-1: in preview no text asks to choose the AddOns folder (read-only)
+    or promises a check every 5 minutes; the addon chips say "not checked in
+    preview" and do not offer to open Settings."""
+    from auction_forever import addonupdate, ownresults
+    assert ownresults.status_text(None) == preview.GAME_FILES_OFF
+    assert ownresults.status_text('{"files": false}') == preview.GAME_FILES_OFF
+    done = ownresults.status_text(json.dumps({"files": True, "imported_at": time.time() - 60,
+                                              "posts": 2, "buys": 1}))
+    assert "in the copy" in done and preview.GAME_FILES_OFF in done
+    for addon in (addonupdate.SCANNER, addonupdate.BROKER):
+        tile = addonupdate.tile(addonupdate.AddonState(addon), "", False)
+        assert tile.sub == "not checked in preview"
+        assert "Click to open Settings" not in tile.tooltip
+        assert "Choose the AddOns folder" not in tile.tooltip
+        assert not tile.clickable and tile.configured
+    ingame = window.pages["ingame"]
+    ingame.refresh()
+    assert ingame.notice.text().startswith(preview.GAME_FILES_OFF)
+    assert "Settings" not in ingame.notice.text()
+
+
+def test_texts_promise_no_send_or_read_in_preview(window, qapp):
+    """P2-2 / P3-1: the Shopping note, the empty Craft note and the Validation
+    button say what preview does; "preview" is said once."""
+    from PySide6.QtWidgets import QAbstractButton, QLabel
+    from auction_forever.gui import core, page_portfolio
+    from auction_forever.gui.page_home import push_text
+    assert page_portfolio.shop_text() == page_portfolio.SHOP_TEXT_PREVIEW
+    assert "next export" not in page_portfolio.SHOP_TEXT_PREVIEW
+    labels = [w.text() for w in window.pages["portfolio"].findChildren(QLabel)]
+    assert page_portfolio.SHOP_TEXT_PREVIEW in labels
+    assert page_portfolio.SHOP_TEXT not in labels
+    prepare = [b for b in window.findChildren(QAbstractButton)
+               if b.text() == "Prepare test session"]
+    assert prepare and not prepare[0].isEnabled() and prepare[0].toolTip() == preview.DISABLED
+    crawl = window.pages["tools"].crawl_button
+    assert not crawl.isEnabled() and crawl.toolTip() == preview.DISABLED
+    for text in (core.saved_text(window.shared.store), push_text({})):
+        assert text.lower().count("preview") == 1, text
+    window.shared.go("crafting")
+    qapp.processEvents()
+    crafting = window.pages["crafting"]
+    crafting.refresh()
+    deadline = time.time() + 5
+    while time.time() < deadline and not crafting.info.text():
+        qapp.processEvents()
+        time.sleep(0.02)
+    text = crafting.info.text()
+    assert text.startswith("No recipe yet"), text
+    assert preview.GAME_FILES_OFF in text and "within 5 minutes" not in text
+
+
+def test_the_start_line_does_not_say_saved(window, qapp):
+    """P3-2: the list sync's start line in preview says nothing is sent, not
+    "saved in the app" (the user saved nothing)."""
+    line = preview.neutral_status("Saved in the app; NOT sent to the addon: x")
+    assert line == preview.NOTHING_SENT + " (game sync is disabled)."
+    assert "saved" not in line.lower()
+
+
+def test_saved_only_settings_show_a_visible_cue(window):
+    """P3-6: every saved-but-not-used setting has a visible suffix next to it."""
+    from PySide6.QtWidgets import QLabel
+    from auction_forever.gui import preview_ui
+    settings = window.pages["settings"]
+    for key in preview_ui.SAVED_NOT_USED:
+        field = settings.fields[key]
+        holder = field.parentWidget()
+        cues = [w for w in holder.findChildren(QLabel)
+                if w.text() == preview_ui.SAVED_ONLY_SUFFIX]
+        assert len(cues) == 1, key
+        assert cues[0].property("previewSavedOnly")
+        assert not cues[0].isHidden()
