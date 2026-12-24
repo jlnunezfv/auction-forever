@@ -5,6 +5,7 @@ from __future__ import annotations
 from PySide6.QtWidgets import QFileDialog, QPushButton, QTextBrowser
 
 from .. import methodology
+from .fit import KEEP_RUN_SPACES
 from .page import Page
 
 
@@ -29,7 +30,10 @@ class MethodologyPage(Page):
     def refresh(self) -> None:
         bar = self.text.verticalScrollBar()
         pos = bar.value()
-        self.text.setHtml(methodology.html())
+        html = methodology.html()
+        if self.text.property(KEEP_RUN_SPACES):   # the new window (fit.wrap_preformatted)
+            html = methodology.keep_spaces_in_their_run(html)
+        self.text.setHtml(html)
         bar.setValue(pos)
 
     def _save(self) -> None:

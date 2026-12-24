@@ -340,8 +340,11 @@ def age_text(seconds: float) -> str:
 def data_allows(data_time: float | None, now: float) -> Row:
     """What the age of the newest market data allows (the stale limit of Settings ›
     Advice, alerts.STALE_MINUTES)."""
-    from . import alerts
+    from . import alerts, preview
     if not data_time:
+        if preview.active():   # PO 24-12: never ask for a download preview does not run
+            return Row("What it allows", "no market data in the copy (downloads are off in"
+                       " preview)", MUTED)
         return Row("What it allows", "no market data yet: download first", BAD)
     if alerts.is_stale(data_time, now):
         return Row("What it allows", f"older than {alerts.STALE_MINUTES:g} min: prices and"
@@ -359,7 +362,12 @@ def blizzard_flow(data_time: float | None, market: str, interval_min: float | No
                 "" if data_time else BAD),
             data_allows(data_time, now),
             Row("Market", market or "\u2014")]
-    if interval_min:
+    from . import preview
+    if interval_min and preview.active():
+        # PO 24-12: the saved interval, and that no automatic download runs
+        rows.append(Row("Automatic download", preview.effective(f"every {interval_min:g} min"),
+                        MUTED))
+    elif interval_min:
         rows.append(Row("Next automatic", f"every {interval_min:g} min"))
     if last_run_at:
         rows.append(Row("Last run of the download", _clock(last_run_at)))

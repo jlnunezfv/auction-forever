@@ -2574,7 +2574,7 @@ or review a test, and a missing or malformed verdict part never stops the prices
 one place only. Data &amp; health &gt; Sync &amp; health (and, in the game, the Sync &amp;
 health section of the Auction Forever window, <code>/af sync</code>) shows each step with the
 time it was observed, or says that it was not observed. Nothing is real time.</p>
-<table border="1" cellspacing="0" cellpadding="3" width="100%">
+<table border="1" cellspacing="0" cellpadding="3">
 <tr><th>#</th><th>State</th><th>Seen by</th><th>How</th></tr>
 <tr><td>1</td><td>Recorded, not saved yet</td><td>game</td><td>records of the current
 session</td></tr>
@@ -2902,7 +2902,7 @@ def html() -> str:
     parts.append("</p>")
     for anchor, title, body in secs:
         parts.append(f"<h2><a name='{anchor}'></a>{_html.escape(title)}</h2>{body}")
-    parts.append("<h2>Settings in use</h2><table cellpadding='3' width='100%'>")
+    parts.append("<h2>Settings in use</h2><table cellpadding='3'>")
     cur = tuning.current()
     for key, name, _text in tuning.GROUPS:
         parts.append(f"<tr><td colspan='3'><b>{_html.escape(name)}</b></td></tr>")
@@ -2913,6 +2913,24 @@ def html() -> str:
                              f"</td><td>{_html.escape(p.help)}</td></tr>")
     parts.append("</table>")
     return "\n".join(parts)
+
+
+# Qt lays out a space that starts a new format run (the space after </b>,
+# </span>, </code>...) with the line before it when the line breaks there, so
+# that line is up to a space wider than the text and the text scrolls sideways
+# by a pixel (Windows fonts, Help at 1366x768 150 %: 842 px in an 841 px view;
+# PO 24-12). The space goes inside the run it follows: the same text, and the
+# line ends inside the view. <pre> keeps its spaces as they are. Used by the
+# texts of the new window (gui/fit.py); html() itself is unchanged.
+_SPACE_AFTER_RUN = re.compile(r"(</(?:a|b|i|em|strong|span|code|tt|sub|sup)>)[ \t\r\n]+")
+_PRE = re.compile(r"(<pre\b.*?</pre>)", re.S | re.I)
+
+
+def keep_spaces_in_their_run(text: str) -> str:
+    """'<b>censored</b>\\nthere' -> '<b>censored </b>there' outside <pre>."""
+    return "".join(part if part[:4].lower() == "<pre" else
+                   _SPACE_AFTER_RUN.sub(lambda m: " " + m.group(1), part)
+                   for part in _PRE.split(text))
 
 
 def markdown() -> str:

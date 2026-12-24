@@ -68,6 +68,12 @@ def saved_text(store) -> str:
     """What to say after a change: saved now (and being sent to the addon),
     or waiting to be saved (another task is writing to the database)."""
     # never "saved" before the database confirmed it (report 45 C1)
+    from .. import preview
+    if preview.active():   # PO 24-12: nothing is sent in preview, say so plainly
+        if store.late.pending():
+            return ("Waiting to be saved: another task is writing to the database."
+                    f" {preview.NOTHING_SENT} in preview.")
+        return f"Saved in the app. {preview.NOTHING_SENT} in preview."
     if store.late.pending():
         return ("Waiting to be saved: another task is writing to the database. It is saved"
                 " and sent to Price Broker Forever as soon as it can be.")
@@ -96,12 +102,12 @@ def make_list_sync(shared, schedule, after_late=None, settings_rev: int | None =
     there is one) and after a change of settings (store.settings_changed).
     settings_rev: the revision read before the window's settings were loaded
     (listsync.load_settings); None (tests): the newest recorded."""
-    from .. import listsync
+    from .. import listsync, preview
     db_path = shared.data.db_path
     known = listsync.read_state(db_path)
     sync = listsync.ListSync(
         shared.store.late, lambda on_done: _send_lists(shared, on_done), schedule,
-        lambda text: shared.status.emit(text),
+        lambda text: shared.status.emit(preview.neutral_status(text)),
         read_pending=lambda rev: listsync.read_pending(db_path, rev),
         save_settings_rev=shared.store.settings_changed,
         read_state=lambda: listsync.read_state(db_path),
