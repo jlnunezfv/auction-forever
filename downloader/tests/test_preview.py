@@ -1525,3 +1525,32 @@ def test_settings_say_which_saved_values_preview_does_not_use(window):
         assert tip.startswith("Saved setting, kept as it is."), (key, tip)
         assert preview_ui.SAVED_NOT_USED[key] in tip
         assert fields[key].isEnabled()          # the saved value can still be read
+
+
+def test_n12_status_shows_the_saved_interval_and_that_preview_does_not_download(shell, qapp):
+    """PO 24-12: Data › Status in preview says the saved download interval and
+    that no automatic download runs; it never asks for a download first."""
+    from auction_forever import syncstatus
+    page = shell.pages["status"]
+    page.refresh()
+    deadline = time.time() + 5
+    while time.time() < deadline and "Automatic download" not in page.cards["blizzard"].values:
+        qapp.processEvents()
+        time.sleep(0.02)
+    values = page.cards["blizzard"].values
+    assert "Next automatic" not in values
+    assert values["Automatic download"].text() == "every 15 min (saved) \u00b7 off in preview"
+    assert values["Automatic download"].property("tone") == "muted"
+    assert "download first" not in values["What it allows"].text()
+    flow = syncstatus.blizzard_flow(None, "PvE Alliance", 15, None, 0, time.time())
+    assert [r.value for r in flow.rows if r.label == "What it allows"] == \
+        ["no market data in the copy (downloads are off in preview)"]
+
+
+def test_n12_status_outside_preview_keeps_the_next_automatic_row():
+    from auction_forever import syncstatus
+    assert not preview.active()
+    flow = syncstatus.blizzard_flow(None, "PvE Alliance", 15, None, 0, time.time())
+    rows = {r.label: r.value for r in flow.rows}
+    assert rows["Next automatic"] == "every 15 min"
+    assert rows["What it allows"] == "no market data yet: download first"
