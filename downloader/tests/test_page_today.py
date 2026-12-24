@@ -281,7 +281,10 @@ def test_queue_one_row_uses_the_rows_market(window, monkeypatch):
                         lambda *a, **k: calls.append((a, k)) or real(*a, **k))
     page._queue_model_row(0)
     row = held_rows()[0]
-    assert calls == [((row["item_id"], row["suffix"], row["units"]), {"market": MARKET})]
+    # after PR #186 the row's stamped region goes along too (ECO-F5)
+    assert [(a, {k: v for k, v in kw.items() if k != "region"}) for a, kw in calls] == \
+        [((row["item_id"], row["suffix"], row["units"]), {"market": MARKET})]
+    assert calls[0][1].get("region", "eu") == "eu"
     queued = window.shared.data.sell_queue()
     assert [(e["market"], e["item_id"], e["units"], e["price"]) for e in queued] == \
         [(MARKET, 2589, 200, None)]

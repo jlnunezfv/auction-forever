@@ -1185,7 +1185,7 @@ CLASSIC_USES = {"d04.py": "from .ui.notice import Notice",
 
 
 # The new interface's own modules (UX N-10 and later): not classic pages.
-NEW_INTERFACE = {"shell.py", "page_status.py"}
+NEW_INTERFACE = {"shell.py", "page_status.py", "page_today.py"}
 
 
 def test_no_classic_page_uses_the_library_yet():

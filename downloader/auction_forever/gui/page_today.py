@@ -267,12 +267,16 @@ def next_safe_action(view: SyncView, stale_for: float | None,
 
 # -- widgets ---------------------------------------------------------------------------
 class Elided(QLabel):
-    """One line that is cut with "…" when narrow; the whole text is the tooltip."""
+    """One line that is cut with "…" when narrow; the whole text is the tooltip.
+    With wrap=True the text is never cut: it wraps onto a second line instead
+    (the strip's next action and risk, which must be read whole)."""
 
-    def __init__(self, text: str = "", name: str = ""):
+    def __init__(self, text: str = "", name: str = "", wrap: bool = False):
         super().__init__()
         self.setObjectName(name)
         self.full = ""
+        self.wrap = wrap
+        self.setWordWrap(wrap)
         self.setMinimumWidth(40)
         self.set_full(text)
 
@@ -286,16 +290,24 @@ class Elided(QLabel):
         return self.text() != self.full
 
     def _elide(self) -> None:
+        if self.wrap:
+            if self.text() != self.full:
+                self.setText(self.full)
+            return
         width = max(10, self.width())
         self.setText(self.fontMetrics().elidedText(self.full, Qt.ElideRight, width))
 
     def sizeHint(self):  # noqa: N802 - Qt name
         hint = super().sizeHint()
+        if self.wrap:
+            return hint
         hint.setWidth(self.fontMetrics().horizontalAdvance(self.full) + 4)
         return hint
 
     def minimumSizeHint(self):  # noqa: N802 - Qt name
         hint = super().minimumSizeHint()
+        if self.wrap:
+            return hint
         hint.setWidth(40)
         return hint
 
@@ -394,8 +406,8 @@ class Strip(Themed, QFrame):
         self.grid.setVerticalSpacing(2)
         self.chip = SyncChip(model)
         self.chip.setAccessibleDescription("The same stage as the top bar and Data › Status")
-        self.risk = Elided("", "TodayTopRisk")
-        self.next = Elided("", "TodayNext")
+        self.risk = Elided("", "TodayTopRisk", wrap=True)
+        self.next = Elided("", "TodayNext", wrap=True)
         self.button = QPushButton("", objectName="TodayNextButton")
         self.button.clicked.connect(lambda: self.activated.emit(self.key))
         self.key = ""

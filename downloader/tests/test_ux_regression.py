@@ -141,6 +141,12 @@ def measure(window, size: str, want: tuple[int, int]) -> dict:
         queue_need = need(scroll, view.viewport(), rect.top(), rect.height())
         row0 = view.visualRect(page.table.model.index(0, 0))
         sell_need = need(scroll, view.viewport(), row0.top(), row0.height())
+    visible = 0      # Sell rows wholly visible without scrolling (the page nor the table)
+    for i in range(len(rows)):
+        r = view.visualRect(page.table.model.index(i, 0))
+        if r.bottom() <= view.viewport().height() and need(
+                scroll, view.viewport(), r.top(), r.height()) == 0:
+            visible += 1
     first_action = page.action_list.findChildren(QWidget, "ActionRow")
     inner = view.horizontalScrollBar().maximum()
     fit = page.fit
@@ -158,6 +164,7 @@ def measure(window, size: str, want: tuple[int, int]) -> dict:
         "app_font_px": QFontInfo(QApplication.font()).pixelSize(),
         "queue_scroll": queue_need,
         "first_sell_scroll": sell_need,
+        "sell_rows_visible": visible,
         "first_action_scroll": need(scroll, first_action[0]) if first_action else None,
         "risk_scroll": need(scroll, page.strip.risk),
         "sync_scroll": need(scroll, page.strip.chip),
@@ -189,6 +196,8 @@ def test_today_at_the_nine_sizes(window):
             assert m["p1_ok"], label
             assert m["font_px"] == m["app_font_px"] and m["font_px"] >= MIN_FONT_PX, label
             assert m["queue_scroll"] is not None, label
+            assert m["sell_rows_visible"] >= (3 if what_moved == "closed" else 1) or \
+                m["queue_scroll"] > 0, label
             # the sync stage and the main risk without scrolling, never cut
             assert m["sync_scroll"] == 0 and m["risk_scroll"] == 0, label
             assert m["sync_cut"] == 0 and m["top_bar_sync"] == 1, label
