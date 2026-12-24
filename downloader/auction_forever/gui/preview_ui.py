@@ -63,6 +63,23 @@ DISABLED_TILES = ("sync_download", "sync_addon")
 PATH_FIELDS = ("data_dir", "backup_dir", "archive_dir", "addon_export_path",
                "wow_addons_path", "wow_savedvariables_path", "broker_data_path", "tsm_path")
 
+# Settings whose saved value preview keeps but does not act on (PO 24-12):
+# the field keeps the saved value and says what preview does instead.
+SAVED_NOT_USED = {
+    "interval_minutes": "Downloads are off in preview: no automatic download runs.",
+    "parallel_downloads": "Downloads are off in preview.",
+    "keep_snapshots_days": "Downloads are off in preview: no download is removed for its age.",
+    "broker_enabled": "Nothing is sent to the addon in preview (game sync is disabled).",
+    "broker_tsm_bridge": "Nothing is sent to the addon in preview (game sync is disabled).",
+    "scanner_free_imported": "Import in-game is off in preview: the game's files are not read.",
+}
+
+
+def saved_not_used_tip(key: str, tip: str = "") -> str:
+    """'Saved setting, kept for after preview. <what preview does>' + the field's own tip."""
+    what = SAVED_NOT_USED[key]
+    return f"Saved setting, kept as it is. {what}" + (f"\n\n{tip}" if tip else "")
+
 
 def band_text() -> str:
     return (f"{preview.BAND_TEXT}  ·  copy: {preview.root()}  ·  imports, exports to the"
@@ -138,6 +155,11 @@ def apply(window: QMainWindow) -> QLabel:
         if isinstance(field, QLineEdit):
             field.setReadOnly(True)
             field.setToolTip(f"{preview.DISABLED}: folders cannot be changed")
+    for key in SAVED_NOT_USED:
+        field = fields.get(key)
+        if isinstance(field, QWidget):
+            field.setToolTip(saved_not_used_tip(key, field.toolTip()))
+            field.setProperty("previewSavedOnly", True)
     simple = getattr(settings, "simple", None)
     addons = getattr(simple, "addons", None)
     if isinstance(addons, QLineEdit):
