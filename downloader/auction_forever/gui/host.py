@@ -37,6 +37,26 @@ SWITCH_TIP = {
              " are sent first, as when you quit. Settings edits not saved yet are lost (you"
              " are warned first).",
 }
+SWITCH_TIP_PREVIEW = {
+    NEW: "Open the new layout of the window (every page of today, in the new order). The"
+         " app restarts in a few seconds on the same copy, still in preview; your lists,"
+         " saved settings and data stay as they are. Nothing is sent to the addon in preview"
+         " (game sync is disabled). Settings edits not saved yet are lost (you are warned"
+         " first).",
+    CLASSIC: "Go back to the classic window. The app restarts in a few seconds on the same"
+             " copy, still in preview; your lists, saved settings and data stay as they are."
+             " Nothing is sent to the addon in preview (game sync is disabled). Settings"
+             " edits not saved yet are lost (you are warned first).",
+}
+
+
+def switch_tip(target: str) -> str:
+    """The switch's tooltip: in preview without "list changes ... are sent
+    first", which preview never does (delta review 24-12, P2-2)."""
+    from .. import preview
+    return (SWITCH_TIP_PREVIEW if preview.active() else SWITCH_TIP)[target]
+
+
 UNSAVED_SETTINGS_TEXT = ("Settings has changes that are not saved yet. Switching the layout"
                          " restarts the app and those changes are lost (your lists, saved"
                          " settings and data stay as they are).\n\nTo keep them, choose"

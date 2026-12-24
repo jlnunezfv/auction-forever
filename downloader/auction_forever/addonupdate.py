@@ -158,6 +158,14 @@ def tile(state: AddonState, addons_path: str, has_token: bool,
         result.tooltip = "\n".join(lines)
         return result
 
+    from . import preview
+    if preview.active():   # delta review 24-12, P2-1: the chips are off in preview
+        lines.append("Addon version: not checked in preview (the game's folders are not read"
+                     " and GitHub is not asked).")
+        result.sub, result.color, result.busy = "not checked in preview", MUTED, False
+        result.action, result.configured, result.clickable = NONE, True, False
+        result.tooltip = "\n".join(lines)
+        return result
     if state.busy == "installing":
         return done("installing...", ORANGE, busy=True)
     if not addons_path or addon_install.check_addons_dir(addons_path):
