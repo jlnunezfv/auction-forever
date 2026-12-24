@@ -49,6 +49,11 @@ DEFAULTS = {
     "ui_shell_fallback": "",    # why the new interface last failed to start ("" = it did not)
     "shell_page": "",           # route of the new interface shown last ("dest/sub[#tab]")
     "dev_tools": False,         # new interface: Show developer tools (the Lab destination)
+    # UX N-11 (doc 21 §5.1): the keyboard shortcuts of the new interface (gui/shortcuts.py).
+    "shortcut_scheme": "new",   # new / classic (temporary): Ctrl+4 ... Ctrl+8 of the new window
+    "shortcut_hint_until": 0,   # end of the hints after a key that changed (0 = not started)
+    "shortcut_hint_counts": {},  # key -> hints shown (at most 3 per key)
+    "what_moved_seen": "",      # version whose "What moved" card was closed ("" = not yet)
     "splitters": {},
 }
 
