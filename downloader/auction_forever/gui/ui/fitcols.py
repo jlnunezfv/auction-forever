@@ -11,7 +11,10 @@ narrow for every column, the columns are hidden from the lowest priority up:
 * the space left goes to the stretch columns (Item, Why);
 * "All columns" (``show_all``) is the only case in which the table may scroll
   sideways on purpose; a manual width that leaves no room for P1 is the other
-  (then "Reset widths" puts the default widths back);
+  (then "Reset widths" puts the default widths back). A stretch column's
+  manual width is softer: it only uses the space left, so a drag of Item's
+  edge on a large monitor (which stores its stretched width) never hides a
+  column or pushes P1 out at a smaller size;
 * the font is never reduced: widths are measured with ``QFontMetrics`` of the
   header and of a sample of the content, at the real scale;
 * the values of the hidden columns are given to a detail panel
@@ -54,13 +57,16 @@ class ColumnRule:
     priority: 1 (never hidden) to 5. min_width: logical px at the least; the
     width used is the largest of it, the header text and ``sample`` (the widest
     usual content, e.g. "99,999g 99s 99c"). stretch: takes the space left.
-    analyst: shown only in the Analyst (Pro) view, like ``Col.pro``."""
+    analyst: shown only in the Analyst (Pro) view, like ``Col.pro``.
+    detail: False for a column that is not a value of the row (the action
+    button): the detail panel leaves it out."""
 
     priority: int
     min_width: int
     stretch: bool = False
     analyst: bool = False
     sample: str = ""
+    detail: bool = True
 
     def __post_init__(self) -> None:
         if self.priority not in PRIORITIES:
@@ -198,6 +204,10 @@ class ColumnFit(QObject):
         """The width of a column before the stretch: by hand, else measured."""
         if key in self._manual:
             return self._manual[key]
+        return self.measured_width(key)
+
+    def measured_width(self, key: str) -> int:
+        """The width of a column from its rule, header and sample (no manual width)."""
         rule = self.rules[key]
         col = next(c for c in self.table.cols if c.key == key)
         view = self.table.view
@@ -222,8 +232,22 @@ class ColumnFit(QObject):
         order = [k for k in t.column_order() if k not in absent]
         natural = {k: self.natural_width(k) for k in order}
         width = self.available_width()
-        shown = plan(order, self.rules, natural, width, self._all)
-        self._widths = distribute(shown, self.rules, natural, width, fixed=self._manual)
+        base = dict(natural)
+        # A stretch column sized by hand (often a nudge that froze its stretched
+        # width) is planned at no more than its measured width, then gets its
+        # manual width only out of the space left: it never hides a column.
+        soft = [] if self._all else [k for k in order
+                                     if k in self._manual and self.rules[k].stretch]
+        for key in soft:
+            base[key] = min(natural[key], self.measured_width(key))
+        shown = plan(order, self.rules, base, width, self._all)
+        left = width - sum(base[k] for k in shown)
+        for key in soft:
+            if key in shown and natural[key] > base[key]:
+                give = max(0, min(natural[key] - base[key], left))
+                base[key] += give
+                left -= give
+        self._widths = distribute(shown, self.rules, base, width, fixed=self._manual)
         self._busy = True
         try:
             for i, col in enumerate(t.cols):
@@ -360,7 +384,7 @@ class ColumnFit(QObject):
         absent = self._pro_masked() | self._absent_ctx
         technical = {c.key for c in self.table.cols if c.hidden} & self.user_hidden()
         return [k for k in self.table.column_order() if k not in absent | technical
-                and self._kind(k) != "check"]
+                and self._kind(k) != "check" and self.rules[k].detail]
 
     def _kind(self, key: str) -> str:
         return next(c.kind for c in self.table.cols if c.key == key)

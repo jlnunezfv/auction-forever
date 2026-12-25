@@ -58,7 +58,7 @@ FLIPS_COLS = [
 FLIPS_SPEC = {
     "decision": R(1, 96), "name": R(1, 150, stretch=True), "flip_units": R(1, 64),
     "flip_max_buy": R(1, 104), "flip_profit": R(1, 104), "flip_prob": R(1, 88),
-    "action": R(1, 84), "flip_resell": R(2, 104), "flip_why": R(2, 128),
+    "action": R(1, 84, detail=False), "flip_resell": R(2, 104), "flip_why": R(2, 128),
     "flip_cost": R(3, 104), "grade": R(3, 72), "flip_support": R(4, 104),
     "flip_exit_h": R(5, 72, analyst=True), "flip_return": R(5, 72, analyst=True),
     "flip_bad": R(5, 104, analyst=True), "item_id": R(5, 72),
@@ -84,7 +84,7 @@ TODAY_COLS = [
 ]
 TODAY_SPEC = {
     "decision": R(1, 96), "name": R(1, 150, stretch=True), "units": R(1, 64),
-    "price": R(1, 104), "gold": R(1, 110), "action": R(1, 84),
+    "price": R(1, 104), "gold": R(1, 110), "action": R(1, 84, detail=False),
     "why": R(2, 140, stretch=True), "market": R(3, 110),
     "sell_prob_24h": R(5, 96, analyst=True),     # D-F2-04: Analyst only
     "item_id": R(5, 72),
@@ -600,3 +600,69 @@ def test_ui_matrix_measures_p1_visible(qapp, tmp_path):
     cf._busy = False
     assert ui_matrix.fit_tables(page)[0]["p1_missing"] == ["flip_prob"]
     page.deleteLater()
+
+
+# -- N-25 review P2-1: a nudged stretch column -------------------------------------
+P1_OF = {"flips_inbox": FLIPS_P1, "today_sell": TODAY_P1}
+
+
+def _p1_fits(table: DataTable, cf: ColumnFit, where) -> None:
+    header = table.view.horizontalHeader()
+    vp = table.view.viewport().width()
+    assert hscroll(table) == 0, (where, cf.widths(), cf.manual_widths())
+    for i, col in enumerate(table.cols):
+        if cf.essential(col.key):
+            assert not table.view.isColumnHidden(i), (where, col.key)
+            assert header.sectionViewportPosition(i) + header.sectionSize(i) <= vp, where
+
+
+@pytest.mark.parametrize("key", ["flips_inbox", "today_sell"])
+def test_a_nudged_stretch_column_keeps_p1_fitting(qapp, tmp_path, key):
+    """A 5 px drag of Item's edge on a large monitor is stored, but the stretched
+    width it froze never pushes P1 out (or hides more columns) at a smaller size,
+    in this session or in a later one that reads the stored width."""
+    table, cf, prefs = make(qapp, tmp_path, key=key, width=1650)
+    i = [c.key for c in table.cols].index("name")
+    stretched = table.view.columnWidth(i)
+    assert stretched > cf.natural_width("name") + 100        # it took the space left
+    table.view.horizontalHeader().resizeSection(i, stretched + 5)
+    pump()
+    table._save_widths()
+    assert prefs["column_widths"][key] == {"name": stretched + 5}
+    ref, _cf_ref, _ = make(qapp, tmp_path / "ref", key=key)
+    for size, width in sorted(TABLE_WIDTH.items(), key=lambda kv: kv[1]):
+        set_viewport(table, width)
+        set_viewport(ref, width)
+        _p1_fits(table, cf, (size, width))
+        assert shown(table) == shown(ref), (size, width)     # nothing more is hidden
+    # a later session: the stored nudge, at the 9 sizes in the fake window
+    for size, available in sorted(_sizes().items()):
+        cols, spec = TABLES[key]
+        later = DataTable(key, [Col(**vars(c)) for c in cols], prefs)
+        later.setStyleSheet("QWidget { font-size: 10pt; }")
+        later.set_rows(rows())
+        later_cf = ColumnFit(later, spec)
+        assert later_cf.manual_widths() == {"name": stretched + 5}
+        win, scroll, _want = fake_window(later, available)
+        assert scroll.horizontalScrollBar().maximum() == 0, size
+        _p1_fits(later, later_cf, size)
+        assert set(P1_OF[key]) <= set(shown(later)), size
+        win.deleteLater()
+        pump()
+    # a stretch column narrowed by hand keeps that width where there is room
+    cf.reset_widths()
+    set_viewport(table, 1650)
+    narrow = table.view.columnWidth(i) - 100
+    table.view.horizontalHeader().resizeSection(i, narrow)
+    pump()
+    assert cf.manual_widths() == {"name": narrow} and table.view.columnWidth(i) == narrow
+    assert hscroll(table) == 0
+
+
+def test_the_action_column_is_not_a_detail_line(qapp, tmp_path):
+    """N-25 review P3-2: the row's button (Accept, Queue) is not a value."""
+    table, cf, _prefs = make(qapp, tmp_path, width=790)
+    detail = [k for k, _t, _v in cf.detail_values(table.rows()[0])]
+    assert "action" not in detail and "name" in detail
+    body = cf.detail_widget(table.rows()[0])
+    assert body.findChild(QWidget, "detail_action") is None
