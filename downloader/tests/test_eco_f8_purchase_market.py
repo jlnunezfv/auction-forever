@@ -36,6 +36,7 @@ from auction_forever.history import HistoryDB  # noqa: E402
 from auction_forever.prefs import Prefs  # noqa: E402
 from test_history import T0, a  # noqa: E402
 from test_market import make_db  # noqa: E402
+from qt_cleanup import delete_window  # noqa: E402
 
 A, B = "pve_alliance", "pve_horde"
 HORDE = House(120, "Horde Auction House", "horde", 2)
@@ -113,7 +114,7 @@ def env(app, tmp_path, monkeypatch):
         return dialog.result()
     monkeypatch.setattr(page_portfolio.TradeDialog, "exec", exec_)
     yield env
-    w.close()
+    delete_window(w)   # now, not at the end of the run (qt_cleanup)
 
 
 def wait(cond, timeout=10.0, fail=True):

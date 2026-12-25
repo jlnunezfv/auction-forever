@@ -30,6 +30,7 @@ from auction_forever.gui.main_window import MainWindow  # noqa: E402
 from auction_forever.history import HistoryDB  # noqa: E402
 from auction_forever.prefs import Prefs  # noqa: E402
 from test_market import make_db  # noqa: E402
+from qt_cleanup import delete_window  # noqa: E402
 
 A, B = "pve_alliance", "pve_horde"
 LINEN_BOLT, SOMETHING = 2963, 3001
@@ -108,7 +109,7 @@ def env(app, tmp_path):
     for gate in list(loader.gates.values()):
         gate.set()
     wait(lambda: page.loading.isHidden(), fail=False)
-    w.close()
+    delete_window(w)   # now, not at the end of the run (qt_cleanup)
 
 
 @pytest.fixture

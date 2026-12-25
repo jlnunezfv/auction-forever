@@ -36,6 +36,7 @@ from auction_forever.gui.core import Shared  # noqa: E402
 from auction_forever.gui.main_window import MainWindow  # noqa: E402
 from auction_forever.prefs import Prefs  # noqa: E402
 from test_market import make_db  # noqa: E402
+from qt_cleanup import delete_window  # noqa: E402
 
 G = 10000
 A, B = "pve_alliance", "pve_horde"
@@ -251,7 +252,7 @@ def env(app, tmp_path, monkeypatch):
         gate.set()
     settle(env, fail=False)
     shared.quit_check = lambda *_a: True   # no last export at the end of a test
-    w.close()
+    delete_window(w)   # now, not at the end of the run (qt_cleanup)
 
 
 def wait(cond, timeout=10.0, fail=True):

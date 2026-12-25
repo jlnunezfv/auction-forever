@@ -30,6 +30,7 @@ from auction_forever.gui.core import Shared  # noqa: E402
 from auction_forever.gui.main_window import MainWindow  # noqa: E402
 from auction_forever.prefs import Prefs  # noqa: E402
 from test_market import make_db  # noqa: E402
+from qt_cleanup import delete_window  # noqa: E402
 
 A, B = "pve_alliance", "pve_horde"
 SILK, LINEN = 4306, 2589
@@ -100,7 +101,7 @@ def env(app, tmp_path, monkeypatch):
     for g in list(gate.gates.values()):
         g.set()
     wait(lambda: item.loading.isHidden(), fail=False)
-    w.close()
+    delete_window(w)   # now, not at the end of the run (qt_cleanup)
 
 
 def wait(cond, timeout=10.0, fail=True):
