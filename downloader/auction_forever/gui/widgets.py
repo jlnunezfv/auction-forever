@@ -6,7 +6,7 @@ import math
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Callable
+from typing import Any, Callable
 
 from PySide6.QtCore import (QAbstractTableModel, QItemSelection, QItemSelectionModel,
                             QModelIndex, QPointF, QRectF, Qt, QTimer, Signal)
@@ -360,6 +360,9 @@ class DataTable(QWidget):
         self._save_timer = QTimer(self, singleShot=True, interval=600)
         self._save_timer.timeout.connect(self._save_widths)
         self._restoring_order = False
+        # UX N-25: a ColumnFit (ui/fitcols.py) of the new window, or None (every
+        # classic table): then nothing below changes.
+        self.fit: Any = None
         self._apply_prefs()
         header.sectionResized.connect(lambda *_a: self._save_timer.start())
         header.sectionMoved.connect(lambda *_a: self._save_order())
@@ -386,6 +389,9 @@ class DataTable(QWidget):
 
     def apply_view(self) -> None:
         """Show or hide the Pro columns after the Simple / Pro switch."""
+        if self.fit is not None:
+            self.fit.refit()
+            return
         hidden = self._hidden()
         for i, col in enumerate(self.cols):
             self.view.setColumnHidden(i, col.key in hidden)
@@ -393,6 +399,10 @@ class DataTable(QWidget):
                 self.view.setColumnWidth(i, col.width or 100)
 
     def _apply_prefs(self) -> None:
+        if self.fit is not None:    # the fit sets hidden columns and widths
+            self._apply_order()
+            self.fit.reload()
+            return
         hidden = self._hidden()
         widths = (self.prefs["column_widths"].get(self.key, {}) if self.prefs else {})
         metrics = self.view.fontMetrics()
@@ -453,11 +463,21 @@ class DataTable(QWidget):
         if self.prefs is None:
             return
         widths = dict(self.prefs["column_widths"])
-        widths[self.key] = {c.key: self.view.columnWidth(i) for i, c in enumerate(self.cols)
-                            if not self.view.isColumnHidden(i)}
+        if self.fit is not None:    # only the widths changed by hand
+            manual = self.fit.manual_widths()
+            if manual:
+                widths[self.key] = manual
+            elif widths.pop(self.key, None) is None:
+                return
+        else:
+            widths[self.key] = {c.key: self.view.columnWidth(i) for i, c in enumerate(self.cols)
+                                if not self.view.isColumnHidden(i)}
         self.prefs["column_widths"] = widths
 
     def set_column_visible(self, key: str, visible: bool) -> None:
+        if self.fit is not None:    # never saves what is hidden for lack of room
+            self.fit.set_user_visible(key, visible)
+            return
         i = next(i for i, c in enumerate(self.cols) if c.key == key)
         self.view.setColumnHidden(i, not visible)
         if self.view.columnWidth(i) < 30:
@@ -485,6 +505,13 @@ class DataTable(QWidget):
                 continue
             action = QAction(col.title, cols_menu, checkable=True)
             action.setChecked(not self.view.isColumnHidden(i))
+            if self.fit is not None:
+                action.setChecked(col.key not in self.fit.user_hidden())
+                if self.fit.essential(col.key):
+                    action.setEnabled(False)
+                    action.setToolTip("Always shown")
+                elif col.key in self.fit.hidden():
+                    action.setText(f"{col.title} (no room: in the details)")
             action.toggled.connect(lambda on, k=col.key: self.set_column_visible(k, on))
             cols_menu.addAction(action)
         cols_menu.addSeparator()
@@ -494,6 +521,8 @@ class DataTable(QWidget):
         order = cols_menu.addAction("Default column order")
         order.setEnabled(self.column_order() != [c.key for c in self.cols])
         order.triggered.connect(self.reset_column_order)
+        if self.fit is not None:
+            self.fit.add_menu_actions(menu)
         if any(c.pro for c in self.cols):
             pro = menu.addAction("Pro columns (every table)")
             pro.setCheckable(True)
@@ -762,10 +791,13 @@ class DataTable(QWidget):
             QMessageBox.warning(self, "Export", f"Could not save the file:\n{exc}")
 
     def export(self, path: Path) -> None:
-        """Visible columns in the order shown, rows in the order shown."""
+        """Visible columns in the order shown, rows in the order shown (with a
+        ColumnFit, also the columns hidden for lack of room: the file does not
+        depend on the window's size)."""
         header = self.view.horizontalHeader()
+        no_room = set(self.fit.hidden()) if self.fit is not None else set()
         order = sorted((header.visualIndex(i), i) for i in range(len(self.cols))
-                       if not self.view.isColumnHidden(i))
+                       if not self.view.isColumnHidden(i) or self.cols[i].key in no_room)
         cols = [self.cols[i] for _v, i in order]
         by_key = {c.key: c for c in cols}
         head, body = export.table_rows([(c.key, c.title, c.kind) for c in cols], self.rows(),

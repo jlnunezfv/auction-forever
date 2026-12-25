@@ -198,3 +198,32 @@ def test_index_of_one_classic_run_of_the_n00_tool(tmp_path):
     assert data["captures"][0]["png"] == "captures/1280x720@150/light/buy_flips.png"
     assert {r["source"] for r in data["checks"]} == {"offscreen", "manual"}
     assert data["theme_diffs"] == [] and data["windows_screen"] is None
+
+
+def test_p1_visible_check_of_columnfit_tables(tmp_path):
+    """UX N-25 (design 30 §2.6): "P1 columns visible" counts the captures whose
+    ColumnFit tables show every P1 column; n/a while no page uses ColumnFit."""
+    def fitted(missing):
+        return {"page_hscroll_px": 0, "fit_tables": [
+            {"table": "flips_inbox", "p1": 7, "p1_missing": missing, "hscroll_px": 0,
+             "hidden": 5, "all_columns": False}]}
+    caps = [_capture("buy/flips", shell=fitted([])),
+            _capture("buy/flips", theme="dark", shell=fitted(["flip_prob"])),
+            _capture("sell/queue", shell={"page_hscroll_px": 0})]
+    out = tmp_path / "out"
+    _write(out, _report("new", "windows", caps, scaling="qt"))
+    assert ui_index.main([str(out)]) == 0
+    data = json.loads((out / "checks.json").read_text(encoding="utf-8"))
+    by = {r["check"]: r for r in data["checks"] if r["shell"] == "new"}
+    assert by["p1_visible"]["status"] == "warn"
+    assert by["p1_visible"]["result"] == "1 of 2 captures"
+    assert by["p1_visible"]["detail"] == "buy/flips"
+    md = ui_index.checks_markdown(out)
+    assert "| new | 1280x720@150 | dark | buy/flips | 1 of 1 tables hide a P1 column |" in md
+    # no ColumnFit table in any capture: not measured, and said why
+    plain = tmp_path / "plain"
+    _write(plain, _report("new", "windows", [caps[2]], scaling="qt"))
+    assert ui_index.main([str(plain)]) == 0
+    rows = json.loads((plain / "checks.json").read_text(encoding="utf-8"))["checks"]
+    row = next(r for r in rows if r["check"] == "p1_visible")
+    assert row["status"] == "n/a" and "N-20" in row["result"]
