@@ -424,9 +424,11 @@ def test_band_and_hidden_cards_in_the_new_window(window):
     assert portfolio.cards["realized"].isHidden() and portfolio.cards["unrealized"].isHidden()
     assert portfolio.cards["cash"].isVisibleTo(window)
     assert portfolio.cards["cash"].toolTip() == d04.CASH_FLOW_TIP
-    home = window.pages["home"]
-    assert home.cards["profit"].title.text() == "Cash flow, 7 d"
-    assert home.cards["profit"].toolTip() == d04.CASH_FLOW_7D_TIP
+    # N-20: the new window's own Today shows the cash flow as a KPI
+    assert "home" not in window.pages
+    kpi = window.pages["today"].kpis.kpis[0]
+    assert (kpi.label, kpi.nature, kpi.tooltip) == ("Cash flow, 7 d", "CASH FLOW",
+                                                    d04.CASH_FLOW_7D_TIP)
     texts = " ".join(c.title.text() for c in portfolio.cards.values() if not c.isHidden())
     assert "Profit made" not in texts and "Not yet made" not in texts
 
@@ -452,6 +454,7 @@ def test_d04_on_every_hosted_page_of_today_sell_and_results(qapp, window):
     """PO decision D-04 (review P1-2): no card of net realised profit or of
     capital at cost on any page of Today, Sell and Results; a table with a
     FIFO cost column shows the costs and profit band."""
+    from auction_forever.gui.ui.kpi import KpiStrip
     from auction_forever.gui.widgets import Card, DataTable
     window.resize(1600, 1000)
     window.show()
@@ -461,6 +464,8 @@ def test_d04_on_every_hosted_page_of_today_sell_and_results(qapp, window):
         settled(window)
         QApplication.processEvents()
         cards = [c.title.text() for c in window.findChildren(Card) if c.isVisible()]
+        cards += [k.label for s in window.findChildren(KpiStrip) if s.isVisible()
+                  for k in s.kpis]                      # Today of the new window (N-20)
         assert cards or route.startswith("sell/queue"), route   # not vacuous
         for label in d04.HIDDEN_LABELS:
             assert label not in cards, (route, label)

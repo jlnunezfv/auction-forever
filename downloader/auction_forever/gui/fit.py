@@ -55,7 +55,7 @@ FRAME = (16, 39)                       # Windows frame assumed: 2 x 8 px; 31 px 
 MIN_WINDOW = QSize(800, 380)
 INITIAL_SHARE = 0.9                    # the first window: 90 % of the available space
 # Pages that never scroll horizontally (§3.2): Today, Flips (and its tabs), Sell queue.
-NO_HSCROLL = ("home", "opportunities", "sellqueue")
+NO_HSCROLL = ("home", "today", "opportunities", "sellqueue")
 MORE_TEXT = "\u22ef"                   # "⋯"
 PAGE_SIDE = 12                         # px left and right of a hosted page
 # A row of a hosted page (filters, buttons) whose controls need more than this
