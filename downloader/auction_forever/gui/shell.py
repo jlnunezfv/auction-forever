@@ -67,7 +67,9 @@ from .. import __version__
 from . import d04, fit, host, nav
 from . import shortcuts as sc
 from .main_window import MainWindow
+from .page_home import HomePage
 from .page_status import StatusPage, SyncTracker, TopSyncChip, simulation_available
+from .page_today import INVESTMENTS_LATER, TodayPage
 from .syncbuttons import SyncButton
 from .ui.style import Themed, qss
 
@@ -187,6 +189,24 @@ def editing_field(widget: QWidget | None) -> QWidget | None:
 SYNC_STATUS_GAP_S = 1.0
 
 
+class _Dirty(set):
+    """The window's set of pages to read again: a classic page replaced in
+    the new window (nav.REPLACED) stands for the page that replaces it."""
+
+    def __init__(self, keys=()):
+        super().__init__(nav.REPLACED.get(k, k) for k in keys)
+
+    def add(self, key) -> None:
+        super().add(nav.REPLACED.get(key, key))
+
+    def update(self, *groups) -> None:
+        for keys in groups:
+            super().update(nav.REPLACED.get(k, k) for k in keys)
+
+    def discard(self, key) -> None:
+        super().discard(nav.REPLACED.get(key, key))
+
+
 class ShellWindow(MainWindow):
     """The new interface (host.WindowHost)."""
 
@@ -237,7 +257,20 @@ class ShellWindow(MainWindow):
         self._sync_changed()
 
     def _page_classes(self) -> tuple:
-        return super()._page_classes() + (StatusPage,)
+        # N-20: the new Today replaces the classic one here (nav.REPLACED); the
+        # classic window keeps HomePage, unchanged.
+        return tuple(c for c in super()._page_classes() if c is not HomePage) + (
+            StatusPage, TodayPage)
+
+    # The pages that read again ("dirty"): a classic page key replaced here
+    # (nav.REPLACED, e.g. "home" marked by an import) names the new page.
+    @property
+    def dirty(self) -> set[str]:
+        return self._dirty
+
+    @dirty.setter
+    def dirty(self, keys) -> None:
+        self._dirty = _Dirty(keys)
 
     # -- building (hooks of MainWindow) -------------------------------------------------
     def _build_central(self) -> QWidget:
@@ -492,6 +525,8 @@ class ShellWindow(MainWindow):
             f"<b>Release notes</b> are not in the app yet (N-34). This is version {__version__};"
             " the formulas below are those of this version.")
         panels["settings/advanced"] = self._advanced_panel()
+        # D-F2-05: the Investments card of Today is hidden before ECO-01
+        panels["results/overview"] = panel(f"<b>Investments</b>: {INVESTMENTS_LATER}")
         panels["lab/profiling"] = panel(
             "<b>Profiling</b>: \"Activate profiling\" and the folder are on the Log page below.")
         return panels
@@ -628,6 +663,9 @@ class ShellWindow(MainWindow):
         if field is not None and field.window() is self:
             field.clearFocus()
             return
+        page_escape = getattr(self.current_page(), "escape", None)
+        if callable(page_escape) and page_escape():
+            return       # the page closed something of its own (Today's detail panel)
         if self._overlay_open:
             self._close_overlay()
         elif self.current_page() is self.pages.get("item") and self.history:
@@ -1276,6 +1314,9 @@ class ShellWindow(MainWindow):
         page = self.pages.get("status")
         if page is not None:
             page.show_sync()
+        today = self.pages.get("today")
+        if today is not None:
+            today.show_sync()
 
     def _poll_sync(self, full: bool = False) -> None:
         tracker = getattr(self, "sync_tracker", None)

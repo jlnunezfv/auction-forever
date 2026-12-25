@@ -63,11 +63,17 @@ def actions(listed: list[dict], held: list[dict], flips: list[dict],
                      "name": a.get("name"), "units": None, "why": a.get("reason") or "",
                      "price": a.get("price"), "gold": None, "go": "item"})
     for h in held:
-        rows.append({"decision": "Sell", "item_id": h["item_id"], "suffix": h.get("suffix"),
-                     "name": h.get("name"), "units": h.get("units"),
-                     "market": h.get("sell_market"),
-                     "why": "in your bags, bank or mail", "price": h.get("price"),
-                     "gold": h.get("value"), "go": "assistant"})
+        row = {"decision": "Sell", "item_id": h["item_id"], "suffix": h.get("suffix"),
+               "name": h.get("name"), "units": h.get("units"),
+               "market": h.get("sell_market"),
+               "why": "in your bags, bank or mail", "price": h.get("price"),
+               "gold": h.get("value"), "go": "assistant"}
+        if "sell_prob_24h" in h:
+            # the new Today's Analyst column "Sells in 24 h" (D-F2-04), display
+            # only; the classic Today's held rows never carry it, so its rows,
+            # columns and queue are unchanged
+            row["sell_prob_24h"] = h["sell_prob_24h"]
+        rows.append(row)
     for f in flips:
         rows.append({"decision": "Buy", "item_id": f["item_id"], "suffix": f.get("suffix"),
                      "name": f.get("name"), "units": f.get("flip_units"),

@@ -1504,6 +1504,40 @@ def test_today_recommends_no_disabled_action_in_preview(window, qapp):
     assert preview.NOTHING_SENT in core.saved_text(window.shared.store)
 
 
+def test_new_today_recommends_no_download_in_preview(shell, qapp, monkeypatch):
+    """N-20 review P1-2: the new window's Today, like the classic one, never
+    recommends "Download now" / "Update market data" in preview; the stale
+    data is still said, with preview.DOWNLOADS_OFF."""
+    from PySide6.QtWidgets import QAbstractButton, QLabel
+    page = shell.pages["today"]
+    for data_time in (None, time.time() - 30 * 3600):          # no data, stale data
+        def load(_params, t=data_time):
+            return {"totals": (t, 0, 0), "ingame": None, "deals": [], "offered": 0,
+                    "held_back": 0, "summary": {}, "held": [], "queue": []}
+        monkeypatch.setattr(page, "_load", load)
+        shell.go("today/today")
+        page.refresh()
+        deadline = time.time() + 5
+        while time.time() < deadline and page._loaded is None:
+            qapp.processEvents()
+            time.sleep(0.02)
+        qapp.processEvents()
+        assert page._loaded is not None
+        texts = [x.text() for x in page.findChildren(QLabel) + page.findChildren(QAbstractButton)
+                 if x.isVisibleTo(page)] + [page.strip.next.full]
+        joined = " | ".join(texts)
+        for banned in ("Download now", "Update market data", "Download fresh market data",
+                       "Ctrl+D"):
+            assert banned not in joined, (data_time, banned, joined)
+        assert not any(a.key == "download" for a in page.acts)
+        if data_time is not None:
+            [risk] = [r for r in page.risk_list if r.kind == "stale_data"]
+            assert preview.DOWNLOADS_OFF in risk.text and "30h" in risk.text
+            assert not risk.action
+            assert preview.DOWNLOADS_OFF in joined
+        page._loaded = None
+
+
 def test_the_status_bar_says_nothing_is_sent_not_a_failure(window, qapp):
     """A list change in preview: the status bar is neutral ("Preview · nothing is
     sent to the addon"), never "NOT sent to the addon"."""

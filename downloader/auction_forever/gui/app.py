@@ -51,6 +51,23 @@ def make_icon() -> QIcon:
     return icon
 
 
+# The pages an in-game import changes (holdings, posts, purchases). "today" is
+# the new window's Today (UX N-20), which replaces "home" there: the classic
+# window has no "today" page and the new one no "home" (nav.REPLACED).
+IMPORT_PAGES = ("portfolio", "home", "today", "gold")
+
+
+def refresh_after_import(window) -> bool:
+    """After an in-game import: read the current page again if it shows what
+    the import changed. True when it did."""
+    pages = [window.pages.get(k) for k in IMPORT_PAGES]
+    current = window.current_page()
+    if current is not None and any(current is p for p in pages if p is not None):
+        window.refresh_current()
+        return True
+    return False
+
+
 def restart_command(argv: list[str]) -> list[str]:
     """The arguments to start the app again (Move data..., the switch of
     interface): the same ones without --classic (it would override the
@@ -597,10 +614,8 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path,
     def broker_imported() -> None:
         """New holdings, posts or purchases: Portfolio and Today read them again."""
         shared.mark_dirty("portfolio", "home", "gold")
-        if window is not None and window.current_page() in (window.pages.get("portfolio"),
-                                                             window.pages.get("home"),
-                                                             window.pages.get("gold")):
-            window.refresh_current()
+        if window is not None:
+            refresh_after_import(window)
 
     def addon_folders():
         return state["cfg"].wow_addons_path, state["cfg"].wow_savedvariables_path

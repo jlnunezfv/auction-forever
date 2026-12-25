@@ -110,6 +110,13 @@ def window(app, tmp_path):
     w.close()
 
 
+def _new_page(page: str) -> str:
+    """The page that shows a classic page's elements in the new window: itself,
+    or the new page that replaces it there (nav.REPLACED: Today, N-20; its
+    elements and their new equivalents: tests/test_page_today.py)."""
+    return nav.REPLACED.get(page, page)
+
+
 # -- the classic tree is today's ------------------------------------------------
 def test_classic_tree_is_unchanged():
     assert main_window.DESTINATIONS == FROZEN_DESTINATIONS
@@ -164,7 +171,7 @@ def test_new_tree_shape_and_no_collisions():
     # An id in both trees is the same sub page (same page shown first).
     for rid in set(nav.CLASSIC_ROUTES) & set(nav.NEW_ROUTES):
         assert rid not in nav.ROUTE_ALIASES, rid
-        assert nav.CLASSIC_ROUTES[rid].page == nav.NEW_ROUTES[rid].page, rid
+        assert _new_page(nav.CLASSIC_ROUTES[rid].page) == nav.NEW_ROUTES[rid].page, rid
     # Anchors of a route name one tab each.
     for rid, sub in nav.NEW_ROUTES.items():
         names = [h.as_tab for h in sub.hosts if h.as_tab] + [t for h in sub.hosts for t in h.tabs]
@@ -186,7 +193,11 @@ def test_every_new_route_hosts_existing_pages_and_tabs(window):
                 assert tab in have, (rid, host.page, tab)
     # Every page of the window has a home: a new route or the item sheet.
     hosted = {h.page for s in nav.NEW_ROUTES.values() for h in s.hosts}
-    assert set(window.pages) == (hosted - set(nav.SHELL_PAGES)) | set(nav.DETAIL_PAGES)
+    # a classic page replaced in the new window (nav.REPLACED, N-20) is hosted
+    # there as the page that replaces it
+    assert set(window.pages) == ((hosted - set(nav.SHELL_PAGES)) | set(nav.DETAIL_PAGES)
+                                 | set(nav.REPLACED))
+    assert set(nav.REPLACED.values()) <= set(nav.SHELL_PAGES) & hosted
 
 
 def test_every_classic_route_has_an_alias_or_the_same_route():
@@ -199,7 +210,7 @@ def test_every_classic_route_has_an_alias_or_the_same_route():
         # The page shown there is the classic one, and its classic inner tabs
         # are all hosted by some new route.
         new = nav.NEW_ROUTES[route]
-        assert sub.page in {h.page for h in new.hosts}, (rid, target)
+        assert _new_page(sub.page) in {h.page for h in new.hosts}, (rid, target)
         for tab_name in sub.tabs:
             assert any(h.page == sub.page and (not h.tabs or tab_name in h.tabs)
                        for s in nav.NEW_ROUTES.values() for h in s.hosts), (rid, tab_name)
@@ -245,7 +256,7 @@ def test_migrate_page_pref():
     # so that App accuracy and the Validation Center reach Lab).
     for rid, sub in nav.CLASSIC_ROUTES.items():
         new = nav.NEW_ROUTES[m(rid, dev_tools=True).partition("#")[0]]
-        assert sub.page in {h.page for h in new.hosts}, rid
+        assert _new_page(sub.page) in {h.page for h in new.hosts}, rid
 
 
 def test_migration_never_lands_on_a_hidden_route():
@@ -351,7 +362,8 @@ def _home(key: str, tab: str | None) -> str | None:
     if key in nav.DETAIL_PAGES:
         return "detail"
     hosting = [rid for rid, sub in nav.NEW_ROUTES.items() for host in sub.hosts
-               if host.page == key and (tab is None or not host.tabs or tab in host.tabs)]
+               if host.page == _new_page(key)
+               and (tab is None or not host.tabs or tab in host.tabs)]
     shown = [rid for rid in hosting if nav.NEW_ROUTES[rid].visible]
     return (shown or hosting or [None])[0]
 
@@ -372,7 +384,8 @@ def _hosts(route: str, page: str, tab: str | None) -> bool:
         return page in nav.DETAIL_PAGES
     sub = nav.NEW_ROUTES.get(route)
     return sub is not None and any(
-        h.page == page and (tab is None or not h.tabs or tab in h.tabs) for h in sub.hosts)
+        h.page == _new_page(page) and (tab is None or not h.tabs or tab in h.tabs)
+        for h in sub.hosts)
 
 
 def golden_problems(found, golden: dict[str, str]) -> list[str]:

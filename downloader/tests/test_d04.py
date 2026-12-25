@@ -24,6 +24,7 @@ from PySide6.QtWidgets import QApplication  # noqa: E402
 from auction_forever.gui import d04, host, nav  # noqa: E402
 from auction_forever.gui.main_window import MainWindow  # noqa: E402
 from auction_forever.gui.shell import ShellWindow  # noqa: E402
+from auction_forever.gui.ui.kpi import KpiStrip  # noqa: E402
 from auction_forever.gui.widgets import Card, DataTable  # noqa: E402
 from test_shell import build, dispose, no_network, settled  # noqa: E402,F401
 
@@ -76,6 +77,8 @@ def _d04_cards(win) -> dict:
     out = {}
     for key, attr in (("home", "cards"), ("portfolio", "cards"),
                       ("opportunities", "mine_cards")):
+        if key not in win.pages:
+            continue    # the new window's own Today (N-20) has KPIs, not cards
         for name, card in getattr(win.pages[key], attr).items():
             out[f"{key}.{attr}.{name}"] = (not card.isHidden(), card.title.text(),
                                            card.toolTip())
@@ -84,10 +87,18 @@ def _d04_cards(win) -> dict:
 
 def _state(win) -> dict:
     page = win.current_page()
-    shown = sorted(c.title.text() for c in page.findChildren(Card) if c.isVisibleTo(page)
-                   and c.title.text() in d04.HIDDEN_LABELS + (d04.CASH_FLOW_7D, "Cash flow"))
+    shown = sorted(t for t in _titles(page)
+                   if t in d04.HIDDEN_LABELS + (d04.CASH_FLOW_7D, "Cash flow"))
     return {"band": win.band.isVisibleTo(win), "text": win.band.text.text()
             if win.band.isVisibleTo(win) else "", "cards": shown}
+
+
+def _titles(page) -> list[str]:
+    """The titles of the figures a page shows: its cards and, on the new
+    window's own pages (Today, N-20), the KPIs of its KPI strips."""
+    return ([c.title.text() for c in page.findChildren(Card) if c.isVisibleTo(page)]
+            + [k.label for s in page.findChildren(KpiStrip) if s.isVisibleTo(page)
+               for k in s.kpis])
 
 
 def _walk(win, routes: dict) -> dict:
@@ -120,9 +131,14 @@ def test_both_windows_match_route_by_route(qapp, tmp_path):
         extra = {r: r for r, s in nav.NEW_ROUTES.items()
                  if s.visible and r not in {p.partition("#")[0] for p in pairs.values()}}
         seen_extra = _walk(new, extra)
+        new_today_kpis = new.pages["today"].kpis.kpis
     finally:
         dispose(new)
-    assert seen_classic["_cards"] == seen_new["_cards"]
+    classic_cards = {k: v for k, v in seen_classic["_cards"].items()
+                     if not k.startswith("home.")}
+    assert classic_cards == seen_new["_cards"]
+    kpi = next(k for k in new_today_kpis if k.label == d04.CASH_FLOW_7D)
+    assert (kpi.nature, kpi.tooltip) == ("CASH FLOW", d04.CASH_FLOW_7D_TIP)
     hidden = {k for k, (shown, _t, _tip) in seen_classic["_cards"].items() if not shown}
     assert hidden == {"portfolio.cards.realized", "portfolio.cards.unrealized",
                       "opportunities.mine_cards.net", "opportunities.mine_cards.profitability"}
@@ -182,7 +198,7 @@ def test_no_profit_card_and_cost_columns_under_the_band(qapp, tmp_path, cls):
                                                if inner.tabText(i) == tab))
                 settled(win)
                 QApplication.processEvents()
-                cards = [c.title.text() for c in win.findChildren(Card) if c.isVisible()]
+                cards = _titles(win)
                 assert cards or base.endswith("/queue") or base == "results/accuracy", route
                 for label in d04.HIDDEN_LABELS:
                     assert label not in cards, (route, tab, label)

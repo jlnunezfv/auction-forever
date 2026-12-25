@@ -23,7 +23,8 @@ from .page import Page
 from .theme import colors
 from .item_analysis import AnalysisTab
 from .ui.draft import DraftGuard
-from .widgets import Card, Chart, Col, DataTable, MoneyEdit, card_row, label, pro_view
+from .widgets import (Card, Chart, Col, DataTable, MoneyEdit, card_row, label, mark_pro_only,
+                      pro_view)
 
 CHART_RANGES = (("Last 24 hours", 1), ("Last 7 days", 7), ("Last 30 days", 30),
                 ("Last 90 days", 90))
@@ -206,7 +207,7 @@ class ItemPage(Page):
 
         # 2.0: the cards are the analyst's view (Pro columns); the decision line
         # says what to do in one sentence.
-        self.card_row.setProperty("pro_only", True)
+        mark_pro_only(self.card_row)
         self.card_row.setVisible(pro_view(self.prefs))
 
         self.tabs = QTabWidget()
