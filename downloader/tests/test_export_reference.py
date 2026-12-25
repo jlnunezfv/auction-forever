@@ -71,6 +71,20 @@ BUSY_TITLE = "Preparing the database"
 
 # -- the controlled clock and the settings ---------------------------------------------------
 @pytest.fixture(autouse=True)
+def intent_ids(monkeypatch):
+    """B2a (#165): an addition to the buy list gets an intent id that ends in
+    eight random hex digits (autospend.new_intent_id, uuid4). Fixed here, like
+    the clock: the n-th id of a test ends in n, so the files are the same on
+    every run."""
+    import uuid as real_uuid
+
+    from auction_forever import autospend
+    seq = iter(range(1, 1_000_000))
+    monkeypatch.setattr(autospend, "uuid", NS(
+        uuid4=lambda: real_uuid.UUID(int=next(seq) << 96)))
+
+
+@pytest.fixture(autouse=True)
 def clock(monkeypatch):
     """time.time() is NOW (it moves only when a test says so); localtime and
     strftime without a time read it too. The local time is UTC through the
@@ -425,7 +439,9 @@ def test_lists_sell_queue(env, monkeypatch):
     case.check()
 
 
-def test_lists_craft(env):
+def test_lists_craft(env, monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+
     from auction_forever.gui.page_crafting import CraftingPage
     seed(env.conn)
     case = Case("lists_craft", env)
@@ -441,10 +457,18 @@ def test_lists_craft(env):
     sh.store.set_craft(REGION, HOME, 3276, 0)
     app.settle()
     case.step("add and remove", **taken(app))
+    # ECO-F3 (#185): Clear writes only for the region and market shown, after
+    # a confirmation (answered Yes here); the stub shows the one recipe left
     page = NS(shared=NS(store=sh.store, ctx=NS(market=HOME), window=sh.window, sync=sh.sync),
               data=NS(region=REGION), refresh=lambda: None,
-              send_button=NS(setEnabled=lambda _b: None), plan_info=NS(setText=[].append))
+              send_button=NS(setEnabled=lambda _b: None), plan_info=NS(setText=[].append),
+              _refused=lambda: False, _shown_context=(REGION, HOME),
+              plan=NS(rows=lambda: [{"item_id": 3275}]))
+    asked: list = []
+    monkeypatch.setattr(QMessageBox, "question", staticmethod(
+        lambda *a, **_k: asked.append(a[1]) or QMessageBox.Yes))
     CraftingPage._clear(page)
+    assert asked == ["Clear the craft list"]
     app.settle()
     case.step("clear", **taken(app))
     info: list = []

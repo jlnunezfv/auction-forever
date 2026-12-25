@@ -163,6 +163,20 @@ Reference v2 (after independent review 1 of PR #168) was recorded on the
 unchanged code of 89b2575 (the production code of main beec461) and then run,
 unchanged, on the extraction.
 
+Reference v3 (release candidate RC1, branch `claude/release-rc1`): the economic
+PRs merged before #178 change what Data.lua holds (#165 B2a: `autoSpend` and
+the buy-list entries' `intentId`; #181: the journal fields of
+`price-broker-export.json`). It was recorded on 3841165 (main beec461 + #165,
+#182, #180, #183, #184, #186, #185, #181: the export still in the Settings page,
+before the extraction) with this test file, and then run unchanged on the RC1
+integration (the extraction plus those PRs): every case gives the same bytes.
+Two test-side changes made that possible, both applied before recording: the
+B2a intent ids are fixed like the clock (`intent_ids` fixture; otherwise eight
+random hex digits per addition), and the craft-list Clear case answers #185's
+new confirmation (ECO-F3) with Yes on a page stub that shows the one recipe
+left. The difference from v2 is only those fields (checked by diffing the
+goldens).
+
 Outside N-06's scope, noted for completeness: `datamove.py` moves or deletes
 the data folder, `price-broker-export.json` included (a mover, not a writer of
 Data.lua); and `export_after_download` clamps a negative budget

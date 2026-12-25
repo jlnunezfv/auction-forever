@@ -16,7 +16,7 @@
     "price-broker-export.json",
     "stats.db"
    ],
-   "data_lua_sha256": "262975f8dc5c39f2ce5da53dedcca5a2de02b4a93db1e5d26d4903952d07067c",
+   "data_lua_sha256": "f7d24f7b3585dc5383ddc8d1a43f636082c75b6aa54e15b7346d93afa3b78a9e",
    "listsync": {
     "lists_rev": 0,
     "settings_rev": 0,
@@ -41,11 +41,13 @@
    "status_bar": [],
    "status_file": {
     "at": 1797700000,
-    "constants": 272,
+    "constants": 278,
     "error": "",
     "folder": "<ROOT>/_forever_/Interface/AddOns/PriceBrokerForever_Data",
     "generated_at": 1797700000,
     "items": 4,
+    "journal_error": "",
+    "journal_rows": 1,
     "markets": 2
    },
    "step": "Send, lock on",
@@ -70,7 +72,7 @@
     "price-broker-export.json",
     "stats.db"
    ],
-   "data_lua_sha256": "262975f8dc5c39f2ce5da53dedcca5a2de02b4a93db1e5d26d4903952d07067c",
+   "data_lua_sha256": "f7d24f7b3585dc5383ddc8d1a43f636082c75b6aa54e15b7346d93afa3b78a9e",
    "listsync": {
     "lists_rev": 0,
     "settings_rev": 0,
@@ -106,11 +108,13 @@
    "status_bar": [],
    "status_file": {
     "at": 1797700000,
-    "constants": 272,
+    "constants": 278,
     "error": "",
     "folder": "<ROOT>/_forever_/Interface/AddOns/PriceBrokerForever_Data",
     "generated_at": 1797700000,
     "items": 4,
+    "journal_error": "",
+    "journal_rows": 0,
     "markets": 2
    },
    "step": "export_now, lock on",
@@ -132,7 +136,7 @@
     "price-broker-export.json",
     "stats.db"
    ],
-   "data_lua_sha256": "343c55a52e689bd2c2d5a2a0456485d5884cfdb7a702002ab25e8ec16c310551",
+   "data_lua_sha256": "deaa4d540e82defcb8ba85b85f5e71485f2ff923c670fb877121bd733042e94c",
    "listsync": {
     "lists_rev": 0,
     "settings_rev": 0,
@@ -169,11 +173,13 @@
    "status_bar": [],
    "status_file": {
     "at": 1797700000,
-    "constants": 281,
+    "constants": 286,
     "error": "",
     "folder": "<ROOT>/_forever_/Interface/AddOns/PriceBrokerForever_Data",
     "generated_at": 1797700000,
     "items": 4,
+    "journal_error": "",
+    "journal_rows": 0,
     "markets": 2
    },
    "step": "control: lock lifted in the test",

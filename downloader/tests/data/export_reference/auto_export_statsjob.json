@@ -45,7 +45,7 @@
     "stats.db",
     "work"
    ],
-   "data_lua_sha256": "e9eba441ffaed545f4160ca51565ddca6a07dd5fbe9da3c371a6fad8206782c3",
+   "data_lua_sha256": "3bc568df9dded76c0e9cc1b4c40569e1b85c75fabdd18bfd8a24a1030acca020",
    "listsync": {
     "lists_rev": 0,
     "settings_rev": 5,
@@ -71,11 +71,13 @@
    ],
    "status_file": {
     "at": 1797700000,
-    "constants": 277,
+    "constants": 283,
     "error": "",
     "folder": "<ROOT>/_forever_/Interface/AddOns/PriceBrokerForever_Data",
     "generated_at": 1797700000,
     "items": 2,
+    "journal_error": "",
+    "journal_rows": 0,
     "markets": 2
    },
    "step": "statistics run",
@@ -96,7 +98,7 @@
     "stats.db",
     "work"
    ],
-   "data_lua_sha256": "e9eba441ffaed545f4160ca51565ddca6a07dd5fbe9da3c371a6fad8206782c3",
+   "data_lua_sha256": "3bc568df9dded76c0e9cc1b4c40569e1b85c75fabdd18bfd8a24a1030acca020",
    "listsync": {
     "lists_rev": 0,
     "settings_rev": 5,
@@ -122,11 +124,13 @@
    "ran": true,
    "status_file": {
     "at": 1797700000,
-    "constants": 277,
+    "constants": 283,
     "error": "",
     "folder": "<ROOT>/_forever_/Interface/AddOns/PriceBrokerForever_Data",
     "generated_at": 1797700000,
     "items": 2,
+    "journal_error": "",
+    "journal_rows": 0,
     "markets": 2
    },
    "step": "statistics run with older settings",
@@ -147,7 +151,7 @@
     "stats.db",
     "work"
    ],
-   "data_lua_sha256": "e9eba441ffaed545f4160ca51565ddca6a07dd5fbe9da3c371a6fad8206782c3",
+   "data_lua_sha256": "3bc568df9dded76c0e9cc1b4c40569e1b85c75fabdd18bfd8a24a1030acca020",
    "listsync": {
     "lists_rev": 0,
     "settings_rev": 5,
@@ -173,11 +177,13 @@
    "ran": true,
    "status_file": {
     "at": 1797700000,
-    "constants": 277,
+    "constants": 283,
     "error": "",
     "folder": "<ROOT>/_forever_/Interface/AddOns/PriceBrokerForever_Data",
     "generated_at": 1797700000,
     "items": 2,
+    "journal_error": "",
+    "journal_rows": 0,
     "markets": 2
    },
    "step": "statistics run, broker disabled",

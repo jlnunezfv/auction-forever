@@ -18,7 +18,7 @@
     "price-broker-export.json",
     "stats.db"
    ],
-   "data_lua_sha256": "32ffba238610242e600487eb94b5f5bdd5e2f9ec4f525d9ce91c164ab6d3548f",
+   "data_lua_sha256": "d2a37619fbc7dd3f23b9fb21cc19d082b8793a17bd807962a2cc50adabb8a389",
    "listsync": {
     "lists_rev": 1,
     "settings_rev": 0,
@@ -55,11 +55,13 @@
    "status_bar": [],
    "status_file": {
     "at": 1797700000,
-    "constants": 275,
+    "constants": 280,
     "error": "",
     "folder": "<ROOT>/_forever_/Interface/AddOns/PriceBrokerForever_Data",
     "generated_at": 1797700000,
     "items": 3,
+    "journal_error": "",
+    "journal_rows": 0,
     "markets": 2
    },
    "step": "A refused, B kept",
@@ -88,7 +90,7 @@
     "price-broker-export.json",
     "stats.db"
    ],
-   "data_lua_sha256": "32ffba238610242e600487eb94b5f5bdd5e2f9ec4f525d9ce91c164ab6d3548f",
+   "data_lua_sha256": "d2a37619fbc7dd3f23b9fb21cc19d082b8793a17bd807962a2cc50adabb8a389",
    "listsync": {
     "lists_rev": 1,
     "settings_rev": 0,
@@ -115,11 +117,13 @@
    ],
    "status_file": {
     "at": 1797700000,
-    "constants": 275,
+    "constants": 280,
     "error": "",
     "folder": "<ROOT>/_forever_/Interface/AddOns/PriceBrokerForever_Data",
     "generated_at": 1797700000,
     "items": 3,
+    "journal_error": "",
+    "journal_rows": 0,
     "markets": 2
    },
    "step": "ListSync after the refusal",

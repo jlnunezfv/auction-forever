@@ -16,7 +16,7 @@
     "price-broker-export.json",
     "stats.db"
    ],
-   "data_lua_sha256": "5beb681898c0b275f9f06178156744d7e2942435811319a3d0864378837f6441",
+   "data_lua_sha256": "525b1b1470501be1787577905b8aa80856caec39ab3e1b58bab06119c9853345",
    "listsync": {
     "lists_rev": 1,
     "settings_rev": 0,
@@ -45,11 +45,13 @@
    ],
    "status_file": {
     "at": 1797700000,
-    "constants": 275,
+    "constants": 280,
     "error": "",
     "folder": "<ROOT>/_forever_/Interface/AddOns/PriceBrokerForever_Data",
     "generated_at": 1797700000,
     "items": 3,
+    "journal_error": "",
+    "journal_rows": 0,
     "markets": 2
    },
    "step": "add",
@@ -76,7 +78,7 @@
     "price-broker-export.json",
     "stats.db"
    ],
-   "data_lua_sha256": "6303a281fbc7a7d7d5b98277641537cc45464dfb04c32cbdd6dac0b0b1a466e5",
+   "data_lua_sha256": "2bf0da290e622f529f65ecda0894bdffd9a1306940c2aec6fca94afb5a505bc8",
    "listsync": {
     "lists_rev": 2,
     "settings_rev": 0,
@@ -111,11 +113,13 @@
    ],
    "status_file": {
     "at": 1797700000,
-    "constants": 276,
+    "constants": 281,
     "error": "",
     "folder": "<ROOT>/_forever_/Interface/AddOns/PriceBrokerForever_Data",
     "generated_at": 1797700000,
     "items": 3,
+    "journal_error": "",
+    "journal_rows": 0,
     "markets": 2
    },
    "step": "add with units",
@@ -143,7 +147,7 @@
     "price-broker-export.json",
     "stats.db"
    ],
-   "data_lua_sha256": "a9e8d89228ee95010efdf8f960d4591dc393d70ad64ae6c458b8c0fceba6b054",
+   "data_lua_sha256": "c6144abffb8ae5061527b8084db33f5c774ac51bf61afb85892072ae055792c0",
    "listsync": {
     "lists_rev": 4,
     "settings_rev": 0,
@@ -189,11 +193,13 @@
    ],
    "status_file": {
     "at": 1797700000,
-    "constants": 277,
+    "constants": 282,
     "error": "",
     "folder": "<ROOT>/_forever_/Interface/AddOns/PriceBrokerForever_Data",
     "generated_at": 1797700000,
     "items": 3,
+    "journal_error": "",
+    "journal_rows": 0,
     "markets": 2
    },
    "step": "edit (remove and add again)",
@@ -224,7 +230,7 @@
     "price-broker-export.json",
     "stats.db"
    ],
-   "data_lua_sha256": "5b3a368cecd706b77a8bb39ec81f3a45cec4bd3f38cc78c40ae785061b07e9b9",
+   "data_lua_sha256": "f2b80a4d1d60dc058c93c29a8b1ce3919b2e99871a7af31c7dd4656c2f5b13d9",
    "listsync": {
     "lists_rev": 5,
     "settings_rev": 0,
@@ -275,11 +281,13 @@
    ],
    "status_file": {
     "at": 1797700000,
-    "constants": 276,
+    "constants": 281,
     "error": "",
     "folder": "<ROOT>/_forever_/Interface/AddOns/PriceBrokerForever_Data",
     "generated_at": 1797700000,
     "items": 3,
+    "journal_error": "",
+    "journal_rows": 0,
     "markets": 2
    },
    "step": "remove",
@@ -306,7 +314,7 @@
     "price-broker-export.json",
     "stats.db"
    ],
-   "data_lua_sha256": "dfc0850dbd17d90ebaa583185d647461f03fce18cb963f6936859c67a4c8e9e5",
+   "data_lua_sha256": "2089b666fc65a5bd2abcb2c62b60a287b66691a3443ea4cf81baa3e175048564",
    "listsync": {
     "lists_rev": 6,
     "settings_rev": 0,
@@ -363,11 +371,13 @@
    ],
    "status_file": {
     "at": 1797700000,
-    "constants": 268,
+    "constants": 274,
     "error": "",
     "folder": "<ROOT>/_forever_/Interface/AddOns/PriceBrokerForever_Data",
     "generated_at": 1797700000,
     "items": 3,
+    "journal_error": "",
+    "journal_rows": 0,
     "markets": 2
    },
    "step": "clear",
@@ -394,7 +404,7 @@
     "price-broker-export.json",
     "stats.db"
    ],
-   "data_lua_sha256": "dfc0850dbd17d90ebaa583185d647461f03fce18cb963f6936859c67a4c8e9e5",
+   "data_lua_sha256": "2089b666fc65a5bd2abcb2c62b60a287b66691a3443ea4cf81baa3e175048564",
    "listsync": {
     "lists_rev": 6,
     "settings_rev": 0,
@@ -458,11 +468,13 @@
    "status_bar": [],
    "status_file": {
     "at": 1797700000,
-    "constants": 268,
+    "constants": 274,
     "error": "",
     "folder": "<ROOT>/_forever_/Interface/AddOns/PriceBrokerForever_Data",
     "generated_at": 1797700000,
     "items": 3,
+    "journal_error": "",
+    "journal_rows": 0,
     "markets": 2
    },
    "step": "Send button",

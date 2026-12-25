@@ -16,7 +16,7 @@
     "price-broker-export.json",
     "stats.db"
    ],
-   "data_lua_sha256": "265fdf1ebb7c79fe94ab2cf4bd4a136ac1c1265050fcf2df86294ae022dff484",
+   "data_lua_sha256": "a791e03272f17e5d4a11903181f7c85379a70bf2f54f83bc3866f894639573f6",
    "listsync": {
     "lists_rev": 0,
     "settings_rev": 0,
@@ -41,11 +41,13 @@
    "status_bar": [],
    "status_file": {
     "at": 1797700000,
-    "constants": 268,
+    "constants": 274,
     "error": "",
     "folder": "<ROOT>/_forever_/Interface/AddOns/PriceBrokerForever_Data",
     "generated_at": 1797700000,
     "items": 3,
+    "journal_error": "",
+    "journal_rows": 0,
     "markets": 2
    },
    "step": "a good export",
@@ -73,7 +75,7 @@
     "price-broker-export.json",
     "stats.db"
    ],
-   "data_lua_sha256": "265fdf1ebb7c79fe94ab2cf4bd4a136ac1c1265050fcf2df86294ae022dff484",
+   "data_lua_sha256": "a791e03272f17e5d4a11903181f7c85379a70bf2f54f83bc3866f894639573f6",
    "listsync": {
     "lists_rev": 0,
     "settings_rev": 0,
@@ -111,7 +113,7 @@
    "status_bar": [],
    "status_file": {
     "at": 1797700000,
-    "constants": 268,
+    "constants": 274,
     "error": "disk full (test)",
     "folder": "<ROOT>/_forever_/Interface/AddOns/PriceBrokerForever_Data",
     "generated_at": 1797700000,
@@ -143,7 +145,7 @@
     "price-broker-export.json",
     "stats.db"
    ],
-   "data_lua_sha256": "265fdf1ebb7c79fe94ab2cf4bd4a136ac1c1265050fcf2df86294ae022dff484",
+   "data_lua_sha256": "a791e03272f17e5d4a11903181f7c85379a70bf2f54f83bc3866f894639573f6",
    "listsync": {
     "lists_rev": 1,
     "settings_rev": 0,
@@ -183,7 +185,7 @@
    ],
    "status_file": {
     "at": 1797700000,
-    "constants": 268,
+    "constants": 274,
     "error": "disk full (test)",
     "folder": "<ROOT>/_forever_/Interface/AddOns/PriceBrokerForever_Data",
     "generated_at": 1797700000,
@@ -214,7 +216,7 @@
     "price-broker-export.json",
     "stats.db"
    ],
-   "data_lua_sha256": "5beb681898c0b275f9f06178156744d7e2942435811319a3d0864378837f6441",
+   "data_lua_sha256": "525b1b1470501be1787577905b8aa80856caec39ab3e1b58bab06119c9853345",
    "listsync": {
     "lists_rev": 1,
     "settings_rev": 0,
@@ -259,11 +261,13 @@
    ],
    "status_file": {
     "at": 1797700000,
-    "constants": 275,
+    "constants": 280,
     "error": "",
     "folder": "<ROOT>/_forever_/Interface/AddOns/PriceBrokerForever_Data",
     "generated_at": 1797700000,
     "items": 3,
+    "journal_error": "",
+    "journal_rows": 0,
     "markets": 2
    },
    "step": "retry succeeds",
@@ -290,7 +294,7 @@
     "price-broker-export.json",
     "stats.db"
    ],
-   "data_lua_sha256": "5beb681898c0b275f9f06178156744d7e2942435811319a3d0864378837f6441",
+   "data_lua_sha256": "525b1b1470501be1787577905b8aa80856caec39ab3e1b58bab06119c9853345",
    "listsync": {
     "lists_rev": 1,
     "settings_rev": 0,
@@ -346,11 +350,13 @@
    "status_bar": [],
    "status_file": {
     "at": 1797700000,
-    "constants": 275,
+    "constants": 280,
     "error": "",
     "folder": "<ROOT>/_forever_/Interface/AddOns/PriceBrokerForever_Data",
     "generated_at": 1797700000,
     "items": 3,
+    "journal_error": "",
+    "journal_rows": 0,
     "markets": 2
    },
    "step": "Send again",
@@ -378,7 +384,7 @@
     "price-broker-export.json",
     "stats.db"
    ],
-   "data_lua_sha256": "5beb681898c0b275f9f06178156744d7e2942435811319a3d0864378837f6441",
+   "data_lua_sha256": "525b1b1470501be1787577905b8aa80856caec39ab3e1b58bab06119c9853345",
    "listsync": {
     "lists_rev": 1,
     "settings_rev": 0,
@@ -434,11 +440,13 @@
    "status_bar": [],
    "status_file": {
     "at": 1797700000,
-    "constants": 275,
+    "constants": 280,
     "error": "",
     "folder": "<ROOT>/_forever_/Interface/AddOns/PriceBrokerForever_Data",
     "generated_at": 1797700000,
     "items": 3,
+    "journal_error": "",
+    "journal_rows": 0,
     "markets": 2
    },
    "step": "the job raises",

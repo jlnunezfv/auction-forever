@@ -16,7 +16,7 @@
     "price-broker-export.json",
     "stats.db"
    ],
-   "data_lua_sha256": "265fdf1ebb7c79fe94ab2cf4bd4a136ac1c1265050fcf2df86294ae022dff484",
+   "data_lua_sha256": "a791e03272f17e5d4a11903181f7c85379a70bf2f54f83bc3866f894639573f6",
    "listsync": {
     "lists_rev": 0,
     "settings_rev": 0,
@@ -41,11 +41,13 @@
    "status_bar": [],
    "status_file": {
     "at": 1797700000,
-    "constants": 268,
+    "constants": 274,
     "error": "",
     "folder": "<ROOT>/_forever_/Interface/AddOns/PriceBrokerForever_Data",
     "generated_at": 1797700000,
     "items": 3,
+    "journal_error": "",
+    "journal_rows": 0,
     "markets": 2
    },
    "step": "first export",
@@ -72,7 +74,7 @@
     "price-broker-export.json",
     "stats.db"
    ],
-   "data_lua_sha256": "95e6d6c3cc29e730b3d3bc17a334030e06d4d2dd8390ebc437bb7a47e07b5865",
+   "data_lua_sha256": "f63f5b99523a56b6cdae1e3e57fe93bf4d9df2e4708fd77036efec63897b2af9",
    "listsync": {
     "lists_rev": 0,
     "settings_rev": 1797700000000,
@@ -110,11 +112,13 @@
    ],
    "status_file": {
     "at": 1797700000,
-    "constants": 271,
+    "constants": 277,
     "error": "",
     "folder": "<ROOT>/_forever_/Interface/AddOns/PriceBrokerForever_Data",
     "generated_at": 1797700000,
     "items": 3,
+    "journal_error": "",
+    "journal_rows": 0,
     "markets": 2
    },
    "step": "budget 12 g",
@@ -139,7 +143,7 @@
     "price-broker-export.json",
     "stats.db"
    ],
-   "data_lua_sha256": "95e6d6c3cc29e730b3d3bc17a334030e06d4d2dd8390ebc437bb7a47e07b5865",
+   "data_lua_sha256": "f63f5b99523a56b6cdae1e3e57fe93bf4d9df2e4708fd77036efec63897b2af9",
    "listsync": {
     "lists_rev": 0,
     "settings_rev": 1797700000000,
@@ -175,11 +179,13 @@
    "status_bar": [],
    "status_file": {
     "at": 1797700000,
-    "constants": 271,
+    "constants": 277,
     "error": "",
     "folder": "<ROOT>/_forever_/Interface/AddOns/PriceBrokerForever_Data",
     "generated_at": 1797700000,
     "items": 3,
+    "journal_error": "",
+    "journal_rows": 0,
     "markets": 2
    },
    "step": "same budget",
@@ -201,7 +207,7 @@
     "price-broker-export.json",
     "stats.db"
    ],
-   "data_lua_sha256": "e6c8363aab3e674a9bf956d50234d43d7a35d123581932017f6cf1bf6404d133",
+   "data_lua_sha256": "aff77fc9fb38862df11ed08e6b64809606946a920cd9195ee7522b3f5fe8eeff",
    "listsync": {
     "lists_rev": 0,
     "settings_rev": 1797700000001,
@@ -245,11 +251,13 @@
    ],
    "status_file": {
     "at": 1797700000,
-    "constants": 271,
+    "constants": 277,
     "error": "",
     "folder": "<ROOT>/_forever_/Interface/AddOns/PriceBrokerForever_Data",
     "generated_at": 1797700000,
     "items": 3,
+    "journal_error": "",
+    "journal_rows": 0,
     "markets": 2
    },
    "step": "budget 50 s (decimals)",
@@ -274,7 +282,7 @@
     "price-broker-export.json",
     "stats.db"
    ],
-   "data_lua_sha256": "3146433839707854ce6e14f563619f5473cace6add9fbe44d4ece4719c4d4136",
+   "data_lua_sha256": "2c97834d8e588bf8eb4c6e3302e9c160db5c9dff72ad4f8297f0099fdaf1de09",
    "listsync": {
     "lists_rev": 0,
     "settings_rev": 1797700000001,
@@ -322,11 +330,13 @@
    "status_bar": [],
    "status_file": {
     "at": 1797700000,
-    "constants": 269,
+    "constants": 275,
     "error": "",
     "folder": "<ROOT>/_forever_/Interface/AddOns/PriceBrokerForever_Data",
     "generated_at": 1797700000,
     "items": 3,
+    "journal_error": "",
+    "journal_rows": 0,
     "markets": 2
    },
    "step": "unreadable budget None",
@@ -346,7 +356,7 @@
     "price-broker-export.json",
     "stats.db"
    ],
-   "data_lua_sha256": "3146433839707854ce6e14f563619f5473cace6add9fbe44d4ece4719c4d4136",
+   "data_lua_sha256": "2c97834d8e588bf8eb4c6e3302e9c160db5c9dff72ad4f8297f0099fdaf1de09",
    "listsync": {
     "lists_rev": 0,
     "settings_rev": 1797700000001,
@@ -400,11 +410,13 @@
    "status_bar": [],
    "status_file": {
     "at": 1797700000,
-    "constants": 269,
+    "constants": 275,
     "error": "",
     "folder": "<ROOT>/_forever_/Interface/AddOns/PriceBrokerForever_Data",
     "generated_at": 1797700000,
     "items": 3,
+    "journal_error": "",
+    "journal_rows": 0,
     "markets": 2
    },
    "step": "unreadable budget 'x'",

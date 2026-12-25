@@ -12,7 +12,7 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace as NS
 
-from auction_forever import listexport, listsync
+from auction_forever import broker_export, listexport, listsync
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -67,8 +67,8 @@ def test_settings_page_delegates_to_listexport(monkeypatch, tmp_path):
     from auction_forever.gui.page_settings import SettingsPage
     calls = []
 
-    def fake(folder, db_path, prefs, busy, config, sync):
-        calls.append((folder, db_path, prefs, busy, config, sync))
+    def fake(folder, db_path, prefs, busy, config, sync, journal_wait):
+        calls.append((folder, db_path, prefs, busy, config, sync, journal_wait))
         return listexport.Refusal((False, "no", listsync.SETUP), "shown")
     monkeypatch.setattr(listexport, "export_job", fake)
     shown = []
@@ -78,4 +78,9 @@ def test_settings_page_delegates_to_listexport(monkeypatch, tmp_path):
               shared=NS(busy="B", actions={"config": config}, sync="S"))
     assert SettingsPage._export_job(page) == (False, "no", listsync.SETUP)
     assert shown == ["shown"]
-    assert calls == [("F", "D", {"p": 1}, "B", config, "S")]
+    # the recommendation journal's wait (#181): the default one, 1 s at quit
+    assert calls == [("F", "D", {"p": 1}, "B", config, "S",
+                      broker_export.JOURNAL_WAIT_SECONDS)]
+    calls.clear()
+    SettingsPage._export_job(page, broker_export.JOURNAL_WAIT_AT_QUIT_SECONDS)
+    assert calls[0][-1] == broker_export.JOURNAL_WAIT_AT_QUIT_SECONDS

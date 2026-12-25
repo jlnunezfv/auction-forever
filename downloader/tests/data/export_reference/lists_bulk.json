@@ -46,7 +46,7 @@
     "price-broker-export.json",
     "stats.db"
    ],
-   "data_lua_sha256": "3fc30dcafd2889356119d6f42b340418a0986406713b035874b8e5677dad2db7",
+   "data_lua_sha256": "bb2509314bfb3da5b909c2b7e3f354e8fa51263e4c6a2d9b8ee94b029b4404b2",
    "listsync": {
     "lists_rev": 3,
     "settings_rev": 0,
@@ -73,11 +73,13 @@
    ],
    "status_file": {
     "at": 1797700000,
-    "constants": 283,
+    "constants": 290,
     "error": "",
     "folder": "<ROOT>/_forever_/Interface/AddOns/PriceBrokerForever_Data",
     "generated_at": 1797700000,
     "items": 3,
+    "journal_error": "",
+    "journal_rows": 0,
     "markets": 2
    },
    "step": "after the batch",

@@ -16,7 +16,7 @@
     "price-broker-export.json",
     "stats.db"
    ],
-   "data_lua_sha256": "265fdf1ebb7c79fe94ab2cf4bd4a136ac1c1265050fcf2df86294ae022dff484",
+   "data_lua_sha256": "a791e03272f17e5d4a11903181f7c85379a70bf2f54f83bc3866f894639573f6",
    "listsync": {
     "lists_rev": 0,
     "settings_rev": 0,
@@ -41,11 +41,13 @@
    "status_bar": [],
    "status_file": {
     "at": 1797700000,
-    "constants": 268,
+    "constants": 274,
     "error": "",
     "folder": "<ROOT>/_forever_/Interface/AddOns/PriceBrokerForever_Data",
     "generated_at": 1797700000,
     "items": 3,
+    "journal_error": "",
+    "journal_rows": 0,
     "markets": 2
    },
    "step": "first export",
@@ -72,7 +74,7 @@
     "price-broker-export.json",
     "stats.db"
    ],
-   "data_lua_sha256": "e11b72541fc119bccc770e42784b98cf6bf8d4ed34657632b3aa01fb59159a10",
+   "data_lua_sha256": "53b72284d4cf25f45e4834d37587c30f5d6c9b91f4f600f364813270ced81412",
    "listsync": {
     "lists_rev": 0,
     "settings_rev": 1797700000000,
@@ -109,11 +111,13 @@
    ],
    "status_file": {
     "at": 1797700000,
-    "constants": 269,
+    "constants": 275,
     "error": "",
     "folder": "<ROOT>/_forever_/Interface/AddOns/PriceBrokerForever_Data",
     "generated_at": 1797700000,
     "items": 3,
+    "journal_error": "",
+    "journal_rows": 0,
     "markets": 2
    },
    "step": "My auction house -> other market",
@@ -138,7 +142,7 @@
     "price-broker-export.json",
     "stats.db"
    ],
-   "data_lua_sha256": "e11b72541fc119bccc770e42784b98cf6bf8d4ed34657632b3aa01fb59159a10",
+   "data_lua_sha256": "53b72284d4cf25f45e4834d37587c30f5d6c9b91f4f600f364813270ced81412",
    "listsync": {
     "lists_rev": 0,
     "settings_rev": 1797700000000,
@@ -173,11 +177,13 @@
    "status_bar": [],
    "status_file": {
     "at": 1797700000,
-    "constants": 269,
+    "constants": 275,
     "error": "",
     "folder": "<ROOT>/_forever_/Interface/AddOns/PriceBrokerForever_Data",
     "generated_at": 1797700000,
     "items": 3,
+    "journal_error": "",
+    "journal_rows": 0,
     "markets": 2
    },
    "step": "picked again (no change)",
@@ -199,7 +205,7 @@
     "price-broker-export.json",
     "stats.db"
    ],
-   "data_lua_sha256": "3146433839707854ce6e14f563619f5473cace6add9fbe44d4ece4719c4d4136",
+   "data_lua_sha256": "2c97834d8e588bf8eb4c6e3302e9c160db5c9dff72ad4f8297f0099fdaf1de09",
    "listsync": {
     "lists_rev": 0,
     "settings_rev": 1797700000001,
@@ -242,11 +248,13 @@
    ],
    "status_file": {
     "at": 1797700000,
-    "constants": 269,
+    "constants": 275,
     "error": "",
     "folder": "<ROOT>/_forever_/Interface/AddOns/PriceBrokerForever_Data",
     "generated_at": 1797700000,
     "items": 3,
+    "journal_error": "",
+    "journal_rows": 0,
     "markets": 2
    },
    "step": "My auction house -> automatic",

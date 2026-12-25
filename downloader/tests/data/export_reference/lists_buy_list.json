@@ -16,7 +16,7 @@
     "price-broker-export.json",
     "stats.db"
    ],
-   "data_lua_sha256": "2aec2959bee61e72c12023d4c4f050397b75cb161aae5873dc133202e7f00f70",
+   "data_lua_sha256": "6f8f662232796fdacbd4a3e083d3fe61c22a15be1f689750a6517b6e1538cb24",
    "listsync": {
     "lists_rev": 1,
     "settings_rev": 0,
@@ -43,11 +43,13 @@
    ],
    "status_file": {
     "at": 1797700000,
-    "constants": 281,
+    "constants": 288,
     "error": "",
     "folder": "<ROOT>/_forever_/Interface/AddOns/PriceBrokerForever_Data",
     "generated_at": 1797700000,
     "items": 3,
+    "journal_error": "",
+    "journal_rows": 0,
     "markets": 2
    },
    "step": "add",
@@ -74,7 +76,7 @@
     "price-broker-export.json",
     "stats.db"
    ],
-   "data_lua_sha256": "1c2947fc8f23319587c103a5ab1758a6e9e5661d19370d91e27640c20062dbc6",
+   "data_lua_sha256": "8bc3fb7c4b17bbb57df8aad3dd9da1809be5e25e6b7621530cee07e1805c6e60",
    "listsync": {
     "lists_rev": 2,
     "settings_rev": 0,
@@ -107,11 +109,13 @@
    ],
    "status_file": {
     "at": 1797700000,
-    "constants": 281,
+    "constants": 288,
     "error": "",
     "folder": "<ROOT>/_forever_/Interface/AddOns/PriceBrokerForever_Data",
     "generated_at": 1797700000,
     "items": 3,
+    "journal_error": "",
+    "journal_rows": 0,
     "markets": 2
    },
    "step": "edit",
@@ -138,7 +142,7 @@
     "price-broker-export.json",
     "stats.db"
    ],
-   "data_lua_sha256": "8ea8556ea67dab1ef57955bfaa3ea9c7d901d168e10e4755d84e7d5b25cd9c33",
+   "data_lua_sha256": "09801870c8ca40dd4907397b2e70820ea3f943e475b9ba32a320b098ecbe4078",
    "listsync": {
     "lists_rev": 3,
     "settings_rev": 0,
@@ -177,11 +181,13 @@
    ],
    "status_file": {
     "at": 1797700000,
-    "constants": 284,
+    "constants": 292,
     "error": "",
     "folder": "<ROOT>/_forever_/Interface/AddOns/PriceBrokerForever_Data",
     "generated_at": 1797700000,
     "items": 3,
+    "journal_error": "",
+    "journal_rows": 0,
     "markets": 2
    },
    "step": "add another market",
@@ -208,7 +214,7 @@
     "price-broker-export.json",
     "stats.db"
    ],
-   "data_lua_sha256": "a42fa7c2409ab1ea2caf814a74c49ef4076be72c2ebf7d211367389ea943d73d",
+   "data_lua_sha256": "2ac4838f5f065333a2b7bc9d009da66e0d947499320ed3e055f761f55e629ff9",
    "listsync": {
     "lists_rev": 7,
     "settings_rev": 0,
@@ -256,11 +262,13 @@
    ],
    "status_file": {
     "at": 1797700000,
-    "constants": 269,
+    "constants": 275,
     "error": "",
     "folder": "<ROOT>/_forever_/Interface/AddOns/PriceBrokerForever_Data",
     "generated_at": 1797700000,
     "items": 3,
+    "journal_error": "",
+    "journal_rows": 0,
     "markets": 2
    },
    "step": "remove both (clear)",
