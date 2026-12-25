@@ -157,3 +157,17 @@ def test_the_quit_export_of_settings_uses_the_short_journal_wait():
     assert "self._export_job(broker_export.JOURNAL_WAIT_AT_QUIT_SECONDS)" in now
     job = ast.get_source_segment(source, fns["_export_job"])
     assert "journal_wait=journal_wait" in job and "listexport.export_job(" in job
+
+
+# -- the classic window stays the default; the new one is chosen in Settings -------------
+def test_a_new_installation_opens_the_classic_window(tmp_path):
+    from auction_forever.gui import host
+    from auction_forever.prefs import Prefs
+    prefs = Prefs(tmp_path / "prefs.json")       # no prefs.json yet: a new installation
+    assert prefs[host.PREF] == host.CLASSIC
+    assert host.shell_choice(prefs) == host.CLASSIC
+    # an installation of 2.0.619 has no ui_shell key: also the classic window
+    (tmp_path / "old.json").write_text('{"theme": "dark", "market": "pve_horde"}',
+                                       encoding="utf-8")
+    assert host.shell_choice(Prefs(tmp_path / "old.json")) == host.CLASSIC
+    assert host.SWITCH_TEXT[host.NEW] == "Try the new layout"
