@@ -311,7 +311,27 @@ Aborted` in `widgets.py:66 set_pro_view`, called from the old
   collects only between bytecodes; a stress probe with cyclic garbage did not
   crash). The exact widget could not be identified (no native stack: the crash
   did not happen under gdb).
-- **Fix**: `set_pro_view()` and `reset_all_column_orders()` no longer convert
+- **The same point also hung without `set_pro_view`**: the dispatch run of
+  `7ad8d86` (51670369061), where the test no longer called it, stopped printing
+  right after 52 % of the Linux suite (the position of `test_page_today.py`) and
+  ran for more than 4 hours until it was cancelled. So the trigger is not
+  `set_pro_view` itself but the state of the process at that point.
+- **Mechanism found and fixed**: `Shared.background()` (every page load) ran
+  `work()` in a worker thread and the worker dropped the last references to
+  `work` / `done` / `failed`. When the page went away while its load ran (a
+  window disposed: each test's `dispose()`, or the layout switched in the app),
+  the page and the Python-owned Qt objects it held were destroyed **in the
+  worker thread**. Qt objects must be destroyed on the window's thread; a widget
+  destroyed elsewhere changes Qt's widget list while the window's thread reads
+  it, which explains a crash inside `QApplication.allWidgets()` and a hang.
+  `test_background_work_releases_gui_objects_on_the_gui_thread` shows it: before
+  the fix a parentless `QLabel` held by such a "page" was destroyed in the
+  worker (pool and plain thread); now `Shared` keeps the job's callables in
+  `_jobs` until `_job_finished` runs on the window's thread. Same results, same
+  order of the status message and `failed`. It cannot be proven that this was
+  the exact object of the CI abort (no native stack), but it is a real
+  cross-thread destruction on that path, fixed.
+- **Hardening**: `set_pro_view()` and `reset_all_column_orders()` no longer convert
   every widget of the process. They walk the widgets they change, registered
   when made (weak sets): every `DataTable`, the analyst parts outside tables
   (`mark_pro_only`, the item sheet's cards) and the "Pro columns" boxes
@@ -324,7 +344,8 @@ Aborted` in `widgets.py:66 set_pro_view`, called from the old
   `QApplication.allWidgets()` raise and checks that the switch still reaches
   Today's table, an analyst part and a "Pro columns" box, and skips a deleted
   table. The full suite in CI (one process, Linux and Windows) is the check
-  that the abort is gone; being intermittent, one green run does not prove it.
+  that the abort and the hang are gone; being intermittent, one green run does
+  not prove it.
 
 ## Tests
 

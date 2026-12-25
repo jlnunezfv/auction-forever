@@ -485,6 +485,51 @@ def test_the_pro_columns_switch_walks_only_its_own_widgets(window, monkeypatch, 
     assert prefs["column_order"] == {}
 
 
+@pytest.mark.parametrize("pool", [True, False])
+@pytest.mark.parametrize("fails", [False, True])
+def test_background_work_releases_gui_objects_on_the_gui_thread(window, pool, fails):
+    """Review P2-4: a page load (Shared.background) whose page goes away while
+    the load runs (a window disposed, the layout switched) must not have the
+    page, and the Qt objects it holds, destroyed in the worker thread: Qt
+    objects are destroyed on the window's thread only. Before the fix the
+    worker dropped the last reference to work / done / failed."""
+    import threading
+    import weakref
+    gui = threading.get_ident()
+    released: list[int] = []
+    shown: list = []
+    started = threading.Event()
+
+    class Holder:                       # stands for a page of a window that is gone
+        def __init__(self):
+            self.widget = QLabel("parentless, owned by Python")
+
+        def load(self):
+            started.set()
+            time.sleep(0.3)             # the page goes away meanwhile
+            if fails:
+                raise RuntimeError("fictitious failure")
+            return 1
+
+    holder = Holder()
+    weakref.finalize(holder.widget, lambda: released.append(threading.get_ident()))
+    window.shared.background(holder.load, shown.append, "fictitious load",
+                             lambda m: shown.append(m), pool=pool)
+    assert started.wait(5)
+    del holder
+    deadline = time.time() + 5
+    while time.time() < deadline and not released:
+        QApplication.processEvents()
+        time.sleep(0.01)
+    if fails:
+        # pytest's log capture keeps the traceback (and so the holder): only
+        # check that nothing was released in the worker
+        assert set(released) <= {gui}, (released, gui)
+    else:
+        assert released == [gui], (released, gui)
+    assert shown == (["fictitious load failed: fictitious failure"] if fails else [1])
+
+
 def test_classic_today_elements_have_an_equivalent(window, monkeypatch):
     """The classic Today's elements (tests/data/nav_inventory.json, page
     "home") and where they are on the new Today."""
