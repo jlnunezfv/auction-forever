@@ -10,7 +10,7 @@ from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QFormLayout
                                QWidget)
 
 from .. import buylist, fmt, markets
-from .core import saved_text
+from .core import region_view, rows_region, rows_stale, saved_text, stale_region
 from .page import Page
 from .theme import colors
 from .widgets import Card, Col, DataTable, MoneyEdit, card_row, label
@@ -207,6 +207,24 @@ def trade(page: Page, row: dict, kind: str, acquisition: Acquisition | None = No
     return True
 
 
+def _region_refused(page, region: str | None = None) -> bool:
+    """True when the rows shown (holdings, buy list) are not of the active
+    region (ECO-F5, ECO-F9): nothing is written, the actions that write go off
+    and the page reads the active region. region: the region taken before a
+    confirmation box (the rows the user confirmed); default: the region the
+    rows shown are stamped with."""
+    stale = (rows_stale(page) if region is None
+             else stale_region(page.data.region, region))
+    if not stale:
+        return False
+    page._shopping_buttons()
+    page.refresh()
+    page.shop_info.setText(stale)
+    page.count.setText(stale)
+    page.shared.status.emit(stale)
+    return True
+
+
 class PortfolioPage(Page):
     key = "portfolio"
     title = "Portfolio"
@@ -255,8 +273,7 @@ class PortfolioPage(Page):
             Col("unrealized", "Not yet made", "money", width=120),
             Col("updated_at", "Seen", "time"),
         ], self.prefs, row_menu=lambda _r: [
-            ("Add to sell queue (Price Broker)", lambda r: shared.queue_to_sell(
-                r["item_id"], r.get("suffix"), r.get("units"), market=r.get("sell_market"))),
+            ("Add to sell queue (Price Broker)", lambda r: self._queue(r)),
             ("Sell (posting assistant)", lambda r: shared.open_item(
                 r["item_id"], r.get("suffix"), "assistant")),
             ("Record a purchase...", lambda r: self._record_purchase(r, "holdings"))])
@@ -380,6 +397,10 @@ class PortfolioPage(Page):
             self.shop_buttons[key] = b
             if key == "none":
                 bar.addSpacing(12)
+        # ECO-F5/F9: the region the rows shown were read for (holdings, buy
+        # list; _shown_region, set above, also guards ECO-F8's Record a
+        # purchase); their actions write only to it, while it is the active region
+        shared.region_changed.connect(self._shopping_buttons)
         bar.addStretch(1)
         self.shop_info = label(muted=True)
         bar.addWidget(self.shop_info)
@@ -468,15 +489,20 @@ class PortfolioPage(Page):
     def refresh(self) -> None:
         days = self.period.currentData() or 30
         character = self.character.currentData() or None
+        # ECO-F5/F9: the region is taken here, once; the loader reads it and
+        # the rows are stamped with it, so they are always of the region stamped
         region = self.data.region
-        self.load_async((self.shared.ctx.market, days, character), self._load,
+        self.load_async((self.shared.ctx.market, days, character, region), self._load,
                         lambda result: self._show(result, region))
 
     def _load(self, params):
-        market, days, character = params
-        return (self.data.portfolio(market, days, character), named(self.data.shopping()),
-                named(self.data.buys()), self.data.broker_status(),
-                self.data.prepared_for_addon(self.prefs["home_market"] or ""))
+        """In a thread: the region taken when the load started (never the one
+        active when the thread reads)."""
+        market, days, character, region = params
+        data = region_view(self.data, region)
+        return (data.portfolio(market, days, character), named(data.shopping()),
+                named(data.buys()), data.broker_status(),
+                data.prepared_for_addon(self.prefs["home_market"] or ""))
 
     def _character_chosen(self) -> None:
         self.prefs["bags_character"] = self.character.currentData() or ""
@@ -643,6 +669,15 @@ class PortfolioPage(Page):
             return None, c.get("green")
         return None, None
 
+    # -- the region the rows belong to (ECO-F5, ECO-F9) ----------------------------
+    def _queue(self, r) -> None:
+        """In your bags, Add to sell queue: the row's own market and the
+        region its rows were read for (ECO-F5)."""
+        if _region_refused(self):
+            return   # never queued in another region
+        self.shared.queue_to_sell(r["item_id"], r.get("suffix"), r.get("units"),
+                                  market=r.get("sell_market"), region=rows_region(self))
+
     def _shopping_buttons(self) -> None:
         rows = self.shopping.rows()
         ticked = len(self.shopping.checked())
@@ -650,24 +685,36 @@ class PortfolioPage(Page):
         b = self.shop_buttons
         b["all"].setEnabled(bool(rows))
         b["none"].setEnabled(ticked > 0)
-        b["selected"].setEnabled(ticked > 0)
+        # off while the rows shown are of another region than the active one
+        usable = not rows_stale(self)
+        b["selected"].setEnabled(usable and ticked > 0)
         b["selected"].setText(f"Remove selected ({ticked})" if ticked else "Remove selected")
-        b["unlisted"].setEnabled(unlisted > 0)
+        b["unlisted"].setEnabled(usable and unlisted > 0)
         b["unlisted"].setText(f"Remove not for sale ({unlisted})" if unlisted
                               else "Remove not for sale")
-        b["clear"].setEnabled(bool(rows))
+        b["clear"].setEnabled(usable and bool(rows))
 
     def _check_all(self, on: bool) -> None:
         self.shopping.set_all_checked(on)
 
     def _confirm(self, title: str, text: str) -> bool:
+        if _region_refused(self):
+            return False   # never asked (nor removed) for rows of another region
         return QMessageBox.question(self, title, text, QMessageBox.Yes | QMessageBox.No,
                                     QMessageBox.No) == QMessageBox.Yes
 
-    def _remove_entries(self, rows: list[dict]) -> None:
+    def _remove_entries(self, rows: list[dict], region: str | None = None) -> None:
+        """Removes `rows` from the buy list of `region`: the region taken
+        before a confirmation box (default: the stamp of the rows shown). A
+        reload that ends while the box is open restamps the page, so the stamp
+        is not read again after the box (review 2 P2-1)."""
+        if region is None:
+            region = rows_region(self)
+        if _region_refused(self, region):
+            return   # never removed from another region (ECO-F9)
         with self.shared.sync.batch():   # one export for them all (report 45 C1)
             for r in rows:
-                self.shared.store.remove_shopping(self.data.region, r["market"], r["item_id"],
+                self.shared.store.remove_shopping(region, r["market"], r["item_id"],
                                                   r.get("suffix") or "")
         if rows:
             from .. import buylist
@@ -682,22 +729,24 @@ class PortfolioPage(Page):
     def _remove_unlisted(self) -> None:
         from .. import buylist
         rows = [r for r in self.shopping.rows() if r.get("for_sale") == "no"]
+        region = rows_region(self)   # the region of these rows, before the box
         if rows and self._confirm(
                 "Remove not for sale",
                 f"Remove the {len(rows)} entries that were not listed in their auction house"
                 " at the last download?\n\nEntries listed above your limit are kept.\n\n"
                 + buylist.exclusion_note()):
-            self._remove_entries(rows)
+            self._remove_entries(rows, region)
 
     def _clear_shopping(self) -> None:
         from .. import buylist
         rows = self.shopping.rows()
+        region = rows_region(self)   # the region of these rows, before the box
         if rows and self._confirm(
                 "Clear buy list",
                 f"Remove all {len(rows)} entries of the buy list?\n\n"
                 + buylist.exclusion_note()
                 + " Buy list, Prepared for addon shows what the next export sends."):
-            self._remove_entries(rows)
+            self._remove_entries(rows, region)
 
     def _picked_for_purchase(self, table: DataTable) -> None:
         if self._picked_row(table) is not None:

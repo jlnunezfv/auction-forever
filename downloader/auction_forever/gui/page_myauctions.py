@@ -10,6 +10,7 @@ from PySide6.QtWidgets import QPushButton, QTabWidget, QVBoxLayout, QWidget
 
 from .. import fmt, myauctions
 from ..fmt import format_money
+from .core import region_view, rows_region, rows_stale
 from .page import Page
 from .theme import colors
 from .widgets import Card, Col, DataTable, card_row, label, pro_toggle
@@ -25,6 +26,21 @@ OUTCOME_TEXT = {"sold": "Sold", "expired": "Expired", "cancelled": "Cancelled",
                 "expired?": "Probably expired"}
 
 
+def queue_row(page, r) -> None:
+    """Add to sell queue with the auction's own market and the region its
+    rows were read for (ECO-F5): rows of another region than the active one
+    add nothing, and the page reads again."""
+    stale = rows_stale(page)
+    if stale:
+        page.shared.status.emit(stale)
+        page.note.setText(stale)
+        if not page.shared.busy(TASK):
+            page.refresh()
+        return
+    page.shared.queue_to_sell(r["item_id"], r.get("suffix") or "", r.get("quantity"),
+                              market=r.get("market_key"), region=rows_region(page))
+
+
 class MyAuctionsPage(Page):
     key = "myauctions"
     title = "My auctions"
@@ -36,6 +52,9 @@ class MyAuctionsPage(Page):
     def __init__(self, shared, parent=None):
         super().__init__(shared, parent)
         self.result = None
+        # ECO-F5: the region the auctions shown were read for; Add to sell
+        # queue writes only for it, and only while it is the active region
+        self._shown_region: str | None = None
         self.update_button = QPushButton("Analyse again", objectName="Primary")
         self.update_button.setToolTip("Read your auctions and analyse them again")
         self.update_button.clicked.connect(self.refresh)
@@ -215,8 +234,17 @@ class MyAuctionsPage(Page):
         if self.shared.busy(TASK):
             return
         self.note.setText("Reading your auctions...")
-        self.shared.run_task(TASK, lambda report: self.data.my_auctions(report), self._show,
+        # ECO-F5: the region is taken here, once; the loader reads it and the
+        # rows are stamped with it (_shown_region)
+        region = self.data.region
+        self.shared.run_task(TASK, lambda report: self._load(report, region),
+                             lambda result: self._show(result, region),
                              lambda message: self.note.setText(message))
+
+    def _load(self, report, region: str):
+        """In a thread: your auctions in the region taken when the load
+        started (never the one active when the thread reads)."""
+        return region_view(self.data, region).my_auctions(report)
 
     def _show_selling(self, result) -> None:
         s = result.summary
@@ -324,8 +352,9 @@ class MyAuctionsPage(Page):
                 + "".join(cells) + "</table>")
         return "<br>".join(parts)
 
-    def _show(self, result) -> None:
+    def _show(self, result, region: str | None = None) -> None:
         self.result = result
+        self._shown_region = region
         s = result.summary
         self.shared.my_summary = s
         self.shared.my_listed = list(result.listed)   # Today lists the ones to fix
@@ -365,6 +394,10 @@ class MyAuctionsPage(Page):
         self.tabs.setTabText(0, f"Listed now ({len(result.listed)})")
         self.tabs.setTabText(1, f"Ended lately ({len(result.ended)})")
         self._show_why(self.listed.current())
+        if region is not None and rows_stale(self):
+            # read for a region changed while it was read (its reload could not
+            # start then): read the active region now
+            self.refresh()
 
     # -- rows ------------------------------------------------------------------
     def _style(self, row):
@@ -414,9 +447,7 @@ class MyAuctionsPage(Page):
         # lower, Priced low, "Let it expire, then repost"): it is still up and
         # its advice here is what to do with it (decision 11).
         queue = [] if (row or {}).get("advice") in QUEUE_NOT_OFFERED else [
-            ("Add to sell queue (Price Broker)", lambda r: self.shared.queue_to_sell(
-                r["item_id"], r.get("suffix") or "", r.get("quantity"),
-                market=r.get("market_key")))]
+            ("Add to sell queue (Price Broker)", lambda r: queue_row(self, r))]
         return queue + [
                 ("Open item sheet", self._open),
                 ("Sell (posting assistant)", lambda r: self.shared.open_item(

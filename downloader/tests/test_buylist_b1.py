@@ -446,7 +446,9 @@ def test_the_remove_messages_say_the_flip_stays_away(monkeypatch):
     asked: list = []
     removed: list = []
     rows = [{"market": HOME, "item_id": 10, "suffix": "", "for_sale": "no"}]
-    page = NS(shopping=NS(rows=lambda: rows), _remove_entries=removed.extend,
+    # the region of the rows is taken before the box (ECO-F9 review 2)
+    page = NS(shopping=NS(rows=lambda: rows), _shown_region=REGION, data=NS(region=REGION),
+              _remove_entries=lambda entries, region=None: removed.extend(entries),
               _confirm=lambda title, text: asked.append(text) or True)
     PortfolioPage._remove_unlisted(page)
     PortfolioPage._clear_shopping(page)

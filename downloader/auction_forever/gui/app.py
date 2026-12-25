@@ -135,7 +135,9 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
         shared.set_log_seconds(background.LOG_SECONDS)
         scheduler.reload(make_downloader(new_cfg), new_cfg.interval_minutes)
         shared.wowhead_seconds = new_cfg.wowhead_seconds
-        shared.data.region = new_cfg.region
+        # every page reads again; their actions refuse the rows of the old
+        # region until they show (ECO-F4/F5/F9)
+        shared.set_region(new_cfg.region)
         scheduler.start()
         if folder_changed:
             check_ingame()
