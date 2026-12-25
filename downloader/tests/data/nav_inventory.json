@@ -141,6 +141,7 @@
   "settings | QPushButton | - | Reload config.json": "settings/essentials",
   "settings | QPushButton | - | Save settings": "settings/essentials",
   "settings | QPushButton | - | Simple": "settings/essentials",
+  "settings | QPushButton | - | Try the new layout": "settings/preferences",
   "settings | QPushButton | - | Undo changes": "settings/essentials",
   "settings | QPushButton | Background work | Reset to recommended": "settings/essentials",
   "settings | QPushButton | Calibration and my results | Reset to recommended": "settings/essentials",

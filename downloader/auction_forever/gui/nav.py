@@ -25,6 +25,14 @@ import re
 from dataclasses import dataclass, replace
 
 
+def tab_text(label: str) -> str:
+    """A label as the text of a tab or a menu item: Qt reads "&" there as a
+    keyboard mnemonic ("Sync & health" showed as "Sync _health", or with the
+    "&" gone on Windows), so it is doubled; the tab's accessible name reads
+    the label itself (RC1 UX review 1, P3-2)."""
+    return label.replace("&", "&&")
+
+
 @dataclass(frozen=True)
 class Host:
     """A page of today shown in a sub page: its key, the inner tabs shown

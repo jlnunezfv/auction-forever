@@ -115,14 +115,54 @@ def split_uid(uid: str) -> tuple[str, int] | None:
     return install, int(seq)
 
 
+# the columns migration 35 adds (additive; NULL for the rows already there)
+V35_COLUMNS = (("my_buys", (("buy_uid", "TEXT"), ("intent_id", "TEXT"), ("auto", "INTEGER"),
+                            ("sent_at", "INTEGER"), ("total", "INTEGER"))),
+               ("my_shopping", (("intent_id", "TEXT"),)))
+
+
+def add_columns(conn: sqlite3.Connection) -> list[str]:
+    """Adds every V35_COLUMNS column a table lacks; returns the ones added
+    ("table.column"). Idempotent. Migration 35 runs it, and so does
+    ensure_schema at every start: a commit over several files is atomic per
+    file only, so a crash can leave history.db at version 35 while addon.db
+    lost the new columns; the next start repairs that (RC1 persistence
+    review 1, F1)."""
+    from .dbfiles import schema_of
+    added = []
+    for table, cols in V35_COLUMNS:
+        try:
+            have = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
+        except sqlite3.Error:
+            continue
+        if not have:
+            continue
+        for name, kind in cols:
+            if name not in have:
+                conn.execute(f"ALTER TABLE {schema_of(conn, table)}.{table}"
+                             f" ADD COLUMN {name} {kind}")
+                added.append(f"{table}.{name}")
+    return added
+
+
 def ensure_schema(conn: sqlite3.Connection) -> None:
     """The unique keys of my_buys: the old key on every row (an older app opens
     the database and dedupes against it, R-07) and, after migration 35, one per
     purchase id. A database changed by an early build of B2a (the old key replaced
     by one for rows without an id) gets the old key back: a purchase with an id
     sharing it with another moves to the next free second. Run at every start and
-    by migration 35; idempotent."""
+    by migration 35; idempotent. A column of migration 35 missing (a torn
+    commit over several files, see add_columns) is added first."""
     from .dbfiles import schema_of
+    try:
+        repaired = add_columns(conn)
+    except sqlite3.Error as exc:
+        log.warning("my_buys / my_shopping: the columns of migration 35 could not be"
+                    " added: %s", exc)
+        repaired = []
+    if repaired:
+        log.warning("Database repaired: columns of migration 35 were missing (%s)",
+                    ", ".join(repaired))
     try:
         cols = {r[1] for r in conn.execute("PRAGMA table_info(my_buys)")}
     except sqlite3.Error:

@@ -80,6 +80,22 @@ def test_update_waiting_is_a_button_and_installs(tmp_path):
     assert not after.clickable and after.color == "green"
 
 
+def test_install_texts_say_to_restart_wow(tmp_path):
+    """RC1 compat review 1, P3-2: the game reads an addon's .toc file list
+    when it starts; Price Broker 2.14.0 adds Intent.lua, so a /reload alone
+    may run it without that file. The tile and the line after an install
+    say to exit and restart WoW, never that /reload is enough."""
+    folder = addons(tmp_path)
+    put(folder, au.BROKER, "2.13.0")
+    opener = github(au.BROKER, "2.14.0")
+    state = au.check(au.AddonState(au.BROKER), str(folder), "tok", opener, now=NOW)
+    tile = au.tile(state, str(folder), True, now=NOW)
+    assert "restart WoW" in tile.tooltip and "Then type /reload" not in tile.tooltip
+    _new, line = au.install(state, str(folder), "tok", tmp_path / "backup",
+                            opener=opener, now=NOW)
+    assert "Exit and restart WoW" in line and "type /reload, or" not in line
+
+
 def test_not_installed_offers_install(tmp_path):
     folder = addons(tmp_path)
     state = au.check(au.AddonState(au.SCANNER), str(folder), "tok",

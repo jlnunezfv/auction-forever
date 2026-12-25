@@ -278,11 +278,11 @@ class MainWindow(QMainWindow):
             self.addon_buttons[addon] = button
         self.sync_download = SyncButton("Download API", [
             ("Download now", self._download_clicked),
-            ("Open Downloads (Data & health)", lambda: self.go("downloads"))])
+            ("Open Downloads (Data && health)", lambda: self.go("downloads"))])
         self.sync_download.clicked.connect(self._download_clicked)
         self.sync_addon = SyncButton("Import in-game", [
             ("Check the addon files now", self._addon_clicked),
-            ("Open In-game scans (Data & health)", lambda: self.go("ingame")),
+            ("Open In-game scans (Data && health)", lambda: self.go("ingame")),
             ("Open the addon files folder", lambda: self.shared.action("ingame_folder")),
             ("Choose the folders in Settings", lambda: self.go("settings"))])
         self.sync_addon.clicked.connect(self._addon_clicked)
@@ -334,7 +334,7 @@ class MainWindow(QMainWindow):
 
     def _sub_text(self, sid: str, label: str) -> str:
         count = self._badges.get(sid, 0)
-        return f"{label}  ({count})" if count else label
+        return nav.tab_text(f"{label}  ({count})" if count else label)
 
     def _subnav_clicked(self, index: int) -> None:
         sid = self.subnav.tabData(index)

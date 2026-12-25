@@ -1142,8 +1142,11 @@ there is something to do:</p>
 <ul>
 <li><b>Orange, "update to vX"</b> (or "not installed"): a click downloads the newest build and
 installs it into the AddOns folder (the old version goes to data\\addon-backup; Price Broker
-also installs the TSM bridge when that is ticked in Settings). Then type /reload in the
-game.</li>
+also installs the TSM bridge when that is ticked in Settings). Then exit and restart WoW:
+the game reads an addon's file list only when it starts, so a /reload does not load the files
+an update adds (Price Broker Forever 2.14.0 adds one). With a Price Broker Forever older than
+2.14.0 the app works as before; Data › Sync health shows an information notice (never an error)
+that 2.14.0 adds purchase ids and the per-entry counts of the buy list.</li>
 <li><b>Green, "up to date"</b>, grey "no build on GitHub" or red "check failed": only a label,
 a click does nothing. Right-click, "Check for new versions now", asks GitHub at once.</li>
 <li><b>Grey, "choose the AddOns folder" / "no GitHub token"</b>: a click opens Settings.</li>
@@ -2966,6 +2969,84 @@ kept for it.</p>
 <p>Not covered yet (later work): a receipt of the addon saying which Data.lua it loaded, and the
 state of each entry in the game; another installation with its own data folder writing the
 same AddOns folder is not seen.</p>
+"""),
+        ("writes", "49. What you act on: its auction house and region (RC1)", """
+<p><b>Every write uses the auction house and region of the rows shown.</b> Adding to or removing
+from the buy list (Buy, Flips, Lists, Market items, the item sheet, Portfolio), the sell queue
+(Today, Sell, Portfolio, My auctions), the craft list (Crafting), a purchase recorded and the
+three controls of the automatic spending limit (Buy list, Prepared for addon) are written for
+the region the rows on screen were read for, and for the auction house of each row (or the one
+the page shows), never for whatever the window shows by the time the write runs. Each page
+keeps the region its rows were read for. When the region changes (Settings saved, config.json
+reloaded or settings imported), the buttons that write go off at once, every page reads again,
+and a click on rows of the old region writes nothing: the status bar says "The region changed
+to … after this list was read: nothing was written" and the rows of the new region are loaded.
+The region is taken <i>before</i> a confirmation box and checked again after it: when the
+region changes while a box is open, the answer Yes writes nothing either, also when the page
+already shows the new region's rows (a reload that ended while the box was open). In the same
+way a change of auction house (or another table context) clears the selection: "Pick rows of
+the table shown" is asked instead of writing rows picked in another context.</p>
+<p><b>Clearing the craft list</b> asks first, naming the auction house, the region and how many
+recipes go; it empties only that auction house's craft list, and nothing when the context
+changed while the question was open.</p>
+<p><b>Record a purchase: where it was bought</b> (ECO-F8). A purchase you record by hand is
+written for the auction house chosen in its dialog, which always shows the region and the
+auction house written to. That choice decides in which auction house the purchase counts: its
+cost goes into the first in, first out cost of that auction house's sales (section 11), and so
+into its profit and return; another auction house's figures do not use it. What the app knows
+of it is said:</p>
+<ul>
+<li><b>Known</b>: the auction house is preselected with "Bought there".</li>
+<li><b>Suggested</b>: only a hint, preselected and labelled "Suggested, not known" with its
+reason: from Buy, Flips, Lists, Market items or the item sheet the auction house the window
+shows; from Holdings the auction house where every character holding the item is. Check it:
+the purchase is recorded for the auction house chosen.</li>
+<li><b>Asked</b>: nothing is known (Profit by item, Holdings spread over several auction
+houses): nothing is preselected and OK stays off until you choose one.</li>
+</ul>
+<p>A region change while the dialog is open saves nothing ("open it again"). Nothing is
+computed differently: these rules decide only where a value you entered is written.</p>
+<p><b>The automatic spending limit</b> keeps the rules of section 8 (Buy intents and the
+automatic spending limit): a ceiling the addon checks, not a guarantee (see "What the limit
+does not guarantee" there), and it decides nothing while automatic flips are locked. Its
+installation, conflict and gold-incident controls write only to the region shown, as
+above.</p>
+"""),
+        ("today", "50. Today in the new layout (optional)", """
+<p>The new layout is optional: the classic window stays the default, and "Try the new layout"
+(Settings, Simple view, or Settings › Advanced › Window, or the tray menu) switches to it;
+"Back to the classic layout" switches back. Its Today shows the rows of the classic Today
+(the same decisions, numbers and functions), shared out between cards; no economic value is
+computed differently.</p>
+<p><b>Next safe action</b> (header): the first of</p>
+<ul>
+<li><b>Recover</b>, when Data.lua could not be written: write it again (Retry now); your
+changes are saved in the app, the game still has the previous file;</li>
+<li><b>Update market data</b>, when the newest data is old (never in preview, where downloads
+are off);</li>
+<li>the sync stage's next step (such as <b>Type /reload in the game</b>) while the game does
+not have the newest Data.lua: posting waits until it has;</li>
+<li>otherwise the first priority action that is not postponed, or "Nothing urgent".</li>
+</ul>
+<p>It is never a post while the game lacks the new Data.lua. The header shows it on two lines
+when one line would cut it (a page narrower than 1000 px).</p>
+<p><b>Priority actions</b>, in this order: the sync (Recover, then /reload), fresh data, then
+your auctions ("Repost lower" first, then "Let it expire, then repost" and "Priced low", then
+by row), price alerts and last posting the sell queue. An action done in the game (post, repost) is listed under "Postponed", with the reason,
+while the game does not have the new Data.lua; with "load not confirmed" its verb is "Check in
+AF-Sell, then post".</p>
+<p><b>Card order.</b> In a window narrower than 1440 px Sell opportunities comes first; while
+Data.lua could not be written (a sync error) Priority actions, with Recover at its top, comes
+first at every width, Sell opportunities right after it.</p>
+<p><b>Sell opportunities</b> shows 3 rows before its table scrolls inside in a window lower
+than 500 px, 5 rows below 700 px and 8 rows from 700 px; the rest are one scroll away ("N rows ·
+scroll the table for the rest"). In a window lower than 500 px the figures (Cash flow, 7 d and
+the worth of your bags) go under Sell opportunities, so the first Queue stays in view. The
+figures follow the rules of section 11 while the accounting fix is not finished (ECO-01).</p>
+<p><b>Queue</b> and <b>Review sell list</b> write the sell queue with the classic functions,
+each row with its own auction house, for the region the rows were read for (section 49): a
+region change turns them off until the new region's rows show, and Review sell list takes the
+region before its summary, so a change while it is open writes nothing.</p>
 """),
     ]
 

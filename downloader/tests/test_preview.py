@@ -568,6 +568,39 @@ def test_hard_links_and_open_folders_cannot_reach_outside(on):
         os.close(inside)
 
 
+@pytest.mark.parametrize("part", ["addon.db", "stats.db"])
+def test_a_hard_linked_database_part_is_never_attached(inst, monkeypatch, part):
+    """RC1 persistence review 1, F2: history.db copied into the preview
+    folder, but addon.db (or stats.db) hard-linked to the real file outside.
+    Before the fix the ATTACH was allowed: the preview migrated and wrote the
+    real file. Now it is refused, and the file outside is unchanged."""
+    from auction_forever.history import HistoryDB
+
+    real = inst.outside / "real-split"
+    real.mkdir()
+    HistoryDB(real / "history.db").close()                      # three files
+    for name in ("history.db", "stats.db", "addon.db"):
+        if name == part:
+            os.link(real / name, inst.copy / "data" / name)     # the same file outside
+        else:
+            shutil.copy2(real / name, inst.copy / "data" / name)
+    before = tree_state(inst.outside)
+    monkeypatch.chdir(inst.tmp)
+    preview.activate(inst.copy)
+    try:
+        with pytest.raises(PermissionError, match="hard link"):
+            HistoryDB(inst.copy / "data" / "history.db")
+        conn = sqlite3.connect(inst.copy / "data" / "history.db")
+        try:
+            with pytest.raises(PermissionError, match="hard link"):
+                conn.execute("ATTACH DATABASE ? AS p", (str(inst.copy / "data" / part),))
+        finally:
+            conn.close()
+    finally:
+        preview._deactivate_for_tests()
+    assert tree_state(inst.outside) == before
+
+
 def test_writes_inside_the_copy_work(on):
     c = on.copy
     open(c / "a", "w").write("x")

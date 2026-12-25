@@ -825,8 +825,12 @@ class TodayPage(Page):
         self.queue_delegate.set_enabled(usable)
         self.table.view.viewport().update()
 
-    def _refused(self) -> bool:
-        stale = self.rows_stale()
+    def _refused(self, region: str | None = None) -> bool:
+        """True (and the page reads again) when the rows are not of the active
+        region. region: the region taken before a confirmation box; default:
+        the stamp of the rows shown."""
+        stale = (self.rows_stale() if region is None
+                 else stale_region(self.data.region, region))
         if not stale:
             return False
         self.shared.status.emit(stale)
@@ -876,7 +880,10 @@ class TodayPage(Page):
     def review_sell_list(self) -> int:
         """Every Sell row to the queue after the summary and Confirm (same plan
         and functions as the classic "Queue the Sell rows")."""
-        if self._refused():
+        # the region of these rows, taken before the summary: a reload that
+        # ends while it is open restamps the page (as page_home._queue_all)
+        region = self._shown_region
+        if self._refused(region):
             return 0
         plan = self.shared.queue_plan(self.wanted())
         text = queue_summary(plan)
@@ -887,9 +894,9 @@ class TodayPage(Page):
         if not self.confirm(plan, text):
             self.shared.status.emit("Sell queue not changed.")
             return 0
-        if self._refused():
+        if self._refused(region):
             return 0    # the region changed while the summary was open
-        added = self.shared.apply_queue(plan, region=self._shown_region or "")
+        added = self.shared.apply_queue(plan, region=region or "")
         kept = len(plan["kept"]) + len(plan["conflict"])
         message = (f"{added} added to the sell queue, {kept} kept as they were."
                    f" {core.saved_text(self.shared.store)}")

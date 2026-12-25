@@ -552,7 +552,7 @@ def _check_sql(sql, parameters=None) -> None:
         if isinstance(value, (str, bytes, os.PathLike)):
             target = _sqlite_target(value)
             if target is not None:
-                check_write(target, "the database")
+                check_write(target, "the database", content=True)   # ATTACH, VACUUM INTO
 
 
 class _Checked:

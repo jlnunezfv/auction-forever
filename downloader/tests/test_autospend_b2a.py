@@ -162,6 +162,43 @@ def intent_of(db):
                            (ITEM,)).fetchone()
 
 
+def test_a_torn_migration_35_is_repaired_at_the_next_start(tmp_path):
+    """RC1 persistence review 1, F1: a commit over several files is atomic
+    per file only. history.db kept schema_version 35 while addon.db lost the
+    ALTERs of migration 35 (power loss in the commit window). Step 35 never
+    runs again; before the fix every later purchase import failed ("no such
+    column: auto") and the buy list sent to the addon was empty. The next
+    start adds the missing columns; no row is changed."""
+    path = tmp_path / "history.db"
+    db = HistoryDB(path)
+    import_buys(db, [buy_row()])                                  # a purchase of 2.13
+    WatchlistStore(path).add_shopping(REGION, HOME, ITEM, "", 40, 100, 80)
+    db.close()
+    conn = dbfiles.connect(path)
+    conn.execute("DROP INDEX addon.ix_my_buys_uid")
+    _rebuild(conn, "my_buys", BUYS_V34, BUYS_V34_SQL.format(extra=""))
+    conn.execute("CREATE UNIQUE INDEX addon.ix_my_buys_key ON my_buys (region, character,"
+                 " bought_at, item_id, quantity, unit_price, source)")
+    _rebuild(conn, "my_shopping", SHOP_V34, SHOP_V34_SQL)
+    conn.commit()
+    assert migrations.version(conn) == 35                         # history.db says done
+    conn.close()
+    db = HistoryDB(path)                                          # the next start
+    assert migrations.version(db.conn) == migrations.latest()
+    have = {r[1] for r in db.conn.execute("PRAGMA table_info(my_buys)")}
+    assert {"buy_uid", "intent_id", "auto", "sent_at", "total"} <= have
+    assert "intent_id" in {r[1] for r in db.conn.execute("PRAGMA table_info(my_shopping)")}
+    assert buys(db) == [(None, NOW - H, None, None, None, 10)]   # the old row, unchanged
+    import_buys(db, [buy_row("ab12:1", at=NOW - 2 * H, auto=False)])
+    assert ("ab12:1", NOW - 2 * H) in [(r[0], r[1]) for r in buys(db)]
+    entries, _held = buylist.plan(db.conn, REGION, HOME, now=NOW)
+    assert [e["itemID"] for e in entries] == [ITEM]               # the buy list is sent
+    db.close()
+    db = HistoryDB(path)                                          # and again: nothing more
+    assert len(buys(db)) == 2
+    db.close()
+
+
 def test_an_entry_keeps_its_intent_when_edited_and_gets_a_new_one_when_added_again(env):
     db, folder, clock = env
     store = WatchlistStore(db.path)
@@ -202,6 +239,28 @@ def test_the_buy_list_shows_what_was_bought_and_before(env):
     store.add_shopping(REGION, HOME, ITEM, "", 40, 100, 80)      # added again: a new intent
     rows = _shopping_rows(db)
     assert (rows[0]["bought"], rows[0]["bought_before"]) == (None, 60)
+
+
+def test_a_named_entry_also_counts_unnamed_list_purchases_after_it(env):
+    """RC1 compat review 1, P2-1: an entry added in the RC1 app (named
+    intent) bought with Price Broker 2.13 (no intent id) or with 2.14 and a
+    Data.lua of before the entry was named (intentId "list") showed Bought =
+    nothing. They count now, once each; a purchase of another named intent
+    and one made before the entry was added do not."""
+    db, _folder, clock = env
+    store = WatchlistStore(db.path)
+    clock[0] = NOW - 10 * H
+    store.add_shopping(REGION, HOME, ITEM, "", 40, 100, 80)
+    named = intent_of(db)[0]
+    import_buys(db, [
+        buy_row(at=NOW - 11 * H, qty=2, source="list"),                  # before: not counted
+        buy_row(at=NOW - 9 * H, qty=4, source="list"),                   # PB 2.13, no id
+        buy_row("i:1", at=NOW - 8 * H, qty=3, auto=False, intentId="list"),  # 2.14, old Data.lua
+        buy_row("i:2", at=NOW - 7 * H, qty=5, auto=False, intentId=named),   # the entry's own
+        buy_row("i:3", at=NOW - 6 * H, qty=7, auto=False, intentId="L1-other"),  # another intent
+    ])
+    rows = _shopping_rows(db)
+    assert (rows[0]["bought"], rows[0]["bought_before"]) == (4 + 3 + 5, 2)
 
 
 def _shopping_rows(db):

@@ -169,6 +169,36 @@ def test_classic_window_is_a_window_host_and_shows_the_switch(classic):
     assert classic.shared.prefs.values[host.PAGE_PREF] == ""
 
 
+def test_settings_simple_view_offers_the_new_layout_too(qapp, tmp_path, monkeypatch):
+    """RC1 UX review 1, P3-1: Settings opens in its Simple view, so "Try the
+    new layout" is there too (the same switch: it asks, then calls the app's
+    switch). The new window's Simple view has no such row (it has its own)."""
+    w = build(tmp_path, MainWindow)
+    try:
+        settings = w.pages["settings"]
+        w.go("settings")
+        settings.set_view(0)
+        w.show()
+        QApplication.processEvents()
+        button = settings.simple.shell_switch
+        assert button is not None and button.text() == "Try the new layout"
+        assert settings.simple.isAncestorOf(button) and button.isVisible()
+        asked, called = [], []
+        w.shared.actions["switch_shell"] = lambda t: called.append(t) or True
+        monkeypatch.setattr(QMessageBox, "question", staticmethod(
+            lambda *a, **k: (asked.append(a[1]), QMessageBox.Yes)[1]))
+        button.click()
+        assert asked == ["Try the new layout"] and called == [host.NEW]
+    finally:
+        dispose(w)
+    (tmp_path / "new").mkdir()
+    n = build(tmp_path / "new", ShellWindow)
+    try:
+        assert n.pages["settings"].simple.shell_switch is None
+    finally:
+        dispose(n)
+
+
 @pytest.mark.parametrize("cls,target", [(MainWindow, host.NEW), (ShellWindow, host.CLASSIC)])
 def test_the_switch_button_asks_then_calls_the_apps_switch(qapp, tmp_path, monkeypatch, cls,
                                                            target):
@@ -1242,3 +1272,25 @@ def test_preview_stays_on_across_the_switch(tmp_path, monkeypatch):
         preview._deactivate_for_tests()
         from auction_forever.gui import preview_ui
         preview_ui._unguard_dialogs_for_tests()
+
+
+def _bar_texts(bar) -> list[str]:
+    return [bar.tabText(i) for i in range(bar.count())]
+
+
+def test_an_ampersand_in_a_tab_label_is_shown_not_taken_as_a_mnemonic(classic, window):
+    """RC1 UX review 1, P3-2: QTabBar reads "&" as a keyboard mnemonic, so
+    "Sync & health" showed as "Sync _health" (or "Sync  health" on Windows).
+    The tab texts double it: Qt shows one "&", and the accessible name, which
+    Qt takes from the text without mnemonics, is the label itself."""
+    classic.go("data/synchealth")
+    assert "Sync && health" in _bar_texts(classic.subnav)
+    assert "Sync & health" not in _bar_texts(classic.subnav)
+    window.go("settings/files")
+    assert "Files && addons" in _bar_texts(window.subnav)
+    window.go("help/formulas")
+    assert "Formulas && methodology" in _bar_texts(window.subnav)
+    for bar in (classic.subnav, window.subnav, window.hostbar):
+        for text in _bar_texts(bar):   # never a single "&" left (a mnemonic)
+            assert "&" not in text.replace("&&", "")
+    assert nav.tab_text("Sync & health") == "Sync && health"

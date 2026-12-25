@@ -410,7 +410,7 @@ class ShellWindow(MainWindow):
         self.dev_action.toggled.connect(self.set_dev_tools)
         menu.addSeparator()
         menu.addAction("Keyboard shortcuts", self.show_shortcuts)
-        menu.addAction("Formulas & methodology", lambda: self.go("help/formulas"))
+        menu.addAction("Formulas && methodology", lambda: self.go("help/formulas"))
         self.more_button.setMenu(menu)
         layout.addWidget(self.more_button)
         self._fill_context()
@@ -447,7 +447,7 @@ class ShellWindow(MainWindow):
         for addon in addonupdate.ADDONS:
             button = SyncButton(addonupdate.TITLES[addon], [
                 ("Check for new versions now", lambda: self.check_addon_versions(True)),
-                ("Open Settings › Files & addons", lambda: self.go("settings/files"))])
+                ("Open Settings › Files && addons", lambda: self.go("settings/files"))])
             button.clicked.connect(lambda a=addon: self._addon_version_clicked(a))
             self.addon_buttons[addon] = button
         self.sync_download = SyncButton("Download API", [
@@ -1212,7 +1212,7 @@ class ShellWindow(MainWindow):
             bar.removeTab(0)
         if len(sub.hosts) > 1:
             for h in sub.hosts:
-                i = bar.addTab(host_label(sub, h))
+                i = bar.addTab(nav.tab_text(host_label(sub, h)))
                 anchor = host_anchor(h)
                 bar.setTabData(i, f"{base}#{anchor}" if anchor else base)
             bar.setCurrentIndex(index)
@@ -1269,7 +1269,7 @@ class ShellWindow(MainWindow):
                 continue
             count = self._badges.get(sid, 0)
             if sid == "data/ingame" and count:
-                self.subnav.setTabText(i, f"{sub.label}  ({count} new)")
+                self.subnav.setTabText(i, nav.tab_text(f"{sub.label}  ({count} new)"))
             else:
                 self.subnav.setTabText(i, self._sub_text(sid, sub.label))
         self._fit_tabs()

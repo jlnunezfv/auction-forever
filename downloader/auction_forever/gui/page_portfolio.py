@@ -612,14 +612,26 @@ class PortfolioPage(Page):
         self.prepared_info.setText("  ·  ".join(counts) + "<br>" + auto + "<br>" + written)
         self._spend = prepared.get("spend") or {}
         self.spend_info.setText(self._spend.get("summary") or "")
-        inc = self._spend.get("incident")
-        self.spend_incident.setEnabled(bool(inc and not inc.get("acknowledged")
-                                            and not inc.get("over")))
-        self.spend_conflicts.setEnabled(bool(self._spend.get("conflicts")))
+        self._spend_buttons()
 
     # -- automatic spending limit (report 45 B2a) -------------------------------
+    # Each of the three buttons writes the state of the region whose rows are
+    # shown: the region is taken before any dialog, checked again after it
+    # (a reload that ends while a box is open restamps the page) and passed
+    # to the store, so a region change never writes one region's spending
+    # state to another (RC1 review, conflicts P2-1; ECO-F9).
+    def _spend_region(self) -> str | None:
+        """The region of the rows shown, or None (refused) when stale."""
+        region = rows_region(self)
+        if _region_refused(self, region):   # None (no rows read yet) is refused too
+            return None
+        return region
+
     def _choose_install(self) -> None:
         from .. import autospend
+        region = self._spend_region()
+        if region is None:
+            return
         before = self._spend.get("install") or ""
         none = "None (no automatic purchase)"
         options = [none] + list(self._spend.get("installs") or [])
@@ -628,49 +640,70 @@ class PortfolioPage(Page):
             self, "Installation for automatic purchases",
             "Automatic purchases are allowed only on this installation (its id is shown in the"
             " game: /pbf buy).", options, current, False)
-        if not ok:
+        if not ok or _region_refused(self, region):
             return
         install = "" if choice == none else choice
         try:
-            self.shared.store.set_auto_install(self.data.region, before, install)
+            self.shared.store.set_auto_install(region, before, install)
         except autospend.NeedsConfirmation as ask:
             if not self._confirm("Allow automatic purchases",
                                  f"Before: {ask.before}\nAfter: {ask.after}\n\nAutomatic"
                                  " purchases will be possible on this installation, within the"
-                                 " spending limit (Settings, Flipping). Allow?"):
+                                 " spending limit (Settings, Flipping). Allow?",
+                                 region):
                 return
-            self.shared.store.set_auto_install(self.data.region, before, install, confirmed=True)
+            self.shared.store.set_auto_install(region, before, install, confirmed=True)
         self.refresh()
 
     def _check_conflicts(self) -> None:
         from .. import autospend
+        region = self._spend_region()
+        if region is None:
+            return
         try:
-            self.shared.store.check_auto_conflicts(self.data.region)
+            self.shared.store.check_auto_conflicts(region)
         except autospend.NeedsConfirmation as ask:
             ids = ", ".join(self._spend.get("conflicts") or [])
             if not self._confirm("Purchase conflicts checked",
                                  f"Purchase ids in conflict: {ids}\n\nBefore: {ask.before}"
                                  f"\nAfter: {ask.after}\n\nConfirm only if you checked these"
-                                 " purchases in the game (bags, mail) and in Purchases."):
+                                 " purchases in the game (bags, mail) and in Purchases.",
+                                 region):
                 return
-            self.shared.store.check_auto_conflicts(self.data.region, confirmed=True)
+            self.shared.store.check_auto_conflicts(region, confirmed=True)
         self.refresh()
 
     def _ack_incident(self) -> None:
         from .. import autospend
+        region = self._spend_region()
+        if region is None:
+            return
         inc = self._spend.get("incident")
         try:
-            self.shared.store.ack_auto_incident(self.data.region, inc)
+            self.shared.store.ack_auto_incident(region, inc)
         except autospend.NeedsConfirmation as ask:
             if not self._confirm(
                     "Gold checked",
                     f"{fmt.format_money(inc.get('amount'))} left {inc.get('char') or 'a character'}"
                     f" without a record ({fmt.time_text(inc.get('at'))}).\n\nBefore: {ask.before}"
                     f"\nAfter: {ask.after}\n\nConfirm only if you checked that this gold was"
-                    " no automatic purchase (mail, bank, a purchase you recorded)."):
+                    " no automatic purchase (mail, bank, a purchase you recorded).",
+                    region):
                 return
-            self.shared.store.ack_auto_incident(self.data.region, inc, confirmed=True)
+            self.shared.store.ack_auto_incident(region, inc, confirmed=True)
         self.refresh()
+
+    def _spend_buttons(self) -> None:
+        """The three spending buttons: off while the rows shown are of another
+        region than the active one; otherwise as the state shown allows."""
+        if not hasattr(self, "spend_install"):
+            return   # still being built
+        usable = not rows_stale(self)
+        inc = self._spend.get("incident")
+        self.spend_install.setEnabled(usable)
+        self.spend_incident.setEnabled(usable and bool(inc and not inc.get("acknowledged")
+                                                       and not inc.get("over")))
+        self.spend_conflicts.setEnabled(usable and bool(self._spend.get("conflicts")))
 
     def _delete_buy(self, row) -> None:
         self.shared.store.remove_buy(row["id"])
@@ -712,15 +745,23 @@ class PortfolioPage(Page):
         b["unlisted"].setText(f"Remove not for sale ({unlisted})" if unlisted
                               else "Remove not for sale")
         b["clear"].setEnabled(usable and bool(rows))
+        self._spend_buttons()
 
     def _check_all(self, on: bool) -> None:
         self.shopping.set_all_checked(on)
 
-    def _confirm(self, title: str, text: str) -> bool:
-        if _region_refused(self):
+    def _confirm(self, title: str, text: str, region: str | None = None) -> bool:
+        """Asks; False when the rows are of another region before the box.
+        region: the region taken before the action's first dialog; with it
+        the answer is also refused when the region changed while the box was
+        open (the caller writes only to that region)."""
+        if _region_refused(self, region):
             return False   # never asked (nor removed) for rows of another region
-        return QMessageBox.question(self, title, text, QMessageBox.Yes | QMessageBox.No,
-                                    QMessageBox.No) == QMessageBox.Yes
+        yes = QMessageBox.question(self, title, text, QMessageBox.Yes | QMessageBox.No,
+                                   QMessageBox.No) == QMessageBox.Yes
+        if yes and region is not None and _region_refused(self, region):
+            return False   # changed while the box was open: nothing is written
+        return yes
 
     def _remove_entries(self, rows: list[dict], region: str | None = None) -> None:
         """Removes `rows` from the buy list of `region`: the region taken

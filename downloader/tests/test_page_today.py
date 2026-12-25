@@ -413,6 +413,31 @@ def test_the_stamped_region_goes_to_the_write_and_the_buttons_go_off(window, mon
     window.shared.set_region("eu")
 
 
+def test_a_reload_while_the_summary_is_open_writes_nothing(window, monkeypatch):
+    """RC1 economic review 1 F-1: Review sell list takes the region before
+    the summary. The region changes to US while it is open and the page's
+    reload of US ends (restamping the page): the plan built from the EU rows
+    is not written to US's sell queue."""
+    page = today(window, monkeypatch)
+    assert page._shown_region == "eu"
+    regions = []
+    real = window.shared.apply_queue
+    monkeypatch.setattr(window.shared, "apply_queue",
+                        lambda plan, region=None: regions.append(region) or real(plan, region))
+
+    def confirm(plan, text):
+        window.shared.set_region("us")
+        page._shown_region = "us"    # what a reload ending in the box does
+        return True
+    monkeypatch.setattr(page, "confirm", confirm)
+    monkeypatch.setattr(page, "refresh", lambda: None)
+    assert page.review_sell_list() == 0
+    assert all(r != "us" for r in regions)
+    assert window.shared.data.sell_queue() == []      # nothing in US
+    window.shared.set_region("eu")
+    assert window.shared.data.sell_queue() == []      # nor in EU
+
+
 def test_the_loader_reads_the_region_it_was_given(window):
     page = window.pages["today"]
     seen = []

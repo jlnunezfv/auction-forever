@@ -120,8 +120,11 @@ def install(state: AddonState, addons_path: str, token: str, backup_dir: Path,
     new = replace(state, installed=version, busy="", error="", installed_at=now,
                   latest=state.latest if newer(version, state.latest) else version)
     extra = f" (and the TSM bridge {bridge})" if bridge else ""
-    return new, (f"{name} {version}{extra} installed. In the game type /reload, or"
-                 " restart WoW.")
+    # the game reads an addon's .toc file list only when it starts: an update
+    # that adds a file (Price Broker 2.14.0 adds Intent.lua) is loaded in full
+    # only after a restart, so the text never says that /reload is enough
+    return new, (f"{name} {version}{extra} installed. Exit and restart WoW to load it"
+                 " (a /reload does not load the files an update adds).")
 
 
 def tile(state: AddonState, addons_path: str, has_token: bool,
@@ -150,8 +153,9 @@ def tile(state: AddonState, addons_path: str, has_token: bool,
         result.clickable = action != NONE
         if action == INSTALL:
             lines.append("Click to download it from GitHub and install it into the AddOns"
-                         " folder (the old version goes to data\\addon-backup). Then type"
-                         " /reload in the game.")
+                         " folder (the old version goes to data\\addon-backup). Then exit"
+                         " and restart WoW (a /reload does not load the files an update"
+                         " adds).")
         elif action == SETTINGS:
             lines.append("Click to open Settings.")
         lines.append("Right-click for more.")

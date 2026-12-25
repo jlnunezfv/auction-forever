@@ -148,7 +148,7 @@ def test_classic_window_shows_the_same_sidebar_and_keys(window):
             window.go(f"{dest}/{key}")
             shown = window.current_page()
             assert shown.key == page and shown.title_label.text() == label
-            assert window.subnav.tabText(window.subnav.currentIndex()).startswith(label)
+            assert window.subnav.tabText(window.subnav.currentIndex()).startswith(nav.tab_text(label))
 
 
 # -- the new tree ------------------------------------------------------------------

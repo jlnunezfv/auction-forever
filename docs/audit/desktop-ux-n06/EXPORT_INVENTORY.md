@@ -175,7 +175,13 @@ B2a intent ids are fixed like the clock (`intent_ids` fixture; otherwise eight
 random hex digits per addition), and the craft-list Clear case answers #185's
 new confirmation (ECO-F3) with Yes on a page stub that shows the one recipe
 left. The difference from v2 is only those fields (checked by diffing the
-goldens).
+goldens), plus one consequence of B2a: the market header lines of the Lua
+goldens carry a new `runId` / `settingsHash` (`028055c1ba4e` -> `754d1340a4af`).
+`kpisnapshot.settings_hash()` hashes `tuning.current()`, and B2a adds two
+analysis parameters (`flip_auto_spend_cap` 0, `flip_auto_spend_window` 1);
+no existing parameter changed value (310 -> 312 keys). The JSON goldens change
+only in `journal_rows` / `journal_error`, `data_lua_sha256`, the Lua constant
+counts and the Lua file names (RC1 economic review 1, F-2).
 
 Outside N-06's scope, noted for completeness: `datamove.py` moves or deletes
 the data folder, `price-broker-export.json` included (a mover, not a writer of

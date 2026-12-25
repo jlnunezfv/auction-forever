@@ -510,10 +510,17 @@ class MarketData(DashboardData):
             " s.max_price, s.units, s.resell, s.note, s.added_at,"
             # report 45 B2a (Q1): units bought for this entry (its intent) as
             # imported, and for the same item in the 30 days before it was added
-            # (shown when an entry is added again)
+            # (shown when an entry is added again). A named entry also counts the
+            # unnamed buy-list purchases made after it was added: Price Broker
+            # 2.13 sends no intent id, and 2.14 sends "list" (or "legacy") while
+            # the game still has a Data.lua of before the entry was named (RC1
+            # compat review 1, P2-1). Display only; a purchase is one row, so it
+            # counts once; one of another named intent is not counted.
             " (SELECT SUM(b.quantity) FROM my_buys b WHERE b.region = s.region"
             "  AND b.market = s.market AND b.item_id = s.item_id AND b.suffix = s.suffix"
-            "  AND b.paper = 0 AND ((s.intent_id IS NOT NULL AND b.intent_id = s.intent_id)"
+            "  AND b.paper = 0 AND ((s.intent_id IS NOT NULL AND (b.intent_id = s.intent_id"
+            "   OR (b.buy_for = 'list' AND (b.intent_id IS NULL OR b.intent_id IN ('list', 'legacy'))"
+            "       AND b.bought_at >= s.added_at)))"
             "  OR (s.intent_id IS NULL AND b.buy_for = 'list' AND b.bought_at >= s.added_at)))"
             " AS bought,"
             " (SELECT SUM(b.quantity) FROM my_buys b WHERE b.region = s.region"

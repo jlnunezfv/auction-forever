@@ -50,6 +50,10 @@ LOG_KEEP_DAYS = 90           # history rows kept (the newest row of each file al
 
 SYNC_LAYOUT = 1              # the Data.lua "sync" field (SyncUI.lua Sync.LAYOUT)
 MIN_PRICE_BROKER = "2.11.0"  # the first Price Broker with the Test Center and the receipt
+# the first Price Broker with purchase ids and per-entry counts (report 45 B2a):
+# an older one still works with this app (nothing is refused), so only a
+# non-blocking notice says that updating it is worth it (RC1 compat review 1, P3-1)
+B2A_PRICE_BROKER = "2.14.0"
 MAX_RUNS_FOR_GAME = 60       # TestCenter.lua TC.MAX_RUNS
 MAX_SESSIONS_FOR_GAME = 12   # newest sessions per install listed in "seen"
 SEVERITIES = ("error", "warning", "info")
@@ -491,6 +495,13 @@ def compatibility(conn: sqlite3.Connection, installed: str | None) -> dict:
         problems.append(("error", f"Price Broker {installed} is installed; the Test Center and"
                          f" its receipt need {MIN_PRICE_BROKER} or newer",
                          "Update Price Broker (sidebar button), then /reload in the game."))
+    elif installed and version_key(installed) and \
+            version_key(installed) < version_key(B2A_PRICE_BROKER):
+        problems.append(("info", f"Price Broker {installed} is installed; {B2A_PRICE_BROKER}"
+                         " adds purchase ids and per-entry counts of the buy list (the"
+                         " Bought column). Everything else works with the version installed",
+                         "Update Price Broker from the sidebar, then exit and restart WoW"
+                         " (a /reload does not load the new files)."))
     if newest and installed and version_key(newest["version"]) and version_key(installed) \
             and version_key(newest["version"]) != version_key(installed):
         problems.append(("warning", f"The newest evidence was written by Price Broker"
@@ -509,7 +520,8 @@ def compatibility(conn: sqlite3.Connection, installed: str | None) -> dict:
             "min_price_broker": MIN_PRICE_BROKER, "installed": installed,
             "seen": seen, "newest_seen": newest, "problems": problems,
             "state": "incompatible" if any(p[0] == "error" for p in problems)
-            else ("check" if problems else ("compatible" if installed or newest else "unknown"))}
+            else ("check" if any(p[0] == "warning" for p in problems)
+                  else ("compatible" if installed or newest else "unknown"))}
 
 
 def scanner_state(conn: sqlite3.Connection, region: str = "") -> list[dict]:
@@ -731,7 +743,9 @@ def report(conn: sqlite3.Connection, files: list[Path] | None = None,
                                  ("testing", "evidence"), "Update the app and Price Broker"
                                  " together.", now))
     for sev, what, action in compat["problems"]:
-        issues.append(_issue("version", sev, what, "versions must match the formats",
+        issues.append(_issue("version_update" if sev == "info" else "version", sev, what,
+                             "an update is worth it; nothing is refused" if sev == "info"
+                             else "versions must match the formats",
                              ("testing", "evidence"), action, now))
     scanner = scanner_state(conn, region)
     for sc in scanner:

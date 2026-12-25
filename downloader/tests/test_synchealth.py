@@ -289,6 +289,25 @@ def test_conflicts_and_versions_are_actionable(tmp_path):
         assert i["severity"] in synchealth.SEVERITIES and i["action"]
 
 
+def test_price_broker_before_2_14_gets_a_notice_that_blocks_nothing(tmp_path):
+    """RC1 compat review 1, P3-1: Price Broker 2.13 works with this app (no
+    "incompatible", addonMin unchanged), but an info notice says 2.14.0 adds
+    purchase ids and per-entry counts and that WoW must be restarted."""
+    db = make_db(tmp_path)
+    c = synchealth.compatibility(db.conn, "2.13.0")
+    assert c["state"] == "compatible"
+    assert [p[0] for p in c["problems"]] == ["info"]
+    assert "2.14.0" in c["problems"][0][1] and "restart WoW" in c["problems"][0][2]
+    rep = synchealth.report(db.conn, installed="2.13.0", now=NOW)
+    notice = [i for i in rep["issues"] if i["id"] == "version_update"]
+    assert [i["severity"] for i in notice] == ["info"]
+    assert not [i for i in rep["issues"] if i["id"] == "version"]
+    for installed in ("2.14.0", "2.14.1", "3.0"):
+        assert synchealth.compatibility(db.conn, installed)["problems"] == []
+    assert synchealth.compatibility(db.conn, "2.10.0")["state"] == "incompatible"
+    assert synchealth.MIN_PRICE_BROKER == "2.11.0"
+
+
 def test_sync_field_lua_parses_and_is_bound_to_the_generation(tmp_path):
     db = make_db(tmp_path)
     _import(db, _raw([rec(1, "run_start"), rec(2)], [_run()]))

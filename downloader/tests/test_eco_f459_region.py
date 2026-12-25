@@ -962,3 +962,86 @@ def test_eu_us_eu_while_the_box_is_open_writes_the_eu_rows_to_eu(env, monkeypatc
     settle(env)
     which = "sellqueue_clear" if action == "sellqueue_clear" else "buylist_clear"
     assert (queue(env), shopping(env)) == expected(which, "eu")
+
+
+# -- RC1 review (conflicts P2-1): B2a's three spending buttons ------------------------------
+SPEND_SHOWN = {"install": "", "installs": ["inst-eu"], "conflicts": ["inst-eu:7"],
+               "incident": {"amount": 10000, "char": "Fakechar", "at": 1767225600}}
+
+SPEND_ACTIONS = {"install": "_choose_install", "conflicts": "_check_conflicts",
+                 "incident": "_ack_incident"}
+
+
+def spend_spy(env, monkeypatch):
+    """The store's three spending writes, faked: each asks for confirmation
+    first (as a change that makes more buying possible does) and records the
+    region it would write when confirmed."""
+    from auction_forever import autospend
+    writes: list[tuple[str, str]] = []
+
+    def fake(kind):
+        def write(region, *args, confirmed=False):
+            if not confirmed:
+                raise autospend.NeedsConfirmation("before", "after")
+            writes.append((kind, region))
+            return True
+        return write
+    store = env.shared.store
+    monkeypatch.setattr(store, "set_auto_install", fake("install"))
+    monkeypatch.setattr(store, "check_auto_conflicts", fake("conflicts"))
+    monkeypatch.setattr(store, "ack_auto_incident", fake("incident"))
+    from PySide6.QtWidgets import QInputDialog
+    monkeypatch.setattr(QInputDialog, "getItem",
+                        staticmethod(lambda *a, **k: ("inst-eu", True)))
+    return writes
+
+
+@pytest.mark.parametrize("reload_done", [False, True])
+@pytest.mark.parametrize("action", sorted(SPEND_ACTIONS))
+def test_spend_buttons_write_nothing_when_the_region_changes_in_the_box(
+        env, monkeypatch, action, reload_done):
+    """Conflicts review 1 P2-1: Portfolio shows eu; the user picks the eu
+    installation (or acknowledges eu's conflicts / incident); while the
+    confirmation box is open the region becomes us. Before the fix the
+    permissive change was written to us, whose state the user never saw."""
+    writes = spend_spy(env, monkeypatch)
+    page = show(env, "portfolio")
+    assert page._shown_region == "eu"
+    page._spend = dict(SPEND_SHOWN)
+    boxes = []
+
+    def question(_parent, title, *_a, **_k):
+        boxes.append(title)
+        set_region(env.shared, "us")
+        if reload_done:
+            settle(env)
+        return QMessageBox.Yes
+    monkeypatch.setattr(QMessageBox, "question", question)
+    getattr(page, SPEND_ACTIONS[action])()
+    assert len(boxes) == 1
+    assert writes == []
+
+
+@pytest.mark.parametrize("action", sorted(SPEND_ACTIONS))
+def test_spend_buttons_write_the_region_shown(env, monkeypatch, action):
+    """No change: the write goes to the region of the rows shown, explicitly."""
+    writes = spend_spy(env, monkeypatch)
+    page = show(env, "portfolio")
+    page._spend = dict(SPEND_SHOWN)
+    getattr(page, SPEND_ACTIONS[action])()
+    assert writes == [(action, "eu")]
+
+
+def test_spend_buttons_go_off_while_the_rows_are_of_another_region(env, monkeypatch):
+    page = show(env, "portfolio")
+    page._spend = dict(SPEND_SHOWN)
+    page._spend_buttons()
+    assert page.spend_install.isEnabled()
+    assert page.spend_conflicts.isEnabled() and page.spend_incident.isEnabled()
+    env.gates.hold("us")             # the reload of us does not end yet
+    set_region(env.shared, "us")
+    QApplication.processEvents()
+    assert not page.spend_install.isEnabled()
+    assert not page.spend_conflicts.isEnabled()
+    assert not page.spend_incident.isEnabled()
+    env.gates.release("us")

@@ -154,6 +154,22 @@ class SimpleView(QWidget):
             theirs.currentIndexChanged.connect(lambda i, m=mine: self._quiet(m.setCurrentIndex, i))
         form.addRow("Theme", self.theme)
         form.addRow("Item names", self.names)
+        self.shell_switch = None
+        window = getattr(page.shared, "window", None)
+        if window is not None and getattr(window, "SHELL", None) == "classic" \
+                and hasattr(window, "switch_layout"):
+            # UX N-10: Settings opens in this view, so the way to the new layout
+            # is here too, not only in Advanced › Window (RC1 UX review 1, P3-1).
+            # The same switch: it asks, runs the quit check and restarts.
+            from PySide6.QtCore import Qt
+
+            from . import host
+            button = QPushButton(host.SWITCH_TEXT[host.NEW], objectName="ShellSwitch")
+            button.setToolTip(host.switch_tip(host.NEW))
+            button.setCursor(Qt.PointingHandCursor)
+            button.clicked.connect(lambda: window.switch_layout(host.NEW))
+            self.shell_switch = button
+            form.addRow("Interface", button)
         return box
 
     # -- the Advanced editors are the source of truth --------------------------

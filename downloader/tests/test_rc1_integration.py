@@ -171,3 +171,34 @@ def test_a_new_installation_opens_the_classic_window(tmp_path):
                                        encoding="utf-8")
     assert host.shell_choice(Prefs(tmp_path / "old.json")) == host.CLASSIC
     assert host.SWITCH_TEXT[host.NEW] == "Try the new layout"
+
+
+def test_methodology_explains_the_rc1_writes_and_the_new_today():
+    """RC1 UX review 1, P2-1 (the rule that Formulas & methodology is updated
+    with every change): the acquisition market of a manual purchase (#182),
+    the shown market and region of every write (#180, #183-#186), the craft
+    list's Clear (#185) and the new Today (#188) are explained; the D-04
+    notice and the B2a limit wording are kept (the limit is never called a
+    guarantee)."""
+    import re
+
+    from auction_forever import methodology
+
+    by_anchor = {a: (t, b) for a, t, b in methodology.sections()}
+    _t, writes = by_anchor["writes"]
+    text = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", writes))
+    for phrase in ("Known", "Suggested", "Asked", "first in, first out cost",
+                   "nothing was written", "before a confirmation box",
+                   "Clearing the craft list", "not a guarantee"):
+        assert phrase in text, phrase
+    _t, today = by_anchor["today"]
+    text = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", today))
+    for phrase in ("Next safe action", "Recover", "Priority actions", "Postponed",
+                   "3 rows", "5 rows", "8 rows", "lower than 500 px", "two lines",
+                   "Try the new layout", "classic window stays the default"):
+        assert phrase in text, phrase
+    page = methodology.html()
+    assert "What the limit does not guarantee" in page             # B2a section kept
+    assert "While the accounting fix is not finished" in page      # D-04 kept
+    assert "Cash flow, 7 d" in page
+    assert not re.search(r"limit (is|as) a guarantee", page)

@@ -145,7 +145,8 @@ def attach(conn: sqlite3.Connection, db_path, readonly: bool = False,
         conn.execute(f"ATTACH DATABASE ? AS {name}", (uri(path, "ro"),))
         return True
     from . import preview
-    preview.check_write(path, "the database")   # N-05 (SQLite writes it, not Python)
+    # N-05 (SQLite writes it, not Python); content: a hard-linked part is refused
+    preview.check_write(path, "the database", content=True)
     conn.execute(f"ATTACH DATABASE ? AS {name}", (str(path),))
     conn.execute(f"PRAGMA {name}.journal_mode=WAL")
     conn.execute(f"PRAGMA {name}.synchronous=NORMAL")

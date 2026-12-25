@@ -198,6 +198,26 @@ finished) and **In game** (the latest in-game scan; orange when it is more than
 6 hours old); click one to open its page. Old data, new or vanished auction houses and settings problems are
 shown at the top. The market totals and best sellers are in Explore, Market.
 
+### The new layout (optional)
+
+The classic window above stays the default. To try the new layout, click
+**Try the new layout** in Settings (the Simple view, or Advanced › Window,
+row "Interface"), or in the tray menu. The app asks first, sends list changes
+still waiting, saves the choice and restarts in the new layout; your lists,
+settings and data stay as they are. **Back to the classic layout** (top bar,
+Settings › Preferences, More, or the tray menu) switches back the same way.
+If the new layout cannot open, the classic window opens instead and the
+choice goes back to classic (the reason is kept in prefs.json).
+
+Its **Today** is an operations centre with the same rows as the classic
+Today, in cards: a header with the sync stage and the **next safe action**
+(on two lines when narrow), **Priority actions** (Recover and /reload first,
+posts postponed while the game does not have the new Data.lua), Risks you can
+act on, **Sell opportunities** (3, 5 or 8 rows by window height; below 500 px
+of height the figures go under it), a Buy summary and Sync status. When Data.lua
+could not be written, Priority actions with **Recover** comes first. See Help ›
+Formulas & methodology, sections 49 and 50.
+
 ### Sell queue
 
 Sell, Sell queue lists the items Price Broker Forever will open first in the

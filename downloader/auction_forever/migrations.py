@@ -556,23 +556,14 @@ def _v35(conn: sqlite3.Connection) -> None:
     intent per item; no id is invented). auto_spend_state and buy_audit come
     with the schema. No row is changed or deleted (row counts checked)."""
     from . import autospend
-    from .dbfiles import schema_of
 
-    for table, cols in (("my_buys", (("buy_uid", "TEXT"), ("intent_id", "TEXT"),
-                                     ("auto", "INTEGER"), ("sent_at", "INTEGER"),
-                                     ("total", "INTEGER"))),
-                        ("my_shopping", (("intent_id", "TEXT"),))):
-        have = _columns(conn, table)
-        if not have:
-            continue
-        before = conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
-        for name, kind in cols:
-            if name not in have:
-                conn.execute(f"ALTER TABLE {schema_of(conn, table)}.{table}"
-                             f" ADD COLUMN {name} {kind}")
+    before = {t: conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0]
+              for t, _cols in autospend.V35_COLUMNS if _columns(conn, t)}
+    autospend.add_columns(conn)   # also run at every start (ensure_schema)
+    for table, count in before.items():
         after = conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
-        if after != before:
-            raise RuntimeError(f"{table} has {after} rows, not {before}: nothing changed")
+        if after != count:
+            raise RuntimeError(f"{table} has {after} rows, not {count}: nothing changed")
     autospend.ensure_schema(conn)
 
 
