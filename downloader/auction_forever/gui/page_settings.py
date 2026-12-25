@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (QAbstractButton, QButtonGroup, QCheckBox, QComboB
 
 from .. import (addon_install, broker_export, datamove, ingame, listexport, listsync,
                tuning)
+from ..addonupdate import RESTART_WOW
 from ..config import FACTIONS, HELP, NESTED_HELP, REGIONS, RULESET_TYPES, WOWHEAD_MIN_SECONDS
 from .page import Page
 from .settings_analysis import DOT, AnalysisTab, matches
@@ -718,8 +719,8 @@ class SettingsPage(Page):
                      if bridge else "")
             self.broker_status.setText(
                 f"Installed Price Broker Forever {version}{extra}, built"
-                f" {build.created_at[:10]} ({build.branch}, {build.commit}). In the game type"
-                " /reload, or restart WoW. " + self.broker_status.text())
+                f" {build.created_at[:10]} ({build.branch}, {build.commit}). {RESTART_WOW} "
+                + self.broker_status.text())
 
         def failed(message):
             self.broker_install.setEnabled(True)
@@ -912,8 +913,8 @@ class SettingsPage(Page):
             self.shared.action("addon_versions")  # the sidebar button
             self.addon_status.setText(
                 f"Installed version {version}, built {build.created_at[:10]} ({build.branch},"
-                f" {build.commit}). In the game type"
-                " /reload, or restart WoW. The previous version is in data\\addon-backup.")
+                f" {build.commit}). {RESTART_WOW} The previous version is in"
+                " data\\addon-backup.")
 
         def failed(message):
             self.install_button.setEnabled(True)

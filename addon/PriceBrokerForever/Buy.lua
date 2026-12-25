@@ -818,6 +818,9 @@ function Buy.Resolve(outcome, expectedId, confirmed)
             -- RC1: and to the counter of 2.13 of your entries (LegacyCount)
             if o.source == "list" and c and c.since == o.since then
                 c.n, c.at = math.max(0, (c.n or 0) - (o.quantity or 0)), time()
+                if ns.Intent.LegacySeen then
+                    ns.Intent.LegacySeen(o.ik, c)
+                end
             end
         else
             if c and c.since == o.since then
@@ -1065,6 +1068,9 @@ local function LegacyCount(e, units)
         local c = Buy.Counter(e)
         if c then
             c.n, c.at = math.max(0, (c.n or 0) + units), time()
+            if ns.Intent and ns.Intent.LegacySeen then  -- D-2: the intent has seen this move
+                ns.Intent.LegacySeen(ns.Intent.Key(e), c)
+            end
         end
     end
 end

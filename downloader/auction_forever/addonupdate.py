@@ -30,6 +30,11 @@ SCANNER = addon_install.ADDON
 BROKER = "PriceBrokerForever"   # broker_export.ADDON (not imported: no DB code here)
 ADDONS = (SCANNER, BROKER)
 TITLES = {SCANNER: "Scanner", BROKER: "Price Broker"}
+# the game reads an addon's .toc file list only when it starts: an update
+# that adds a file (Price Broker 2.14.0 adds Intent.lua) is loaded in full
+# only after a restart, so no text after an install says that /reload is
+# enough (here and in Settings > Files and addons)
+RESTART_WOW = "Exit and restart WoW to load it (a /reload does not load the files an update adds)."
 
 # What a click does (Tile.action).
 INSTALL, SETTINGS, NONE = "install", "settings", ""
@@ -120,11 +125,7 @@ def install(state: AddonState, addons_path: str, token: str, backup_dir: Path,
     new = replace(state, installed=version, busy="", error="", installed_at=now,
                   latest=state.latest if newer(version, state.latest) else version)
     extra = f" (and the TSM bridge {bridge})" if bridge else ""
-    # the game reads an addon's .toc file list only when it starts: an update
-    # that adds a file (Price Broker 2.14.0 adds Intent.lua) is loaded in full
-    # only after a restart, so the text never says that /reload is enough
-    return new, (f"{name} {version}{extra} installed. Exit and restart WoW to load it"
-                 " (a /reload does not load the files an update adds).")
+    return new, f"{name} {version}{extra} installed. {RESTART_WOW}"
 
 
 def tile(state: AddonState, addons_path: str, has_token: bool,

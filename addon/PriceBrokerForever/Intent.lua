@@ -244,6 +244,62 @@ local function Close(ik, rec, now)
     db.intents[ik] = nil
 end
 
+-- Delta review 2, D-2 (back to Price Broker 2.13.0 and forward again): 2.13
+-- counts your entries only in its counter per start time (buyCount, kept up to
+-- date by this version too: Buy's LegacyCount), and this version read that
+-- counter only once (Migrate). An entry's intent remembers how far it has
+-- seen the counter (rec.legacy); units the counter gained without this
+-- version (bought with 2.13) are added once to the intent's base and to
+-- intentUsed. It never lowers anything, and while only this version buys the
+-- counter moves with the intent, so nothing is counted twice.
+local function LegacyCounter(rec, e)
+    local db = DB()
+    local key = ns.Buy and ns.Buy.EntryKey and ns.Buy.EntryKey(e)
+    local c = key and type(db.buyCount) == "table" and db.buyCount[key]
+    local since = type(c) == "table" and tonumber(c.since)
+    if since and rec.added and since == tonumber(rec.added) then
+        return c, since
+    end
+    return nil
+end
+
+-- `baseline`: a new intent replacing another one of the same start time (the
+-- counter's units are the other one's): it starts from what the counter holds.
+local function Reconcile(ik, rec, e, baseline)
+    if not (rec and rec.origin == "list" and e and e.source == "list") then
+        return
+    end
+    local c, since = LegacyCounter(rec, e)
+    if not c then
+        return
+    end
+    local n = tonumber(c.n) or 0
+    local seen = type(rec.legacy) == "table" and tonumber(rec.legacy.since) == since
+                 and tonumber(rec.legacy.n) or nil
+    local more = 0
+    if seen then
+        more = n - seen
+    elseif not baseline then
+        more = n - Intent.Consumed(rec)     -- first look (an older 2.14 build): never more than it holds
+    end
+    if more > 0 then
+        rec.base = (rec.base or 0) + more
+        NoteUsed(ik, more)
+    end
+    rec.legacy = { since = since, n = n }
+end
+
+-- Buy's LegacyCount / Resolve moved the 2.13 counter `c` of entry key `ik`
+-- with this version's own purchase: the intent has seen it.
+function Intent.LegacySeen(ik, c)
+    local intents = ik and type(c) == "table" and Store()
+    local rec = intents and intents[ik]
+    local since = tonumber(c and c.since)
+    if rec and rec.origin == "list" and since and rec.added and since == tonumber(rec.added) then
+        rec.legacy = { since = since, n = tonumber(c.n) or 0 }
+    end
+end
+
 -- The current intent of entry `e` (made when missing); nil for crafting.
 function Intent.For(e, now)
     local ik = Intent.Key(e)
@@ -255,6 +311,8 @@ function Intent.For(e, now)
     local rec = intents[ik]
     if e.source == "list" then                 -- your buy list: the app names the intent
         local id = e.intentId or "list"        -- an older app sends none: one intent per key
+        Reconcile(ik, rec, e)                  -- D-2: what 2.13 bought meanwhile, before anything closes
+        local replaced = rec and rec.added     -- the start time of an intent closed below
         if rec and rec.id ~= id then
             local unnamed = rec.id == "legacy" or rec.id == "list"
             -- an entry of before B2a removed and added again in the app has a
@@ -289,6 +347,7 @@ function Intent.For(e, now)
                 rec.id = id                    -- migrated or unnamed so far: the same
             end                                -- units (changing the source keeps them)
         end
+        local fresh = not rec
         if not rec then
             local closed = DB().intentClosed
             rec = { id = id, origin = "list", opened = now, n = 0,
@@ -300,6 +359,8 @@ function Intent.For(e, now)
         rec.authorised = e.units
         rec.added = e.added or rec.added
         rec.lastSeen = now
+        Reconcile(ik, rec, e, fresh and replaced ~= nil and e.added ~= nil
+                  and tonumber(replaced) == tonumber(e.added))
         return rec
     end
     -- an automatic flip. The app never sends a flip and an entry of yours for
@@ -500,6 +561,7 @@ function Intent.Migrate()
             if source == "list" then
                 rec.origin = "list"
                 rec.added = tonumber(c.since)  -- 2.13 counted your entries from `added`
+                rec.legacy = tonumber(c.since) and { since = tonumber(c.since), n = c.n or 0 } or nil
             end
             db.intents[ik] = rec
         end
@@ -799,6 +861,15 @@ function Intent.Load(now)
     end
     Intent.WindowSeconds(now)
     Intent.Seen(now)
+    -- D-2: at load, the entries of your list take in what 2.13 bought meanwhile
+    -- (visible in intentUsed even before the Buy tab shows them)
+    local intents = Store()
+    for _, e in ipairs(intents and app and app.shopping or {}) do
+        local ik = e.source == "list" and e.units and Intent.Key(e)
+        if ik and intents[ik] and intents[ik].origin == "list" then
+            Reconcile(ik, intents[ik], e)
+        end
+    end
     Intent.SeqFloor()
     Intent.Pressure()
 end

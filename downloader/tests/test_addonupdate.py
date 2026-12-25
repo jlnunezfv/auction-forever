@@ -96,6 +96,60 @@ def test_install_texts_say_to_restart_wow(tmp_path):
     assert "Exit and restart WoW" in line and "type /reload, or" not in line
 
 
+
+class _Text:
+    def __init__(self, text=""):
+        self.value = text
+
+    def text(self):
+        return self.value
+
+    def setText(self, text):  # noqa: N802 (Qt name)
+        self.value = text
+
+    def isChecked(self):  # noqa: N802 (Qt name)
+        return False
+
+    def setEnabled(self, _on):  # noqa: N802 (Qt name)
+        pass
+
+
+def _settings_install(tmp_path, monkeypatch, method, status):
+    """Runs Settings > Files and addons' install button `method` with a fake
+    GitHub and returns the text of its status line."""
+    from types import SimpleNamespace
+
+    from auction_forever.gui import page_settings as ps
+    folder = addons(tmp_path)
+    build = ai.Build(id=3, created_at="2026-12-12T10:00:00Z", branch="main",
+                     commit="abcdef1", download_url="dl")
+    monkeypatch.setattr(ps.addon_install, "latest_build", lambda *a, **k: build)
+    monkeypatch.setattr(ps.addon_install, "download", lambda *a, **k: b"zip")
+    monkeypatch.setattr(ps.addon_install, "install", lambda *a, **k: "2.14.0")
+    monkeypatch.setattr(ps.addon_install, "has_addon", lambda *a, **k: False)
+    page = SimpleNamespace(
+        fields={"wow_addons_path": _Text(str(folder)), "broker_tsm_bridge": _Text()},
+        data=SimpleNamespace(db_path=tmp_path / "data" / "auction.db"),
+        broker_install=_Text(), install_button=_Text(), broker_status=_Text(),
+        addon_status=_Text(), _addons_dir_chosen=lambda: None, _token=lambda: "tok",
+        _show_broker=lambda: None, _call=ps.SettingsPage._call,
+        shared=SimpleNamespace(action=lambda *_: None,
+                               run_task=lambda _t, job, done, _f: done(job(lambda *_: None))))
+    getattr(ps.SettingsPage, method)(page)
+    return getattr(page, status).text()
+
+
+def test_settings_install_texts_say_to_restart_wow(tmp_path, monkeypatch):
+    """Delta review 2: the install buttons of Settings > Files and addons say
+    the same as the sidebar button (addonupdate.install): exit and restart
+    WoW, never that /reload is enough."""
+    for method, status in (("install_broker", "broker_status"), ("install_addon", "addon_status")):
+        line = _settings_install(tmp_path / method, monkeypatch, method, status)
+        assert line.startswith("Installed ") and "2.14.0" in line, line
+        assert "Exit and restart WoW" in line, line
+        assert "a /reload does not load the files an update adds" in line, line
+        assert "/reload, or restart" not in line and "type /reload" not in line, line
+
 def test_not_installed_offers_install(tmp_path):
     folder = addons(tmp_path)
     state = au.check(au.AddonState(au.SCANNER), str(folder), "tok",
