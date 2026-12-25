@@ -9,7 +9,7 @@ from PySide6.QtWidgets import (QComboBox, QHBoxLayout, QLineEdit, QMenu, QMessag
                                QPushButton, QSpinBox, QSplitter, QTabWidget, QToolButton, QVBoxLayout,
                                QWidget)
 
-from .. import crafting, dbfiles, fmt, markets, matrisk, tsm_data
+from .. import crafting, dbfiles, fmt, markets, matrisk, preview, tsm_data
 from .core import saved_text
 from .page import Page
 from .theme import colors
@@ -413,8 +413,10 @@ class CraftingPage(Page):
             self.info.setText(
                 "No recipe yet. Install Price Broker Forever 1.2.0 or newer (Settings), then in"
                 " the game open the window of each profession of your characters: the addon"
-                " records every recipe of it. Log out or type /reload so WoW saves the file;"
-                " the app reads it within 5 minutes. " + status["tsm"])
+                " records every recipe of it. Log out or type /reload so WoW saves the file"
+                # delta review 24-12, P2-2: in preview the app never reads it
+                + (f". {preview.GAME_FILES_OFF} " if preview.active() else
+                   "; the app reads it within 5 minutes. ") + status["tsm"])
         else:
             self.info.setText(
                 f"{status['recipes']:,} recipes of {status['professions']} professions;"
@@ -464,7 +466,7 @@ class CraftingPage(Page):
         if text:
             rows = [r for r in rows if text in (r["name"] or "").lower()
                     or text in (r["item_name"] or "").lower()]
-        self.table.set_rows(rows, keep="recipe_id")
+        self.table.set_rows(rows, keep="recipe_id", context=self.table_context(self.loaded_params()))
         if not self.all_rows:
             self.table.set_empty("No recipe recorded yet (see above).")
         else:
@@ -676,7 +678,7 @@ class CraftingPage(Page):
                     out["profit"] = out["best"] - out["cost"]
                     out["margin"] = out["profit"] / out["cost"] if out["cost"] else None
             rows.append(out)
-        self.plan.set_rows(rows, keep="recipe_id")
+        self.plan.set_rows(rows, keep="recipe_id", context=self.table_context(self.loaded_params()))
         self.plan_mats.set_rows(mats)
         buy = sum(m["cost"] or 0 for m in mats)
         self.plan_info.setText(f"{len(rows)} recipe(s), reagents to buy: {fmt.format_money(buy)}"

@@ -14,7 +14,7 @@ from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QSystemTrayIcon
 
 from .. import (addonjob, background, backup, compact, dbfiles, fmt, freshness,
-                homehouse, listsync, statsjob)
+                homehouse, listsync, preview, statsjob)
 from .. import settings as settings_paths
 from .. import tuning
 from ..background import JobProcess, Runner, WorkGate
@@ -22,6 +22,7 @@ from ..config import save_config
 from ..worker import ProcessDownloader
 from ..prefs import Prefs
 from ..scheduler import Scheduler
+from . import host
 from .core import Shared, UiLogHandler
 from .main_window import MainWindow
 from .theme import apply_theme, is_dark
@@ -50,8 +51,67 @@ def make_icon() -> QIcon:
     return icon
 
 
-def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
-    """The window plus a tray icon. Closing the window keeps the app in the tray."""
+def restart_command(argv: list[str]) -> list[str]:
+    """The arguments to start the app again (Move data..., the switch of
+    interface): the same ones without --classic (it would override the
+    interface chosen, UX plan 25 §1.3); in preview with --preview <folder>
+    kept (the child also inherits AUCTION_FOREVER_PREVIEW)."""
+    args = preview.restart_args(host.drop_classic_flag(argv))
+    if getattr(sys, "frozen", False):
+        return args
+    return ["-m", "auction_forever", *args]
+
+
+def make_window(shared: Shared, prefs, force_classic: bool = False):
+    """The window of the interface chosen (preference ui_shell, UX N-10):
+    (window, why the new one failed to start, "" when it did not). If the new
+    window raises while it is built, the classic window opens instead, the
+    reason is logged and kept in prefs.json, and the choice goes back to
+    classic (the window says so once)."""
+    if host.shell_choice(prefs, force_classic) != host.NEW:
+        return MainWindow(shared), ""
+    try:
+        from .shell import ShellWindow
+        window = ShellWindow(shared)
+    except Exception as exc:   # emergency rollback (plan 25 §5)
+        log.exception("The new layout failed to start; opening the classic window")
+        broken = shared.window
+        shared.window = None
+        if broken is not None:
+            import shiboken6
+            try:
+                drop_page_loads(broken)
+                broken.hide()
+                shiboken6.delete(broken)   # its timers and connections go with it
+            except RuntimeError:
+                pass
+        reason = f"{type(exc).__name__}: {exc}"[:300]
+        prefs[host.FALLBACK_PREF] = reason
+        prefs[host.PREF] = host.CLASSIC
+        return MainWindow(shared), reason
+    if prefs[host.FALLBACK_PREF]:   # it starts now: the old reason is stale
+        prefs[host.FALLBACK_PREF] = ""
+    return window, ""
+
+
+def drop_page_loads(window) -> None:
+    """The page loads a window started still run in the pool: make their
+    results be dropped (Page.load_async keeps only the newest token of each
+    channel), so none of them touches the window once it is deleted."""
+    from .page import Page
+
+    pages = {id(p): p for p in window.findChildren(Page)}
+    pages.update({id(p): p for p in getattr(window, "pages", {}).values()})
+    for page in pages.values():
+        tokens = page.__dict__.get("_load_tokens")
+        for channel in list(tokens or ()):
+            tokens[channel] += 1
+
+
+def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path,
+            classic: bool = False) -> int:
+    """The window plus a tray icon. Closing the window keeps the app in the tray.
+    classic: --classic, the classic window whatever the preference (UX N-10)."""
     app = QApplication.instance() or QApplication(sys.argv)
     app.setApplicationName("Auction Forever")
     app.setQuitOnLastWindowClosed(False)
@@ -93,7 +153,7 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
     shared = Shared(db_path, prefs, region=cfg.region, settings_rev=settings_rev)
     logging.getLogger("auction_forever").addHandler(UiLogHandler(shared))  # the Log page
     shared.wowhead_seconds = cfg.wowhead_seconds
-    window: MainWindow | None = None
+    window: MainWindow | None = None   # or the new ShellWindow (a MainWindow, UX N-10)
     tray = QSystemTrayIcon(icon) if tray_ok else None
 
     def status(text: str) -> None:
@@ -150,11 +210,34 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
             state["problems"] = new_problems
             status("Settings problem: " + " ".join(new_problems))
             return
+        outside = preview_path_problem(new_cfg)
+        if outside:   # N-05: a folder edited in config.json while the app runs
+            status(f"Settings not reloaded: {outside}")
+            return
         apply_config(new_cfg)
         status("Settings reloaded.")
 
+    def preview_path_problem(new_cfg) -> str:
+        """In preview (N-05): a folder setting that changed or leads outside
+        the copy ("" = none; always "" when preview is off)."""
+        if not preview.active():
+            return ""
+        changed = [k for k in preview.CONFIG_PATH_KEYS
+                   if k not in preview.GAME_PATH_KEYS
+                   and getattr(new_cfg, k, "") != getattr(state["cfg"], k, "")]
+        problems = preview.config_problems(new_cfg, base)
+        if changed:
+            problems.insert(0, f"{', '.join(changed)}: folders cannot be changed.")
+        return f"{preview.DISABLED}: " + " ".join(problems) if problems else ""
+
     def save_settings(new_cfg) -> str:
         from .. import archive
+
+        if preview.active():
+            new_cfg = preview.sanitize_config(new_cfg)   # the game folders stay empty
+            problem = preview_path_problem(new_cfg)
+            if problem:
+                return problem
 
         # a new archive folder is checked (an old one is refused when archiving)
         problem = new_cfg.archive_dir != state["cfg"].archive_dir and \
@@ -523,6 +606,10 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
         return state["cfg"].wow_addons_path, state["cfg"].wow_savedvariables_path
 
     def check_ingame(manual: bool = False, after_download: bool = False) -> None:
+        if preview.active():   # N-05: the game folders are never read or changed
+            if manual:
+                status(preview.disabled_text("Import in-game"))
+            return
         folder, saved = addon_folders()
         if not (folder or saved):
             if manual:
@@ -557,6 +644,8 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
         shared.post(lambda: window is not None and window.ingame_busy_changed())
 
     def addon_work(cancel):
+        if preview.active():
+            return None
         folder, saved = addon_folders()
         if not (folder or saved):
             return None
@@ -632,6 +721,8 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
 
     def backup_work(cancel):
         force, backup_state["force"] = backup_state["force"], False
+        if preview.active():   # N-05: no backups in preview
+            return None
         if not force and not backup.due(backup_dir()):
             return None
         backup_state["report"] = shared.thread_task("Backup", "starting")
@@ -766,11 +857,18 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
     def restart():
         from PySide6.QtCore import QProcess
 
-        if getattr(sys, "frozen", False):
-            QProcess.startDetached(sys.executable, sys.argv[1:])
-        else:
-            QProcess.startDetached(sys.executable, ["-m", "auction_forever", *sys.argv[1:]])
+        QProcess.startDetached(sys.executable, restart_command(sys.argv[1:]))
         quit_app()
+
+    def switch_restart():
+        """The layout switch (UX N-10): the quit check already ran
+        (host.switch_shell); the background jobs end BEFORE the new process
+        starts, so downloads and imports never run twice at once."""
+        from PySide6.QtCore import QProcess
+
+        shut_down()
+        QProcess.startDetached(sys.executable, restart_command(sys.argv[1:]))
+        app.quit()
 
     def stop_background() -> None:
         """End the download, the statistics and the addon import (their
@@ -785,6 +883,10 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
         # report 45 C1: changes still being saved or not sent yet: flush or ask
         if not shared.quit_check(window):
             return
+        shut_down()
+        app.quit()
+
+    def shut_down():
         stop_background()
         if shared.crawler is not None:
             shared.crawler.stop()
@@ -792,7 +894,6 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
             prefs["window"] = bytes(window.saveGeometry().toBase64()).decode()
         if tray is not None:
             tray.hide()
-        app.quit()
 
     def show_window():
         window.showNormal()
@@ -847,8 +948,17 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
         "ingame_folder": open_ingame_folder,
         "backup_now": backup_now,
         "backup_status": lambda: backup.status_text(backup_dir()),
+        # UX N-10: Try the new layout / Back to the classic layout
+        "switch_shell": lambda target: host.switch_shell(shared, prefs, target,
+                                                         switch_restart),
     })
-    window = MainWindow(shared)
+    if preview.active():   # N-05: the actions that are off only say so
+        from . import preview_ui
+        preview_ui.wrap_actions(shared.actions, status)
+        preview_ui.guard_dialogs()
+    window, fallback = make_window(shared, prefs, classic)
+    if preview.active():
+        preview_ui.apply(window)
 
     def after_download(text: str) -> None:
         status(text)
@@ -884,9 +994,19 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
     if tray is not None:
         menu = QMenu()
         menu.addAction("Open window", show_window)
-        menu.addAction("Download now", scheduler.run_now)
-        menu.addAction("Check in-game scans now", lambda: check_ingame(True))
+        for text, fn in (("Download now", scheduler.run_now),
+                         ("Check in-game scans now", lambda: check_ingame(True))):
+            act = menu.addAction(text, fn)
+            if preview.active():
+                act.setEnabled(False)
+                act.setText(f"{text} ({preview.DISABLED})")
         menu.addAction("Open data folder", open_data_folder)
+        # The switch (plan 25 §5): the classic window has it here and in
+        # Settings › Window, the new one in its top bar too.
+        other = host.CLASSIC if window.SHELL == host.NEW else host.NEW
+        menu.addAction("Open classic interface" if other == host.CLASSIC
+                       else host.SWITCH_TEXT[host.NEW],
+                       lambda: (show_window(), window.switch_layout(other)))
         menu.addSeparator()
         menu.addAction("Quit", quit_app)
         tray.setContextMenu(menu)
@@ -975,9 +1095,18 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
     QTimer.singleShot(5000, lambda: shared.store.note_auto_spend(state["cfg"].region))
     QTimer.singleShot(60_000, runners["backup"].request)  # one is due? (then every hour)
     window.show()
+    if fallback:   # said once: the choice went back to classic
+        shared.add_log(f"{time.strftime('%H:%M:%S')}  The new layout failed to start: {fallback}")
+        box = QMessageBox(QMessageBox.Warning, "Auction Forever",
+                          host.FALLBACK_TEXT.format(reason=fallback), QMessageBox.Ok, window)
+        box.setAttribute(Qt.WA_DeleteOnClose)
+        box.open()
     if state["problems"]:
         status("Settings problem: " + " ".join(state["problems"]))
         window.go("settings")
+    elif preview.active():
+        status(f"{preview.BAND_TEXT}: downloads, in-game import, exports to the addon and"
+               f" backups are off. Copy: {preview.root()}")
     else:
         status("Starting the downloads...")
         scheduler.start()

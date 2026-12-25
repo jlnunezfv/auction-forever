@@ -9,10 +9,11 @@ import time
 from PySide6.QtCore import QByteArray, QStringListModel, Qt, QTimer
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (QComboBox, QProgressBar, QCompleter, QFrame, QHBoxLayout, QLabel, QLineEdit,
-                               QListWidget, QListWidgetItem, QMainWindow, QMessageBox, QTabBar,
-                               QStackedWidget, QVBoxLayout, QWidget)
+                               QListWidget, QListWidgetItem, QMainWindow, QMessageBox, QPushButton,
+                               QTabBar, QStackedWidget, QVBoxLayout, QWidget)
 
 from .. import __version__, fmt, markets
+from . import d04, nav
 from .core import Shared
 from .page_auctions import AuctionsPage
 from .page_checks import ChecksPage
@@ -40,39 +41,9 @@ from .syncbuttons import SyncButton
 # looking after the app. Each destination has sub pages, shown as tabs above
 # the page: (sub key, label, page key, inner tabs of that page shown there).
 # A page split between destinations (Portfolio, Opportunities) shows only its
-# own inner tabs in each. Ctrl+1 ... Ctrl+8 open the destinations.
-DESTINATIONS = (
-    ("today", "\u2302   Today", (("today", "Today", "home", ()),)),
-    ("sell", "$   Sell", (
-        ("auctions", "My auctions", "myauctions", ()),
-        ("bags", "In your bags", "portfolio", ("Holdings",)),
-        ("queue", "Sell queue", "sellqueue", ()))),
-    ("buy", "+   Buy", (
-        ("flips", "Flips", "opportunities", ("Flips", "Vendor", "Between auction houses")),
-        ("list", "Buy list", "portfolio", ("Buy list", "Purchases")),
-        ("crafting", "Crafting", "crafting", ()),
-        ("shuffle", "Crafting Shuffle", "shuffle", ()),
-        ("watchlist", "Watchlist", "watchlist", ()))),
-    ("results", "\u25ce   Results", (
-        ("profit", "Profit", "portfolio", ("Profit by item", "Profit by day", "Paper trades")),
-        ("gold", "Gold", "gold", ()),
-        ("myflips", "My flips", "opportunities", ("My flips",)),
-        ("accuracy", "App accuracy", "checks", ()))),
-    ("explore", "\u25a6   Explore", (
-        ("market", "Market", "market", ()),
-        ("browser", "Auction browser", "auctions", ()))),
-)
-FOOTER = (
-    ("data", "\u2261   Data & health", (
-        ("downloads", "Downloads", "downloads", ()),
-        ("validation", "Validation Center", "validation", ()),
-        ("synchealth", "Sync & health", "synchealth", ()),
-        ("ingame", "In-game scans", "ingame", ()),
-        ("log", "Log", "log", ()),
-        ("database", "Database", "tools", ()))),
-    ("settings", "\u2699   Settings", (("settings", "Settings", "settings", ()),)),
-    ("help", "?   Help", (("methodology", "Formulas & methodology", "methodology", ()),)),
-)
+# own inner tabs in each. Ctrl+1 ... Ctrl+8 open the destinations. The tree
+# comes from the single table of routes (nav.py, the classic tree).
+DESTINATIONS, FOOTER = nav.classic_tuples()
 ALL_DESTINATIONS = DESTINATIONS + FOOTER
 DEST_TEXT = {d: text for d, text, _subs in ALL_DESTINATIONS}
 # Every sub page: "dest/sub" -> (dest, sub, label, page key, inner tabs)
@@ -95,6 +66,8 @@ def resolve(key: str) -> str | None:
 
 
 class MainWindow(QMainWindow):
+    SHELL = "classic"   # host.CLASSIC: which interface this window is (UX N-10)
+
     def __init__(self, shared: Shared):
         super().__init__()
         self.shared = shared
@@ -109,43 +82,19 @@ class MainWindow(QMainWindow):
         self._last_run_at: float | None = None  # end of the last download (sync button)
         self._ingame_status: dict = {}
         self._download_asked = 0.0  # Download API clicked: "starting" until it runs
-
-        central = QWidget()
-        root = QHBoxLayout(central)
-        root.setContentsMargins(0, 0, 0, 0)
-        root.setSpacing(0)
-        root.addWidget(self._sidebar())
-        right = QVBoxLayout()
-        right.setContentsMargins(0, 0, 0, 0)
-        right.setSpacing(0)
-        right.addWidget(self._context_bar())
+        self.my_attention = 0       # auctions that need attention (set by My auctions)
         self._badges: dict[str, int] = {}
         self._subnav_dest = None
         self.current_sub = None
         self.last_sub: dict[str, str] = {}
-        self.subnav_holder = QFrame(objectName="SubNavBar")
-        sub_layout = QHBoxLayout(self.subnav_holder)
-        sub_layout.setContentsMargins(16, 4, 16, 0)
-        self.subnav = self._subnav()
-        sub_layout.addWidget(self.subnav)
-        sub_layout.addStretch(1)
-        right.addWidget(self.subnav_holder)
-        self.stack = QStackedWidget()
-        right.addWidget(self.stack, 1)
-        root.addLayout(right, 1)
-        self.setCentralWidget(central)
+        self.setCentralWidget(self._build_central())
 
-        for cls in (HomePage, MarketPage, OpportunitiesPage, WatchlistPage, CraftingPage, ShufflePage,
-                    MyAuctionsPage, SellQueuePage,
-                    PortfolioPage, GoldPage,
-                    AuctionsPage,
-                    InGamePage, DownloadsPage, ChecksPage, ToolsPage, SettingsPage, LogPage, MethodologyPage,
-                    ValidationPage, SyncHealthPage,
-                    ItemPage):
+        for cls in self._page_classes():
             page = cls(shared)
             self.pages[cls.key] = page
             self.stack.addWidget(page)
         self.dirty = set(self.pages)
+        self._apply_d04()
 
         self._status_bar()
         self._shortcuts()
@@ -158,8 +107,7 @@ class MainWindow(QMainWindow):
         geometry = shared.prefs["window"]
         if geometry:
             self.restoreGeometry(QByteArray.fromBase64(geometry.encode()))
-        start = resolve(shared.prefs["page"] or "") if shared.prefs["page"] != "item" else None
-        self.go(start or "today")
+        self.go(self._start_page())
         self.tick = QTimer(self, interval=30_000)
         self.tick.timeout.connect(self.refresh_status)
         self.tick.start()
@@ -178,10 +126,83 @@ class MainWindow(QMainWindow):
         shared.actions["addon_check"] = self.check_addon_versions
         self.refresh_addon_versions()
         QTimer.singleShot(int(addonupdate.START_DELAY_SECONDS * 1000), self.check_addon_versions)
-        # First start (no Battle.net API keys yet): First-time setup.
-        QTimer.singleShot(0, self.pages["settings"].first_run_check)
+        # First start (no Battle.net API keys yet): First-time setup. Then
         # PR B1: the automatic buy list is turned off once, with a notice.
-        QTimer.singleShot(0, self.auto_buy_list_notice)
+        QTimer.singleShot(0, self._startup_checks)
+
+    def _page_classes(self) -> tuple:
+        """The pages of the window (ShellWindow adds the pages only it shows)."""
+        return (HomePage, MarketPage, OpportunitiesPage, WatchlistPage, CraftingPage, ShufflePage,
+                MyAuctionsPage, SellQueuePage,
+                PortfolioPage, GoldPage,
+                AuctionsPage,
+                InGamePage, DownloadsPage, ChecksPage, ToolsPage, SettingsPage, LogPage,
+                MethodologyPage,
+                ValidationPage, SyncHealthPage,
+                ItemPage)
+
+    def _build_central(self) -> QWidget:
+        """The sidebar, the context bar, the sub pages and the page area (the
+        new interface builds its own: shell.py)."""
+        central = QWidget()
+        root = QHBoxLayout(central)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
+        root.addWidget(self._sidebar())
+        right = QVBoxLayout()
+        right.setContentsMargins(0, 0, 0, 0)
+        right.setSpacing(0)
+        right.addWidget(self._context_bar())
+        self.subnav_holder = QFrame(objectName="SubNavBar")
+        sub_layout = QHBoxLayout(self.subnav_holder)
+        sub_layout.setContentsMargins(16, 4, 16, 0)
+        self.subnav = self._subnav()
+        sub_layout.addWidget(self.subnav)
+        sub_layout.addStretch(1)
+        right.addWidget(self.subnav_holder)
+        # PO decision D-04: the band of the screens whose costs are provisional.
+        self.band_holder = QWidget()
+        band_layout = QVBoxLayout(self.band_holder)
+        band_layout.setContentsMargins(16, 8, 16, 0)
+        self.band = d04.make_band()
+        band_layout.addWidget(self.band)
+        self.band_holder.hide()
+        right.addWidget(self.band_holder)
+        self.stack = QStackedWidget()
+        right.addWidget(self.stack, 1)
+        root.addLayout(right, 1)
+        return central
+
+    def _apply_d04(self) -> None:
+        """PO decision D-04, in both windows (d04.py): no card of net realised
+        profit or of capital at cost until the accounting fix (ECO-01); the
+        cash flow says what it is."""
+        d04.apply(self.pages)
+
+    def _show_band(self, text: str) -> None:
+        """The D-04 band with `text`, or hidden when it is ""."""
+        if text:
+            self.band.text.setText(text)
+            self.band.setAccessibleDescription(text)
+        self.band.setVisible(bool(text))
+        self.band_holder.setVisible(bool(text))
+
+    def _start_page(self) -> str:
+        """The page shown first: the one of the last session (not the item sheet)."""
+        prefs = self.shared.prefs
+        start = resolve(prefs["page"] or "") if prefs["page"] != "item" else None
+        return start or "today"
+
+    def _startup_checks(self) -> None:
+        """First-time setup (first start) and the B1 notice, once the window
+        runs. Nothing for a window that failed to start and was replaced
+        (UX N-10: the new interface falls back to this window)."""
+        if self.shared.window is not self:
+            return
+        try:
+            self.pages["settings"].first_run_check()
+        finally:   # as when these were two timers: the notice runs even if setup failed
+            self.auto_buy_list_notice()
 
     def auto_buy_list_notice(self) -> bool:
         """PR B1 (report 45 decisions 2 and 13), once per installation: the
@@ -361,6 +382,45 @@ class MainWindow(QMainWindow):
         self._fill_context()
         return bar
 
+    def _switch_button(self, target: str) -> QPushButton:
+        """"Try the new layout" / "Back to the classic layout" (UX N-10): in the
+        classic window it is in Settings › Window (row "Interface") and the
+        tray menu, in the new one in its top bar."""
+        from . import host
+        button = QPushButton(host.SWITCH_TEXT[target], objectName="ShellSwitch")
+        button.setToolTip(host.switch_tip(target))
+        button.setCursor(Qt.PointingHandCursor)
+        button.clicked.connect(lambda: self.switch_layout(target))
+        self.shell_switch = button
+        return button
+
+    def unsaved_settings(self) -> bool:
+        """Settings has edits not saved yet (Save settings): a restart loses them."""
+        guard = getattr(self.pages.get("settings"), "draft_guard", None)
+        return bool(guard is not None and guard.drafts)
+
+    def switch_layout(self, target: str, ask: bool = True) -> bool:
+        """Open the other interface: asks (and warns when Settings has edits
+        not saved: the restart loses them), then the app's switch
+        (host.switch_shell: the normal quit check, the choice saved, a
+        restart). False when nothing happened."""
+        from . import host
+        switch = self.shared.actions.get("switch_shell")
+        if switch is None:
+            self.set_status("The layout can only be switched in the running app.")
+            return False
+        if ask and self.unsaved_settings():
+            if QMessageBox.warning(
+                    self, host.SWITCH_TEXT[target], host.UNSAVED_SETTINGS_TEXT,
+                    QMessageBox.Yes | QMessageBox.Cancel,
+                    QMessageBox.Cancel) != QMessageBox.Yes:
+                return False
+        elif ask and QMessageBox.question(
+                self, host.SWITCH_TEXT[target], host.switch_tip(target) + "\n\nRestart now?",
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.Yes) != QMessageBox.Yes:
+            return False
+        return bool(switch(target))
+
     def _status_bar(self) -> None:
         bar = self.statusBar()
         self.task_bar = QProgressBar()
@@ -501,6 +561,7 @@ class MainWindow(QMainWindow):
             self.shared.prefs.values["page"] = sid  # saved with the next preference
         else:
             self.subnav_holder.hide()
+        self._show_band(d04.classic_band(sid))
         self._show_page(page)
         self.nav.blockSignals(True)
         row = self.nav_row(sid) if sid else -1

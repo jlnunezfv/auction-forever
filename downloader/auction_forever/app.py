@@ -55,11 +55,12 @@ def load_valid_config(cfg_file: Path):
     return cfg, problems
 
 
-def run_window(base: Path, cfg_file: Path) -> int:
-    """The window plus a tray icon (PySide6). Closing the window keeps the app in the tray."""
+def run_window(base: Path, cfg_file: Path, classic: bool = False) -> int:
+    """The window plus a tray icon (PySide6). Closing the window keeps the app in the tray.
+    classic: --classic, the classic window whatever interface was chosen."""
     from .gui.app import run_gui
 
-    return run_gui(base, cfg_file, load_valid_config, open_path)
+    return run_gui(base, cfg_file, load_valid_config, open_path, classic=classic)
 
 
 def run_console(base: Path, cfg_file: Path, once: bool) -> int:
@@ -127,19 +128,79 @@ def run_console(base: Path, cfg_file: Path, once: bool) -> int:
     return 0
 
 
+PREVIEW_REFUSED = 4   # exit code: preview did not start (preview.py)
+
+
+def refuse_preview(text: str) -> int:
+    """Says why preview does not start (a message box: the windowed .exe has
+    no console) and returns the exit code. Nothing is written."""
+    if sys.stderr is not None:
+        print(text, file=sys.stderr)
+    if os.environ.get("QT_QPA_PLATFORM") != "offscreen":
+        try:
+            from PySide6.QtWidgets import QApplication, QMessageBox
+            app = QApplication.instance() or QApplication(sys.argv)
+            QMessageBox.critical(None, "Auction Forever: preview", text)
+            del app
+        except Exception:   # noqa: BLE001 - no window possible: the text was printed
+            pass
+    return PREVIEW_REFUSED
+
+
+def start_preview(args) -> int:
+    """--preview FOLDER (or a parent's AUCTION_FOREVER_PREVIEW): turns the
+    safe test mode on before anything is written, and refuses to start
+    (PREVIEW_REFUSED) when the folder or a setting could lead outside it.
+    0 = go on (in preview or not)."""
+    from . import preview, settings
+
+    try:
+        folder = preview.requested(args.preview)
+        if not folder:
+            return 0
+        if args.config:   # read from where it was given, not from the copy (chdir)
+            args.config = Path(os.path.abspath(args.config))
+        problem = preview.installation_problem(folder, app_dir())   # before preview is on
+        if problem:
+            return refuse_preview(f"Auction Forever did not start in preview: {problem}")
+        root = preview.activate(folder, clean_tmp=True)
+    except (preview.PreviewError, OSError) as exc:
+        return refuse_preview(f"Auction Forever did not start in preview: {exc}")
+    if args.once or args.no_tray:
+        return refuse_preview("Preview runs only with the window (no --once or --no-tray):"
+                              " the console mode downloads.")
+    cfg_file = args.config or config_path(root)
+    problems = preview.settings_problems(root, cfg_file, settings.prefs_path(root))
+    if problems:
+        return refuse_preview(preview.refusal_text(problems))
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Auction Forever downloader " + __version__)
     parser.add_argument("--once", action="store_true", help="download once and exit")
     parser.add_argument("--no-tray", action="store_true", help="run in the console, no tray icon")
     parser.add_argument("--config", type=Path, help="path to config.json")
+    parser.add_argument("--preview", metavar="FOLDER",
+                        help="safe test mode on a COPY of the app folder: nothing is written"
+                             " outside FOLDER (no import, export, download, backup or addon"
+                             " install)")
+    parser.add_argument("--classic", action="store_true",
+                        help="open the classic window, whatever layout was chosen (a restart"
+                             " of the app drops this option)")
     args = parser.parse_args(argv)
 
+    refused = start_preview(args)
+    if refused:
+        return refused
     base = app_dir()
     cfg_file = args.config or config_path(base)
     setup_logging(base)
     log.info("Auction Forever downloader %s, settings: %s", __version__, cfg_file)
     if args.once or args.no_tray:
         return run_console(base, cfg_file, args.once)
+    if args.classic:
+        return run_window(base, cfg_file, classic=True)
     return run_window(base, cfg_file)
 
 

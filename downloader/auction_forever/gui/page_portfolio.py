@@ -9,7 +9,7 @@ from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QFormLayout
                                QInputDialog, QMessageBox, QPushButton, QSpinBox, QTabWidget, QVBoxLayout,
                                QWidget)
 
-from .. import buylist, fmt, markets
+from .. import buylist, fmt, markets, preview
 from .core import region_view, rows_region, rows_stale, saved_text, stale_region
 from .page import Page
 from .theme import colors
@@ -49,6 +49,25 @@ def market_choices(data, hint: str | None = None) -> list[str]:
     if not found:
         found = [markets.key(t, f) for t in markets.SERVER_TYPES for f in markets.FACTIONS]
     return sorted(found, key=markets.order)
+
+
+SHOP_TEXT = ("Sent to the Buy tab of Price Broker Forever with the next export."
+             " Add items from Buy, Flips (right-click a row). An entry stays"
+             " here until you remove it, also when its cheap listing is gone:"
+             " tick entries and click Remove selected, or remove the ones not"
+             " for sale. The game shows the change after the next export and"
+             " /reload.")
+SHOP_TEXT_PREVIEW = (f"Saved in the app. {preview.NOTHING_SENT} (game sync is disabled), so"
+                     " the Buy tab of Price Broker Forever does not change. Add items from"
+                     " Buy, Flips (right-click a row). An entry stays here until you remove"
+                     " it, also when its cheap listing is gone: tick entries and click Remove"
+                     " selected, or remove the ones not for sale.")
+
+
+def shop_text() -> str:
+    """The Shopping list's note: what really happens to the list (delta review
+    24-12, P2-2: in preview nothing is sent with an export)."""
+    return SHOP_TEXT_PREVIEW if preview.active() else SHOP_TEXT
 
 
 class TradeDialog(QDialog):
@@ -372,12 +391,7 @@ class PortfolioPage(Page):
         shop = QWidget()
         lay = QVBoxLayout(shop)
         lay.setContentsMargins(0, 6, 0, 0)
-        lay.addWidget(label("Sent to the Buy tab of Price Broker Forever with the next export."
-                            " Add items from Buy, Flips (right-click a row). An entry stays"
-                            " here until you remove it, also when its cheap listing is gone:"
-                            " tick entries and click Remove selected, or remove the ones not"
-                            " for sale. The game shows the change after the next export and"
-                            " /reload.", muted=True, wrap=True))
+        lay.addWidget(label(shop_text(), muted=True, wrap=True))
         bar = QHBoxLayout()
         self.shop_buttons = {}
         for key, text, tip, fn in (
@@ -549,17 +563,21 @@ class PortfolioPage(Page):
         closed = [p for p in pf.paper if p["status"] != "open"]
         self.cards["paper"].set(money(s.get("paper_result")) if closed else "–",
                                 f"{len(closed)} closed, {s.get('paper_open', 0)} open")
-        self.holdings.set_rows(pf.holdings)
-        self.items.set_rows(pf.items)
-        self.days.set_rows(pf.days)
-        self.paper.set_rows(pf.paper)
+        # what the rows mean: the market, period and character read (UX-015)
+        context = self.table_context(self.loaded_params())
+        self.holdings.set_rows(pf.holdings, context=context)
+        self.items.set_rows(pf.items, context=context)
+        self.days.set_rows(pf.days, context=context)
+        self.paper.set_rows(pf.paper, context=context)
         for r in shopping:
             r["checked"] = False
             r["for_sale_text"] = FOR_SALE_TEXT[r.get("for_sale") or "no"]
-        self.shopping.set_rows(shopping)
+        # the buy list and the purchases are of every market (each row has its own)
+        self.shopping.set_rows(shopping, context=self.table_context(every_market=True))
         self._shopping_buttons()
         self._show_prepared(prepared)
-        self.buys.set_rows([b for b in buys if not b["paper"]])
+        self.buys.set_rows([b for b in buys if not b["paper"]],
+                           context=self.table_context(every_market=True))
         who = self.character.currentData()
         self.count.setText(f"{len(pf.holdings):,} items held" + (f" by {who}" if who else "")
                            + f"  ·  {len(shopping)} on the buy list")
@@ -578,7 +596,8 @@ class PortfolioPage(Page):
                              "name": (f"{r.get('name') or 'Item ' + str(r['itemID'])}"
                                       + (f" {r['suffix']}" if r.get("suffix") else "")),
                              "reason": r.get("reason") or ""})
-        self.prepared.set_rows(rows)
+        self.prepared.set_rows(rows, context=self.table_context(
+            self.prefs["home_market"] or "", every_market=True))
         auto = ("Automatic flips: locked (product owner decision, report 45): none is sent,"
                 " whatever the setting says; candidates are listed as held back"
                 if prepared.get("locked") else

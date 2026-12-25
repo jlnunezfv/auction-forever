@@ -44,6 +44,20 @@ DEFAULTS = {
     "column_widths": {},        # table key -> {column key: width}
     "column_order": {},         # table key -> [column keys, left to right] (moved by dragging)
     "window": None,             # saved geometry (base64)
+    # UX N-10 (plan 25 §5): the interface. The classic window ignores these keys.
+    "ui_shell": "classic",      # classic (MainWindow) / new (ShellWindow); switched in the window
+    "ui_shell_fallback": "",    # why the new interface last failed to start ("" = it did not)
+    "shell_page": "",           # route of the new interface shown last ("dest/sub[#tab]")
+    "dev_tools": False,         # new interface: Show developer tools (the Lab destination)
+    # UX N-11 (doc 21 §5.1): the keyboard shortcuts of the new interface (gui/shortcuts.py).
+    "shortcut_scheme": "new",   # new / classic (temporary): Ctrl+4 ... Ctrl+8 of the new window
+    "shortcut_hint_until": 0,   # end of the hints after a key that changed (0 = not started)
+    "shortcut_hint_counts": {},  # key -> hints shown (at most 3 per key)
+    "what_moved_seen": "",      # version whose "What moved" card was closed ("" = not yet)
+    "sync_state": None,         # new interface: the App -> game sync stage (gui/ui/sync.py,
+                                # SyncModel.to_dict), kept across restarts (plan 25 §3.4)
+    "sync_reload_minutes": 30.0,  # new interface, Settings › Advanced: "type /reload" shown
+                                # this long after a write, then "load not confirmed"
     "splitters": {},
 }
 

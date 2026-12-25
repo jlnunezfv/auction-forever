@@ -71,6 +71,9 @@ def check(state: AddonState, addons_path: str, token: str, opener=addon_install.
           now: float | None = None) -> AddonState:
     """Asks GitHub for the newest version (network: run it in a thread)."""
     now = time.time() if now is None else now
+    from . import preview
+    if preview.active():   # N-05: no version check in preview
+        return replace(state, error=preview.DISABLED, busy="")
     installed = installed_version(addons_path, state.addon)
     try:
         latest = addon_install.latest_version(token, state.addon, opener=opener)
@@ -87,6 +90,9 @@ def install(state: AddonState, addons_path: str, token: str, backup_dir: Path,
     and disk: run it in a thread). Returns the new state and one line for the
     status bar. Price Broker Forever also installs the TSM bridge when asked
     (as in Settings)."""
+    from . import preview
+    if preview.active():   # N-05: nothing is installed in preview
+        return replace(state, busy="", error=preview.DISABLED), f"Install: {preview.DISABLED}."
     now = time.time() if now is None else now
     say = report or (lambda *_a: None)
     addon = state.addon
@@ -152,6 +158,14 @@ def tile(state: AddonState, addons_path: str, has_token: bool,
         result.tooltip = "\n".join(lines)
         return result
 
+    from . import preview
+    if preview.active():   # delta review 24-12, P2-1: the chips are off in preview
+        lines.append("Addon version: not checked in preview (the game's folders are not read"
+                     " and GitHub is not asked).")
+        result.sub, result.color, result.busy = "not checked in preview", MUTED, False
+        result.action, result.configured, result.clickable = NONE, True, False
+        result.tooltip = "\n".join(lines)
+        return result
     if state.busy == "installing":
         return done("installing...", ORANGE, busy=True)
     if not addons_path or addon_install.check_addons_dir(addons_path):

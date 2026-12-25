@@ -1,0 +1,226 @@
+{
+ "case": "setup_addon_itself",
+ "steps": [
+  {
+   "addon_folder_files": null,
+   "broker_status": [
+    "The data folder must not be the addon's own folder PriceBrokerForever: installing a new version would delete the prices. Use PriceBrokerForever_Data."
+   ],
+   "data_dir_files": [
+    "_forever_",
+    "addon.db",
+    "history.db",
+    "stats.db"
+   ],
+   "data_lua_sha256": null,
+   "listsync": {
+    "lists_rev": 0,
+    "settings_rev": 0,
+    "stats_rev": 0,
+    "written_at": 0,
+    "written_gen": 0,
+    "written_lists_rev": 0,
+    "written_settings_rev": 0,
+    "written_stats_rev": 0
+   },
+   "on_done": [
+    [
+     false,
+     "The data folder must not be the addon's own folder PriceBrokerForever: installing a new version would delete the prices. Use PriceBrokerForever_Data.",
+     "setup"
+    ]
+   ],
+   "prefs_file": null,
+   "publications": [],
+   "retries_waiting": 0,
+   "show_broker_calls": 0,
+   "status_bar": [],
+   "status_file": null,
+   "step": "Send",
+   "tasks": [],
+   "toc_sha256": null
+  },
+  {
+   "addon_folder_files": null,
+   "broker_status": [
+    "The data folder must not be the addon's own folder PriceBrokerForever: installing a new version would delete the prices. Use PriceBrokerForever_Data."
+   ],
+   "data_dir_files": [
+    "_forever_",
+    "addon.db",
+    "history.db",
+    "stats.db"
+   ],
+   "data_lua_sha256": null,
+   "listsync": {
+    "lists_rev": 0,
+    "settings_rev": 0,
+    "stats_rev": 0,
+    "written_at": 0,
+    "written_gen": 0,
+    "written_lists_rev": 0,
+    "written_settings_rev": 0,
+    "written_stats_rev": 0
+   },
+   "prefs_file": null,
+   "publications": [],
+   "result": [
+    false,
+    "The data folder must not be the addon's own folder PriceBrokerForever: installing a new version would delete the prices. Use PriceBrokerForever_Data.",
+    "setup"
+   ],
+   "retries_waiting": 0,
+   "show_broker_calls": 0,
+   "status_bar": [],
+   "status_file": null,
+   "step": "export_now",
+   "tasks": [],
+   "toc_sha256": null
+  },
+  {
+   "addon_folder_files": null,
+   "broker_status": [
+    "The data folder must not be the addon's own folder PriceBrokerForever: installing a new version would delete the prices. Use PriceBrokerForever_Data."
+   ],
+   "data_dir_files": [
+    "_forever_",
+    "addon.db",
+    "history.db",
+    "stats.db"
+   ],
+   "data_lua_sha256": null,
+   "listsync": {
+    "lists_rev": 0,
+    "settings_rev": 0,
+    "stats_rev": 0,
+    "written_at": 0,
+    "written_gen": 0,
+    "written_lists_rev": 0,
+    "written_settings_rev": 0,
+    "written_stats_rev": 0
+   },
+   "prefs_file": null,
+   "publications": [],
+   "result": [
+    false,
+    "The data folder must not be the addon's own folder PriceBrokerForever: installing a new version would delete the prices. Use PriceBrokerForever_Data.",
+    "setup"
+   ],
+   "retries_waiting": 0,
+   "show_broker_calls": 0,
+   "status_bar": [],
+   "status_file": null,
+   "step": "job",
+   "tasks": [],
+   "toc_sha256": null
+  },
+  {
+   "addon_folder_files": null,
+   "broker_status": [
+    "The data folder must not be the addon's own folder PriceBrokerForever: installing a new version would delete the prices. Use PriceBrokerForever_Data."
+   ],
+   "data_dir_files": [
+    "_forever_",
+    "addon.db",
+    "history.db",
+    "stats.db"
+   ],
+   "data_lua_sha256": null,
+   "listsync": {
+    "lists_rev": 1,
+    "settings_rev": 0,
+    "stats_rev": 0,
+    "written_at": 0,
+    "written_gen": 0,
+    "written_lists_rev": 0,
+    "written_settings_rev": 0,
+    "written_stats_rev": 0
+   },
+   "prefs_file": null,
+   "publications": [],
+   "retries_waiting": 0,
+   "show_broker_calls": 0,
+   "status_bar": [
+    "Saved in the app; NOT sent to the addon: The data folder must not be the addon's own folder PriceBrokerForever: installing a new version would delete the prices. Use PriceBrokerForever_Data.",
+    "Added to the sell queue of PvE Horde, at Price Broker's live price. Saved; sending it to Price Broker Forever..."
+   ],
+   "status_file": null,
+   "step": "list change",
+   "tasks": [],
+   "toc_sha256": null
+  },
+  {
+   "addon_folder_files": null,
+   "broker_status": [
+    "The data folder must not be the addon's own folder PriceBrokerForever: installing a new version would delete the prices. Use PriceBrokerForever_Data."
+   ],
+   "data_dir_files": [
+    "_forever_",
+    "addon.db",
+    "history.db",
+    "stats.db"
+   ],
+   "data_lua_sha256": null,
+   "listsync": {
+    "lists_rev": 2,
+    "settings_rev": 0,
+    "stats_rev": 0,
+    "written_at": 0,
+    "written_gen": 0,
+    "written_lists_rev": 0,
+    "written_settings_rev": 0,
+    "written_stats_rev": 0
+   },
+   "prefs_file": null,
+   "publications": [],
+   "retries_waiting": 0,
+   "show_broker_calls": 0,
+   "status_bar": [
+    "Added to the sell queue of PvE Horde, at Price Broker's live price. Saved; sending it to Price Broker Forever..."
+   ],
+   "status_file": null,
+   "step": "another list change (said once)",
+   "tasks": [],
+   "toc_sha256": null
+  },
+  {
+   "addon_folder_files": null,
+   "broker_status": [
+    "The data folder must not be the addon's own folder PriceBrokerForever: installing a new version would delete the prices. Use PriceBrokerForever_Data."
+   ],
+   "data_dir_files": [
+    "_forever_",
+    "addon.db",
+    "history.db",
+    "stats.db"
+   ],
+   "data_lua_sha256": null,
+   "listsync": {
+    "lists_rev": 2,
+    "settings_rev": 0,
+    "stats_rev": 0,
+    "written_at": 0,
+    "written_gen": 0,
+    "written_lists_rev": 0,
+    "written_settings_rev": 0,
+    "written_stats_rev": 0
+   },
+   "on_done": [
+    [
+     false,
+     "The data folder must not be the addon's own folder PriceBrokerForever: installing a new version would delete the prices. Use PriceBrokerForever_Data.",
+     "setup"
+    ]
+   ],
+   "prefs_file": null,
+   "publications": [],
+   "retries_waiting": 0,
+   "show_broker_calls": 0,
+   "status_bar": [],
+   "status_file": null,
+   "step": "Send while preparing the database",
+   "tasks": [],
+   "toc_sha256": null
+  }
+ ]
+}

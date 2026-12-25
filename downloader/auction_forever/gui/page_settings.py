@@ -18,13 +18,16 @@ from PySide6.QtWidgets import (QAbstractButton, QButtonGroup, QCheckBox, QComboB
                                QLabel, QLayout, QLineEdit, QMessageBox, QPushButton, QScrollArea,
                                QSpinBox, QStackedWidget, QTabWidget, QVBoxLayout, QWidget)
 
-from .. import addon_install, broker_export, datamove, dbfiles, ingame, listsync, tuning
+from .. import (addon_install, broker_export, datamove, ingame, listexport, listsync,
+               tuning)
 from ..config import FACTIONS, HELP, NESTED_HELP, REGIONS, RULESET_TYPES, WOWHEAD_MIN_SECONDS
 from .page import Page
 from .settings_analysis import DOT, AnalysisTab, matches
 from .settings_simple import SimpleView
 from .settings_pricing import PricingTab
 from .theme import THEMES
+from .ui.draft import FIELD_TYPES, DraftGuard
+from .ui.notice import Notice
 from .widgets import label, pro_toggle, reset_all_column_orders
 
 SHORTCUTS = (
@@ -59,7 +62,7 @@ class SettingsPage(Page):
         raw.clicked.connect(lambda: shared.action("edit_config"))
         reload = QPushButton("Reload config.json")
         reload.setToolTip("Read config.json again after editing it by hand")
-        reload.clicked.connect(lambda: (shared.action("reload"), self.refresh()))
+        reload.clicked.connect(lambda: (shared.action("reload"), self.reload_form()))
         self.simple_button = QPushButton("Simple", checkable=True)
         self.advanced_button = QPushButton("Advanced", checkable=True)
         self.view_group = QButtonGroup(self)
@@ -77,6 +80,16 @@ class SettingsPage(Page):
         self.message = label(wrap=True)
         self.add(self.message)
         self.message.hide()
+        # UX-015: config.json changed under a value typed and not saved yet
+        # (shown only then).
+        self.outside = Notice("warning", "", "Reload", on_action=self._outside_reload)
+        self.outside_keep = QPushButton("Keep mine")
+        self.outside_keep.setToolTip("Keep the values you typed (not saved yet)")
+        self.outside_keep.clicked.connect(self._outside_keep)
+        self.outside.layout().addWidget(self.outside_keep)
+        self.outside.button.setToolTip("Show the saved values instead of the ones you typed")
+        self.add(self.outside)
+        self.outside.hide()
 
         # Tabs: the app's own settings, then one tab per group of analysis
         # settings (tuning.GROUPS).
@@ -328,6 +341,11 @@ class SettingsPage(Page):
             # The switch that used to sit in the top bar (2.0: the top bar is
             # only the search, the house name shown as text).
             form.addRow("Auction house shown now", window.market)
+        if window is not None and getattr(window, "SHELL", None) == "classic" \
+                and hasattr(window, "_switch_button"):
+            # UX N-10 (plan 25 §5): the way to the new layout, a restart. The
+            # new window has its own (top bar, Settings › Preferences panel).
+            form.addRow("Interface", window._switch_button("new"))
         form.addRow("Tables", pro_toggle(self.prefs))
         self.reset_order = QPushButton("Reset column order of every table")
         self.reset_order.setToolTip(
@@ -337,6 +355,7 @@ class SettingsPage(Page):
         self.reset_order.clicked.connect(self._reset_column_orders)
         form.addRow("", self.reset_order)
         keys = label("<br>".join(f"<b>{k}</b>: {t}" for k, t in SHORTCUTS), wrap=True)
+        self.shortcuts_label = keys    # the new window shows its own keys here (N-11)
         form.addRow("Shortcuts", keys)
         right.addWidget(look)
         right.addStretch(1)
@@ -364,6 +383,11 @@ class SettingsPage(Page):
         self.views.addWidget(advanced)
         self.add(self.views, 1)
         self.set_view(1 if self.prefs["settings_view"] == "advanced" else 0)
+        # UX-015: a refresh (new data, the backup timer, F5) keeps the values
+        # changed and not saved yet. Theme, item names and my auction house are
+        # saved at once: they are not part of it, and neither is the Simple
+        # view, which shows the Advanced fields (filled again after a refresh).
+        self.draft_guard = DraftGuard(self, fields=self._form_fields)
 
     # -- WoW: Forever addon ----------------------------------------------------
     def _reset_column_orders(self) -> None:
@@ -633,51 +657,19 @@ class SettingsPage(Page):
 
     def _export_job(self, journal_wait: float = broker_export.JOURNAL_WAIT_SECONDS):
         """work(report) -> (ok, text, kind) for the current settings, or
-        (False, problem, kind) when it cannot start."""
-        folder = self._broker_folder()
-        problem = broker_export.check_folder(folder)
-        if problem:
-            self.broker_status.setText(problem)
-            return False, problem, listsync.SETUP
-        if self.shared.busy("Preparing the database"):
-            self.broker_status.setText(
-                "The app is still preparing the database (see the status bar): the selling"
-                " statistics are being computed. The prices are sent to the addon by"
-                " themselves when it finishes.")
-            return (False, "the app is still preparing the database; the addon gets the data by"
-                           " itself when it finishes.", listsync.BUSY)
-        get = self.shared.actions.get("config")
-        region = get().region if get else "eu"
-        home = self.prefs["home_market"]
-        try:   # report 45 F3: every export of the window keeps the budget
-            budget = int(self.prefs["flip_budget"] or 0)
-        except (KeyError, TypeError, ValueError):
-            budget = 0
-        sync = getattr(self.shared, "sync", None)
-        # read here, on the window's thread, before the export reads anything
-        settings_rev = sync.settings_rev if sync is not None else None
-        db_path = self.data.db_path
-
-        def work(_report):
-            import sqlite3
-            try:
-                conn = dbfiles.connect_ro(db_path, timeout=30)
-                try:
-                    result = broker_export.export(conn, region, folder, home, budget=budget,
-                                                  settings_rev=settings_rev,
-                                                  journal_wait=journal_wait)
-                finally:
-                    conn.close()
-            except listsync.StaleExport as exc:   # not a failure: a newer file is there
-                if exc.settings:
-                    return False, str(exc), listsync.STALE_SETTINGS
-                return False, str(exc), listsync.STALE
-            except (broker_export.ExportError, OSError, sqlite3.Error) as exc:
-                broker_export.save_status(db_path.parent, None, str(exc))
-                return False, str(exc), listsync.FAILED
-            broker_export.save_status(db_path.parent, result)
-            return True, result.text(), listsync.WRITTEN
-        return work
+        (False, problem, kind) when it cannot start (listexport.export_job,
+        UX N-06: the export itself lives outside the GUI). journal_wait: the
+        recommendation journal's longest wait on a busy database (shorter for
+        the export at quit, export_now)."""
+        job = listexport.export_job(self._broker_folder(), self.data.db_path, self.prefs,
+                                    busy=self.shared.busy,
+                                    config=self.shared.actions.get("config"),
+                                    sync=getattr(self.shared, "sync", None),
+                                    journal_wait=journal_wait)
+        if isinstance(job, listexport.Refusal):
+            self.broker_status.setText(job.shown)
+            return job.result
+        return job
 
     def check_broker(self) -> None:
         """Like the scanner's button: installed version, newest version, update?"""
@@ -1009,7 +1001,7 @@ class SettingsPage(Page):
         if problem:
             QMessageBox.warning(self, "Import settings", problem)
         else:
-            self.refresh()
+            self.reload_form()
 
     def _show_backup(self) -> None:
         get = self.shared.actions.get("backup_status")
@@ -1023,11 +1015,107 @@ class SettingsPage(Page):
         if path:
             self.fields["addon_export_path"].setText(path)
 
+    # -- unsaved changes over a refresh (UX-015) -----------------------------
+    # Not kept over a refresh (as before N-04): the exports (Data.lua, the
+    # lists) read the folders from these fields (_broker_folder), so an unsaved
+    # folder kept for longer could receive a file. A refresh shows the saved one.
+    UNGUARDED = ("data_dir", "broker_data_path", "wow_addons_path")
+
+    def _form_fields(self) -> list[QWidget]:
+        """The fields saved by Save settings that a refresh keeps when changed
+        and not saved (UX-015)."""
+        out: list[QWidget] = [w for k, w in self.fields.items() if k not in self.UNGUARDED]
+        out += list(self.checks.values()) + list(self.home_houses.values())
+        for tab in self.analysis_tabs:
+            editors = ([row.editor for row in tab.rows.values()] if hasattr(tab, "rows")
+                       else list(tab.editors.values()))
+            for w in editors:
+                out += [w] if isinstance(w, FIELD_TYPES) else w.findChildren(QSpinBox)
+        return out
+
+    def draft_keys(self, key: str) -> set[str]:
+        """The draft_guard keys of the fields that edit the analysis setting `key`."""
+        editor = self._analysis_tab(key).editors[key]
+        return {DraftGuard.key_of(w) for w in self._form_fields()
+                if w is editor or editor.isAncestorOf(w)}
+
+    def reload_form(self) -> None:
+        """The form from config.json, dropping the values not saved (Undo
+        changes, Reload config.json, Import settings, First-time setup)."""
+        self.draft_guard.clean()
+        self.refresh()
+
+    def _field_name(self, w: QWidget) -> str:
+        for tab in self.analysis_tabs:
+            editors = ({k: r.editor for k, r in tab.rows.items()} if hasattr(tab, "rows")
+                       else tab.editors)
+            for key, editor in editors.items():
+                if editor is w or editor.isAncestorOf(w):
+                    return tuning.BY_KEY[key].label
+        for form in self.findChildren(QFormLayout):
+            for i in range(form.rowCount()):
+                field = form.itemAt(i, QFormLayout.FieldRole)
+                name = form.itemAt(i, QFormLayout.LabelRole)
+                if field is None or name is None or not isinstance(name.widget(), QLabel):
+                    continue
+                inner = field.widget() or field.layout()
+                if inner is w or (isinstance(inner, QWidget) and inner.isAncestorOf(w)) or \
+                        (isinstance(inner, QLayout) and _in_layout(inner, w)):
+                    return name.widget().text()
+        if isinstance(w, QAbstractButton) and w.text():
+            return w.text()
+        return "a setting"
+
+    def _show_outside(self) -> None:
+        keys = list(self.draft_guard.conflicts)
+        if not keys:
+            self.outside.hide()
+            return
+        names = []
+        for key in keys:
+            w = self.draft_guard.field(key)
+            name = self._field_name(w) if w is not None else "a setting"
+            if name not in names:
+                names.append(name)
+        self.outside.text.setText(
+            "Changed outside while you were editing: " + ", ".join(names) + ". The values you"
+            " typed are kept (not saved yet).")
+        self.outside.show()
+
+    def _outside_reload(self) -> None:
+        self.draft_guard.take_theirs()
+        self._after_fill()
+        self._show_outside()
+
+    def _outside_keep(self) -> None:
+        self.draft_guard.keep_mine()
+        self._show_outside()
+
+    def show_form_views(self) -> None:
+        """Show again what derives from the fields (after values were put back)."""
+        self._after_fill()
+        self._show_outside()
+
+    def _after_fill(self) -> None:
+        """What shows the values of the fields (after the unsaved ones are back)."""
+        self._show_installed()
+        self._show_broker()
+        self._show_saved()
+        self.simple.fill()
+
     def refresh(self) -> None:
         get = self.shared.actions.get("config")
         cfg = get() if get else None
         if cfg is None:
             return
+        with self.draft_guard.refreshing(after=self._after_fill):
+            self._fill(cfg)
+        self._show_outside()
+        self.simple.show_characters()
+        problems = self.shared.actions.get("problems", lambda: [])()
+        self._show_message(" ".join(problems), "Bad" if problems else None)
+
+    def _fill(self, cfg) -> None:
         f = self.fields
         f["client_id"].setText(cfg.client_id)
         f["client_secret"].setText(cfg.client_secret)
@@ -1056,9 +1144,6 @@ class SettingsPage(Page):
         f["scanner_free_imported"].setChecked(bool(getattr(cfg, "scanner_free_imported", True)))
         f["only_my_house"].setChecked(bool(getattr(cfg, "only_my_house", True)))
         f["broker_data_path"].setText(cfg.broker_data_path)
-        self._show_installed()
-        self._show_broker()
-        self._show_saved()
         for (group, key), box in self.checks.items():
             box.setChecked(bool(getattr(cfg, group).get(key)))
         self.theme.setCurrentIndex(max(0, self.theme.findData(self.prefs["theme"])))
@@ -1069,10 +1154,6 @@ class SettingsPage(Page):
             tab.set_values(cfg.analysis)
         for key, value in self.pending.items():
             self._analysis_tab(key).set_value(key, value)
-        self.simple.fill()
-        self.simple.show_characters()
-        problems = self.shared.actions.get("problems", lambda: [])()
-        self._show_message(" ".join(problems), "Bad" if problems else None)
 
     def _fill_home_market(self) -> None:
         self.home_market.clear()
@@ -1189,6 +1270,8 @@ class SettingsPage(Page):
             return False
         else:
             self.pending.clear()
+            self.draft_guard.clean()
+            self._show_outside()
             self._show_message("Saved. Downloads use the new settings from now on; the analysis"
                                " settings apply from the next statistics computation.", "Good")
             self.shared.mark_dirty(*[k for k in ("home", "opportunities", "myauctions",
@@ -1230,7 +1313,7 @@ class SettingsPage(Page):
     def undo(self) -> None:
         """Undo changes: the form back to config.json."""
         self.pending.clear()
-        self.refresh()
+        self.reload_form()
 
     def show_setting(self, key: str) -> None:
         """Advanced view on the tab of one analysis setting, searched by its
@@ -1292,10 +1375,17 @@ class SettingsPage(Page):
 
     def first_run_check(self) -> None:
         """Open First-time setup by itself on the first start (no API keys yet)."""
+        from .. import preview
+        if preview.active():   # N-05: the wizard finds and changes the game folders
+            return
         if self.needs_setup():
             self.open_setup()
 
     def open_setup(self):
+        from .. import preview
+        if preview.active():
+            self._show_message(preview.disabled_text("First-time setup"), "Notice")
+            return None
         from .setup_wizard import SetupWizard
         wizard = SetupWizard(self, self.window())
         wizard.open()
@@ -1355,3 +1445,15 @@ def _filter_form_tab(tab: QWidget, query: str) -> int:
         box.setVisible(here > 0)
         shown += here
     return shown
+
+
+def _in_layout(layout: QLayout, w: QWidget) -> bool:
+    """w is in layout or in one of its widgets."""
+    for i in range(layout.count()):
+        item = layout.itemAt(i)
+        inner = item.widget()
+        if inner is not None and (inner is w or inner.isAncestorOf(w)):
+            return True
+        if item.layout() is not None and _in_layout(item.layout(), w):
+            return True
+    return False

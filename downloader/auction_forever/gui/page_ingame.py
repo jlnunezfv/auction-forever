@@ -9,7 +9,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QComboBox, QHBoxLayout, QLineEdit, QPushButton, QSplitter,
                                QVBoxLayout, QWidget)
 
-from .. import fmt, markets
+from .. import fmt, markets, preview
 from ..ingame import MATCH_TEXT, TIME_LEFT_TEXT
 from ..suffixes import full_name
 from .page import Page
@@ -211,7 +211,11 @@ class InGamePage(Page):
         folder = (getattr(cfg, "wow_addons_path", "") or getattr(cfg, "wow_savedvariables_path", "")
                   if cfg is not None else "")
         status = self.data.ingame_status()
-        if not folder:
+        if preview.active():   # delta review 24-12, P2-1: the folders are read-only
+            self.notice.setText(f"{preview.GAME_FILES_OFF} The scans already in the copy"
+                                " are shown.")
+            self.notice.show()
+        elif not folder:
             self.notice.setText("Choose the AddOns folder of WoW: Forever, or the"
                                 " SavedVariables folder, in <a href='#'>Settings</a> so the"
                                 " window can find the addon's scans.")
@@ -247,7 +251,8 @@ class InGamePage(Page):
                                      f"{fmt.num(latest['auction_count'])} auctions")
         else:
             self.cards["latest"].set("–", "no complete scan yet")
-        self.scans.set_rows(scans, keep="scan_id")
+        self.scans.set_rows(scans, keep="scan_id",
+                           context=self.table_context(channel=None, every_market=True))
         if self.scans.current() is None:
             self.scans.select_first()
         self._fill_auctions()
@@ -298,7 +303,7 @@ class InGamePage(Page):
             self.cards["match"].set("–", "this scan has no auctions stored")
         self.load_async((scan["scan_id"], self.match.currentData() or "", self.filter.text()),
                         self._load_auctions, lambda r: self._show_auctions(scan, *r),
-                        "auctions")
+                        "auctions", channel="auctions")
 
     def _load_auctions(self, params):
         """In a thread: the auctions of a scan."""
@@ -307,7 +312,8 @@ class InGamePage(Page):
 
     def _show_auctions(self, scan, rows, total) -> None:
         stored = scan["rows_stored"] or 0
-        self.auctions.set_rows(rows)
+        self.auctions.set_rows(rows, context=self.table_context(
+            self.loaded_params("auctions"), channel="auctions", every_market=True))
         if stored:
             shown = f"first {len(rows):,} of {total:,}" if total > len(rows) else f"{total:,}"
             self.count.setText(f"{shown} auctions" + (f" (of {stored:,})" if total != stored

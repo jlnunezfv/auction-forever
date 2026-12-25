@@ -1,0 +1,367 @@
+{
+ "case": "read_only_connection",
+ "steps": [
+  {
+   "addon_folder_files": null,
+   "data_dir_files": [
+    "_forever_",
+    "addon.db",
+    "history.db",
+    "stats.db"
+   ],
+   "data_lua_sha256": null,
+   "listsync": {
+    "lists_rev": 2,
+    "settings_rev": 0,
+    "stats_rev": 0,
+    "written_at": 0,
+    "written_gen": 0,
+    "written_lists_rev": 0,
+    "written_settings_rev": 0,
+    "written_stats_rev": 0
+   },
+   "prefs_file": null,
+   "publications": [],
+   "queue": [
+    [
+     "pve_horde",
+     2449,
+     10,
+     null,
+     1,
+     1797692800,
+     10
+    ],
+    [
+     "pve_horde",
+     765,
+     5,
+     null,
+     2,
+     1797692900,
+     0
+    ]
+   ],
+   "status_file": null,
+   "step": "a posted entry in the queue",
+   "toc_sha256": null
+  },
+  {
+   "addon_folder_files": [
+    "Data.lua",
+    "PriceBrokerForever_Data.toc"
+   ],
+   "broker_status": [
+    "Writing the prices..."
+   ],
+   "data_dir_files": [
+    "_forever_",
+    "addon.db",
+    "history.db",
+    "price-broker-export.json",
+    "stats.db"
+   ],
+   "data_lua_sha256": "88e68872da88c0f3c4c73ebca105b24a60763dcf0ceded6f4e32f346805abdd6",
+   "listsync": {
+    "lists_rev": 2,
+    "settings_rev": 0,
+    "stats_rev": 0,
+    "written_at": 1797700000,
+    "written_gen": 1,
+    "written_lists_rev": 2,
+    "written_settings_rev": 0,
+    "written_stats_rev": 0
+   },
+   "on_done": [
+    [
+     true,
+     "Prices sent at 2026-12-19 17:06: 3 item(s) in 2 market(s), to <ROOT>/_forever_/Interface/AddOns/PriceBrokerForever_Data. In the game type /reload to load them.",
+     "written"
+    ]
+   ],
+   "prefs_file": null,
+   "publications": [
+    [
+     1797700000,
+     1797700000,
+     "written",
+     null
+    ]
+   ],
+   "queue": [
+    [
+     "pve_horde",
+     2449,
+     10,
+     null,
+     1,
+     1797692800,
+     10
+    ],
+    [
+     "pve_horde",
+     765,
+     5,
+     null,
+     2,
+     1797692900,
+     0
+    ]
+   ],
+   "retries_waiting": 0,
+   "show_broker_calls": 1,
+   "status_bar": [],
+   "status_file": {
+    "at": 1797700000,
+    "constants": 277,
+    "error": "",
+    "folder": "<ROOT>/_forever_/Interface/AddOns/PriceBrokerForever_Data",
+    "generated_at": 1797700000,
+    "items": 3,
+    "markets": 2
+   },
+   "step": "Send",
+   "tasks": [
+    [
+     "Sending prices to Price Broker Forever",
+     "writing the prices"
+    ]
+   ],
+   "toc_sha256": "8c77cd12038f3ddf7434f0528db28a065fd2bd82cbf6849382fb5bef2ae715dd"
+  },
+  {
+   "addon_folder_files": [
+    "Data.lua",
+    "PriceBrokerForever_Data.toc"
+   ],
+   "broker_status": [],
+   "data_dir_files": [
+    "_forever_",
+    "addon.db",
+    "history.db",
+    "price-broker-export.json",
+    "stats.db"
+   ],
+   "data_lua_sha256": "88e68872da88c0f3c4c73ebca105b24a60763dcf0ceded6f4e32f346805abdd6",
+   "listsync": {
+    "lists_rev": 2,
+    "settings_rev": 0,
+    "stats_rev": 0,
+    "written_at": 1797700000,
+    "written_gen": 2,
+    "written_lists_rev": 2,
+    "written_settings_rev": 0,
+    "written_stats_rev": 0
+   },
+   "prefs_file": null,
+   "publications": [
+    [
+     1797700000,
+     1797700000,
+     "written",
+     null
+    ],
+    [
+     1797700000,
+     1797700000,
+     "written",
+     null
+    ]
+   ],
+   "queue": [
+    [
+     "pve_horde",
+     2449,
+     10,
+     null,
+     1,
+     1797692800,
+     10
+    ],
+    [
+     "pve_horde",
+     765,
+     5,
+     null,
+     2,
+     1797692900,
+     0
+    ]
+   ],
+   "result": [
+    true,
+    "Prices sent at 2026-12-19 17:06: 3 item(s) in 2 market(s), to <ROOT>/_forever_/Interface/AddOns/PriceBrokerForever_Data. In the game type /reload to load them.",
+    "written"
+   ],
+   "retries_waiting": 0,
+   "show_broker_calls": 1,
+   "status_bar": [],
+   "status_file": {
+    "at": 1797700000,
+    "constants": 277,
+    "error": "",
+    "folder": "<ROOT>/_forever_/Interface/AddOns/PriceBrokerForever_Data",
+    "generated_at": 1797700000,
+    "items": 3,
+    "markets": 2
+   },
+   "step": "export_now",
+   "tasks": [],
+   "toc_sha256": "8c77cd12038f3ddf7434f0528db28a065fd2bd82cbf6849382fb5bef2ae715dd"
+  },
+  {
+   "addon_folder_files": [
+    "Data.lua",
+    "PriceBrokerForever_Data.toc"
+   ],
+   "broker_status": [],
+   "data_dir_files": [
+    "_forever_",
+    "addon.db",
+    "history.db",
+    "price-broker-export.json",
+    "stats.db"
+   ],
+   "data_lua_sha256": "88e68872da88c0f3c4c73ebca105b24a60763dcf0ceded6f4e32f346805abdd6",
+   "listsync": {
+    "lists_rev": 2,
+    "settings_rev": 0,
+    "stats_rev": 0,
+    "written_at": 1797700000,
+    "written_gen": 3,
+    "written_lists_rev": 2,
+    "written_settings_rev": 0,
+    "written_stats_rev": 0
+   },
+   "prefs_file": null,
+   "publications": [
+    [
+     1797700000,
+     1797700000,
+     "written",
+     null
+    ],
+    [
+     1797700000,
+     1797700000,
+     "written",
+     null
+    ],
+    [
+     1797700000,
+     1797700000,
+     "written",
+     null
+    ]
+   ],
+   "queue": [
+    [
+     "pve_horde",
+     2449,
+     10,
+     null,
+     1,
+     1797692800,
+     10
+    ],
+    [
+     "pve_horde",
+     765,
+     5,
+     null,
+     2,
+     1797692900,
+     0
+    ]
+   ],
+   "result": [
+    true,
+    "Prices sent at 2026-12-19 17:06: 3 item(s) in 2 market(s), to <ROOT>/_forever_/Interface/AddOns/PriceBrokerForever_Data. In the game type /reload to load them.",
+    "written"
+   ],
+   "retries_waiting": 0,
+   "show_broker_calls": 0,
+   "status_bar": [],
+   "status_file": {
+    "at": 1797700000,
+    "constants": 277,
+    "error": "",
+    "folder": "<ROOT>/_forever_/Interface/AddOns/PriceBrokerForever_Data",
+    "generated_at": 1797700000,
+    "items": 3,
+    "markets": 2
+   },
+   "step": "job",
+   "tasks": [],
+   "toc_sha256": "8c77cd12038f3ddf7434f0528db28a065fd2bd82cbf6849382fb5bef2ae715dd"
+  },
+  {
+   "addon_folder_files": [
+    "Data.lua",
+    "PriceBrokerForever_Data.toc"
+   ],
+   "data_dir_files": [
+    "_forever_",
+    "addon.db",
+    "history.db",
+    "price-broker-export.json",
+    "stats.db"
+   ],
+   "data_lua_sha256": "88e68872da88c0f3c4c73ebca105b24a60763dcf0ceded6f4e32f346805abdd6",
+   "listsync": {
+    "lists_rev": 3,
+    "settings_rev": 0,
+    "stats_rev": 0,
+    "written_at": 1797700000,
+    "written_gen": 3,
+    "written_lists_rev": 2,
+    "written_settings_rev": 0,
+    "written_stats_rev": 0
+   },
+   "prefs_file": null,
+   "pruned": 1,
+   "publications": [
+    [
+     1797700000,
+     1797700000,
+     "written",
+     null
+    ],
+    [
+     1797700000,
+     1797700000,
+     "written",
+     null
+    ],
+    [
+     1797700000,
+     1797700000,
+     "written",
+     null
+    ]
+   ],
+   "queue": [
+    [
+     "pve_horde",
+     765,
+     5,
+     null,
+     2,
+     1797692900,
+     0
+    ]
+   ],
+   "status_file": {
+    "at": 1797700000,
+    "constants": 277,
+    "error": "",
+    "folder": "<ROOT>/_forever_/Interface/AddOns/PriceBrokerForever_Data",
+    "generated_at": 1797700000,
+    "items": 3,
+    "markets": 2
+   },
+   "step": "control: pruned through a read-write connection",
+   "toc_sha256": "8c77cd12038f3ddf7434f0528db28a065fd2bd82cbf6849382fb5bef2ae715dd"
+  }
+ ]
+}

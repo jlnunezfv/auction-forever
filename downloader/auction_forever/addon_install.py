@@ -295,6 +295,9 @@ def has_addon(zip_bytes: bytes, addon: str) -> bool:
 def install(zip_bytes: bytes, addons_dir: Path, backup_dir: Path, addon: str = ADDON) -> str:
     """Puts the addon of the zip into AddOns/<addon>. Returns the installed
     version. Other folders (such as PriceBrokerForever_Data) are not touched."""
+    from . import preview
+    if preview.active():   # N-05: nothing is installed in preview
+        raise InstallError(f"{preview.DISABLED}: addons are not installed.")
     problem = check_addons_dir(str(addons_dir))
     if problem:
         raise InstallError(problem)

@@ -11,3 +11,13 @@ except ImportError:  # not a GitHub build
 # the GitHub release v1.0.340). The build number keeps counting.
 SERIES = "2.0"
 __version__ = f"{SERIES}.{BUILD}"
+
+# Safe test mode (--preview, preview.py): a process started by a preview
+# process (background job, download worker, restart) inherits the variable
+# and is in preview before any of its code can write a file.
+import os as _os  # noqa: E402 - after the version, on purpose
+
+if _os.environ.get("AUCTION_FOREVER_PREVIEW"):
+    from . import preview as _preview
+
+    _preview.activate_from_env()

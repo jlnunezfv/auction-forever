@@ -7,10 +7,27 @@ import time
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import QMessageBox, QPushButton
 
-from .. import alerts, broker_export, fmt
+from .. import alerts, broker_export, fmt, preview
 from .core import region_view, rows_region, rows_stale, saved_text
 from .page import Page
 from .widgets import Card, Col, DataTable, card_row, label
+
+EMPTY = ("Nothing to do now. Your auctions are fine, no alert fired and nothing in your bags or"
+         " on the market pays enough. Log in with Price Broker Forever so the app sees your"
+         " bags.")
+# Preview never reads the game's files (N-05): logging in changes nothing here.
+EMPTY_PREVIEW = ("Nothing to do now with the data of the copy. In preview the app does not"
+                 " read the game's files or download, so this list changes only with the"
+                 " copy's data.")
+
+
+def push_text(info: dict) -> str:
+    """The "Prices sent to the addon" line; in preview the saved history and
+    that nothing is sent now (PO 24-12)."""
+    line = broker_export.push_line(info)
+    if not preview.active():
+        return line
+    return f"{line} {preview.NOTHING_SENT} (game sync is disabled)."
 
 
 PUSH_REFRESH_MS = 15_000  # the "x min ago" of the last price push is redrawn this often
@@ -188,9 +205,7 @@ class HomePage(Page):
             Col("item_id", "Item ID", "id", hidden=True),
         ], self.prefs, row_menu=lambda row: row_menu(shared, row, self._row_region))
         self.table.activated.connect(self._act)
-        self.table.set_empty("Nothing to do now. Your auctions are fine, no alert fired and"
-                             " nothing in your bags or on the market pays enough. Log in with"
-                             " Price Broker Forever so the app sees your bags.")
+        self.table.set_empty(EMPTY_PREVIEW if preview.active() else EMPTY)
         self.add(self.table, 1)
         queue = QPushButton("Queue the Sell rows (live price)", objectName="Primary")
         queue.setToolTip("Every Sell row (items in your bags, bank or mail) goes to the sell"
@@ -271,7 +286,8 @@ class HomePage(Page):
     def _fill_actions(self) -> None:
         alerts_now = [{"item_id": a.item_id, "suffix": a.suffix, "name": a.name,
                        "price": a.price, "reason": a.reason} for a in self.shared.alerts]
-        self.table.set_rows(actions(self._listed, self._held, self._flips, alerts_now))
+        self.table.set_rows(actions(self._listed, self._held, self._flips, alerts_now),
+                            context=self.table_context(self.loaded_params()))
 
     def main_table(self):
         return self.table
@@ -279,7 +295,7 @@ class HomePage(Page):
     def _fill_push(self) -> None:
         """Top line: last time prices went to the addon, and how long ago (live)."""
         info = broker_export.load_status(self.data.db_path.parent)
-        self.push.setText(broker_export.push_line(info))
+        self.push.setText(push_text(info))
         failed = bool(info.get("error"))
         self.push.setStyleSheet("font-weight: 600;" + (" color: #d9822b;" if failed else ""))
 
@@ -357,7 +373,7 @@ class HomePage(Page):
             self.cards["ingame"].set("–", "no scan yet", "orange")
         self._held = held[:30]
         self._flips = deals
-        self.days.set_rows(pf.days)
+        self.days.set_rows(pf.days, context=self.table_context(self.loaded_params()))
         self._fill_mine()
         self._fill_push()
         self._fill_notice(d["houses"], data_time)
@@ -368,7 +384,9 @@ class HomePage(Page):
         parts = []
         if has_data and alerts.is_stale(data_time):
             parts.append(f"The newest data is {fmt.duration(time.time() - data_time)} old:"
-                         " prices and chances may be out of date. Download now (Ctrl+D).")
+                         " prices and chances may be out of date. "
+                         + (preview.DOWNLOADS_OFF if preview.active()
+                            else "Download now (Ctrl+D)."))
         problems = self.shared.actions.get("problems", lambda: [])()
         if problems:
             parts.append("Settings problem: " + " ".join(problems) + " Open Settings to fix it.")
@@ -379,7 +397,8 @@ class HomePage(Page):
             if change.get("missing"):
                 parts.append("No longer listed: " + "; ".join(change["missing"]))
         if not has_data and not problems:
-            parts.append("No data yet. The first download starts by itself; it can take a"
+            parts.append("No data yet. " + preview.DOWNLOADS_OFF if preview.active() else
+                         "No data yet. The first download starts by itself; it can take a"
                          " few minutes.")
         self.notice.setText("  ·  ".join(parts))
         self.notice.setVisible(bool(parts))

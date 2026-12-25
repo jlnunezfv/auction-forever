@@ -69,6 +69,12 @@ def saved_text(store) -> str:
     """What to say after a change: saved now (and being sent to the addon),
     or waiting to be saved (another task is writing to the database)."""
     # never "saved" before the database confirmed it (report 45 C1)
+    from .. import preview
+    if preview.active():   # PO 24-12: nothing is sent in preview, say so plainly
+        if store.late.pending():
+            return ("Waiting to be saved: another task is writing to the database."
+                    f" {preview.NOTHING_SENT}.")
+        return f"Saved in the app. {preview.NOTHING_SENT}."
     if store.late.pending():
         return ("Waiting to be saved: another task is writing to the database. It is saved"
                 " and sent to Price Broker Forever as soon as it can be.")
@@ -126,6 +132,10 @@ def rows_stale(page) -> str:
 def _send_lists(shared, on_done) -> None:
     """The export of the list synchronisation: the Send button's function
     (Settings, send_broker_prices)."""
+    from .. import listsync, preview
+    if preview.active():   # N-05: said once, not tried again (Data.lua is never written)
+        on_done(False, f"Data.lua is not written ({preview.DISABLED}).", listsync.SETUP)
+        return
     window = getattr(shared, "window", None)
     settings = window.pages.get("settings") if window is not None else None
     if settings is None or not hasattr(settings, "send_broker_prices"):
@@ -141,12 +151,12 @@ def make_list_sync(shared, schedule, after_late=None, settings_rev: int | None =
     there is one) and after a change of settings (store.settings_changed).
     settings_rev: the revision read before the window's settings were loaded
     (listsync.load_settings); None (tests): the newest recorded."""
-    from .. import listsync
+    from .. import listsync, preview
     db_path = shared.data.db_path
     known = listsync.read_state(db_path)
     sync = listsync.ListSync(
         shared.store.late, lambda on_done: _send_lists(shared, on_done), schedule,
-        lambda text: shared.status.emit(text),
+        lambda text: shared.status.emit(preview.neutral_status(text)),
         read_pending=lambda rev: listsync.read_pending(db_path, rev),
         save_settings_rev=shared.store.settings_changed,
         read_state=lambda: listsync.read_state(db_path),
@@ -428,10 +438,15 @@ class Shared(QObject):
         house; Settings saved: app.py): newer settings revision, export."""
         self.sync.settings_changed()
 
-    def quit_check(self, parent=None) -> bool:
+    def quit_check(self, parent=None, action: str = "quit") -> bool:
         """Before the app quits: the changes still being saved are waited for
         and Data.lua is written once more if it misses any (listsync.flush).
-        True to quit; when something is still not saved or not sent, asks."""
+        True to quit; when something is still not saved or not sent, asks.
+        action: "quit", or "switch" (the layout switch, a restart: UX N-10),
+        only the dialog's words change."""
+        from .. import preview
+        if preview.active():   # N-05: nothing is exported in preview, nothing to flush
+            return True
         settings = self.window.pages.get("settings") if self.window is not None else None
         if settings is None or not hasattr(settings, "export_now"):
             return True
@@ -439,9 +454,11 @@ class Shared(QObject):
         if not problems:
             return True
         from PySide6.QtWidgets import QMessageBox
+        title, ask = (("Switch the layout", "Switch anyway?") if action == "switch"
+                      else ("Quit Auction Forever", "Quit anyway?"))
         answer = QMessageBox.warning(
-            parent, "Quit Auction Forever",
-            "\n\n".join(problems) + "\n\nQuit anyway?",
+            parent, title,
+            "\n\n".join(problems) + "\n\n" + ask,
             QMessageBox.Yes | QMessageBox.Cancel, QMessageBox.Cancel)
         return answer == QMessageBox.Yes
 

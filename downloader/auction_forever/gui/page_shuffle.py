@@ -241,7 +241,7 @@ class ShufflePage(Page):
         if text:
             rows = [r for r in rows if text in (r["name"] or "").lower()
                     or text in (r["item_name"] or "").lower()]
-        self.table.set_rows(rows, keep="recipe_id")
+        self.table.set_rows(rows, keep="recipe_id", context=self.table_context(self.loaded_params()))
         self.table.set_empty("No recipe yet (see above)." if not self.all_rows
                              else "No recipe matches the filters.")
         self._show_detail()

@@ -84,10 +84,18 @@ def download_tile(last_run_at: float | None, interval_minutes: float,
     last_run_at: end of the last download that worked; interval_minutes: the
     download interval; running: (what it does now, done, total) while a
     download runs; error: the last download failed (until one works)."""
-    from . import alerts
+    from . import alerts, preview
 
     now = time.time() if now is None else now
     interval = max(1.0, float(interval_minutes or 15))
+    if preview.active():   # PO 24-12: the saved interval, and that nothing runs
+        lines = [preview.DOWNLOADS_OFF,
+                 f"Automatic download: {preview.effective(f'every {interval:g} min')}."]
+        if last_run_at:
+            lines.append(f"Last download (in the copy): {_full(last_run_at)}"
+                         f" ({ago(now - last_run_at)}).")
+        return Tile("download", "Download API", clock(last_run_at, now), preview.OFF, MUTED,
+                    "\n".join(lines))
     lines = ["Download the auction houses from the Blizzard API now (Ctrl+D).",
              f"The app also downloads by itself every {interval:g} minutes."]
     age = now - last_run_at if last_run_at else None
@@ -141,9 +149,19 @@ def addon_tile(last_copy_at: float | None, last_check_at: float | None, configur
     last_check_at: when the files were last looked at; configured: the AddOns
     or SavedVariables folder is set; state: the app's in-game watch (busy,
     step, next, problem, pending); progress: (done, total) of the import."""
+    from . import preview
+
     now = time.time() if now is None else now
     state = state or {}
     title = "Import in-game"
+    if preview.active():   # PO 24-12: the game's files are never read in preview
+        lines = ["Import in-game is off in preview: the app does not read the game's files.",
+                 f"Automatic check: {preview.effective(f'every {check_minutes:g} min')}."]
+        if last_copy_at:
+            lines.append(f"Last file imported (in the copy): {_full(last_copy_at)}"
+                         f" ({ago(now - last_copy_at)}).")
+        return Tile("addon", title, clock(last_copy_at, now), preview.OFF, MUTED,
+                    "\n".join(lines))
     if not configured:
         return Tile("addon", title, "set up", "choose the AddOns folder", MUTED,
                     "Import the scans of the in-game scanner addon and the Price Broker"

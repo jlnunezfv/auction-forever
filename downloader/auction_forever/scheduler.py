@@ -40,6 +40,10 @@ class Scheduler:
         self.last_result: RunResult | None = None  # of the last download (None = failed)
 
     def start(self) -> None:
+        from . import preview
+        if preview.active():   # N-05: no downloads in preview (nothing is started)
+            log.info("Downloads: %s", preview.DISABLED)
+            return
         if not self._thread.is_alive():
             self._thread.start()
 
@@ -53,6 +57,10 @@ class Scheduler:
             stop()
 
     def run_now(self) -> None:
+        from . import preview
+        if preview.active():
+            log.info("Download now: %s", preview.DISABLED)
+            return
         self._wake.set()
 
     def reload(self, make_downloader: Callable[[], Downloader], interval_minutes: int) -> None:
@@ -243,6 +251,10 @@ class Scheduler:
         self.on_status(text)
 
     def run_once(self) -> RunResult | None:
+        from . import preview
+        if preview.active():
+            log.info("Download: %s", preview.DISABLED)
+            return None
         with self._run_lock, self.gate.shared("download"):
             return self._run_once_locked()
 

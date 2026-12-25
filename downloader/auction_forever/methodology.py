@@ -722,6 +722,15 @@ auctions - purchases.</li>
 listing time (at most 48 h): counted as sold when the market really bought at least that
 many units at the resale price or more in that time, else valued at the lowest price
 then.</li>
+<li><b>While the accounting fix is not finished</b> (ECO-01, both windows): the cost of the
+units, and everything built on it, may be wrong. The cards "Profit made" (net realised
+profit) and "Not yet made" (holdings worth minus their cost, capital at cost) are hidden, and
+so are "Money won / lost" and "Profitability" of My flips. Profit by item, Holdings (In your
+bags / Inventory) and My flips keep their Cost, Profit, Return and Not yet made columns
+under a warning band. The Cash flow card stays: gold in minus gold out, it does not use the
+cost (the stock you still hold is not valued, so buying lowers it). On Today the card
+"Made in 7 days" is shown as "Cash flow, 7 d" for the same reason. Nothing is computed
+differently: only what is shown changes.</li>
 </ul>
 """),
         ("crafting", "12. Crafting", f"""
@@ -2930,8 +2939,33 @@ was left out and Data.lua still misses something.</p>
 still waiting to be saved and writes Data.lua once more if it misses anything; what is still not
 saved or not sent is named and you choose whether to quit. Changes saved but not sent are sent
 when the app starts again.</p>
-<p>Not covered yet (later work): whether the game has loaded a given Data.lua (it can only be
-seen after its next save and import), and the state of each entry in the game.</p>
+<p><b>The six stages of the new layout</b> (top bar and Data › Status, the same texts in both):
+<i>Saved in the app · not written yet</i> (<i>New prices · not written yet</i> when only
+new statistics wait), <i>Writing Data.lua…</i>, <i>Written HH:MM · type
+/reload</i>, <i>Data.lua not written — Retry</i>, <i>Written HH:MM · load not confirmed</i> and
+<i>Loaded ✓ (receipt HH:MM)</i>. Every Data.lua written has a revision (the generation recorded
+with it, whoever wrote it); a new one cancels any earlier confirmation. "Type /reload" becomes
+"load not confirmed" with the first of: a load record of the addon imported after the write
+(in a later second: two Data.lua can be written in the same second, with the same
+<i>generatedAt</i>, and a record of that second may be of the earlier one),
+the button "I typed /reload", or a time limit after the write (30 minutes unless changed in
+Settings › Advanced of the new layout, <i>"Type /reload" shown for up to</i>).
+None of them is evidence that the game loaded <i>that</i> file, so "load not confirmed" says:
+check in AF-Sell, then post (the sell queue is never hidden). Only a receipt of the addon for
+the revision written turns it green; a late receipt of an older revision never does, and the
+addon does not send receipts yet. The stage is kept when the app is closed, with the
+identity of the revision (its generation, the time it was written and the data folder): a
+stored green is shown again only after the app has read that the same file is still the last
+one written. The time limit also counts on the app's own clock, so a computer clock set back
+does not make it longer, and a load record dated later than now is not taken.
+Two exports written in the same second are still two revisions: the generation tells them
+apart, and a receipt or load record of the first never confirms the second.</p>
+<p><b>Preview.</b> Data.lua is never written in preview, so the stage is <i>Preview · Game
+sync disabled</i>: informational, not a failure (no red, no Retry), and nothing is read or
+kept for it.</p>
+<p>Not covered yet (later work): a receipt of the addon saying which Data.lua it loaded, and the
+state of each entry in the game; another installation with its own data folder writing the
+same AddOns folder is not seen.</p>
 """),
     ]
 
@@ -2967,6 +3001,27 @@ def html() -> str:
                              f"</td><td>{_html.escape(p.help)}</td></tr>")
     parts.append("</table>")
     return "\n".join(parts)
+
+
+# Qt lays out a space that starts a new format run (the space after </b>,
+# </span>, </code>...) with the line before it when the line breaks there, so
+# that line is up to a space wider than the text and the text scrolls sideways
+# by a pixel (Windows fonts, Help at 1366x768 150 %: 842 px in an 841 px view;
+# PO 24-12). The space goes inside the run it follows: the same text, and the
+# line ends inside the view. <pre> keeps its spaces as they are. Used by the
+# texts of the new window (gui/fit.py); html() itself is unchanged, and so
+# are the classic Help and Save as HTML (delta review 24-12, P2-3). A link
+# (</a>) keeps its space after it: moved inside, the underline and the
+# click target would run one space past the link's text (P3-4).
+_SPACE_AFTER_RUN = re.compile(r"(</(?:b|i|em|strong|span|code|tt|sub|sup)>)[ \t\r\n]+")
+_PRE = re.compile(r"(<pre\b.*?</pre>)", re.S | re.I)
+
+
+def keep_spaces_in_their_run(text: str) -> str:
+    """'<b>censored</b>\\nthere' -> '<b>censored </b>there' outside <pre>."""
+    return "".join(part if part[:4].lower() == "<pre" else
+                   _SPACE_AFTER_RUN.sub(lambda m: " " + m.group(1), part)
+                   for part in _PRE.split(text))
 
 
 def markdown() -> str:

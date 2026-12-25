@@ -16,12 +16,13 @@ from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QFormLayout
                                QHBoxLayout, QMenu, QPushButton, QSlider, QSpinBox, QTabWidget,
                                QVBoxLayout, QWidget)
 
-from .. import fmt, markets, wowhead
+from .. import fmt, markets, preview, wowhead
 from ..analysis import price_note
 from ..dashboard_data import BOOK_HORIZONS, sells_within
 from .page import Page
 from .theme import colors
 from .item_analysis import AnalysisTab
+from .ui.draft import DraftGuard
 from .widgets import Card, Chart, Col, DataTable, MoneyEdit, card_row, label, pro_view
 
 CHART_RANGES = (("Last 24 hours", 1), ("Last 7 days", 7), ("Last 30 days", 30),
@@ -305,7 +306,10 @@ class ItemPage(Page):
         sim = QHBoxLayout()
         sim.addWidget(label("Try a price"))
         self.try_price = MoneyEdit()
-        self.try_price.changed.connect(lambda _v: self._fill_try(from_box=True))
+        self.try_price.changed.connect(lambda _v: self._fill_try(from_box=True, typed=True))
+        self._try_typed: tuple | None = None   # (item, modifier, house, units, price)
+        self._try_guard = DraftGuard(self.try_price)   # what is typed, not committed
+        self._try_guard.immediate(self.try_price)
         sim.addWidget(self.try_price)
         self.try_slider = QSlider(Qt.Horizontal)
         self.try_slider.setRange(0, 1000)
@@ -349,6 +353,10 @@ class ItemPage(Page):
     # -- loading ------------------------------------------------------------
     def show_item(self, item_id: int, suffix: str | None = None, tab: str | None = None) -> None:
         self.item_id = item_id
+        # an item opened (again) starts from the recommended prices; a refresh
+        # of the item shown keeps the prices tried (UX-015)
+        self._try_typed = None
+        self.analysis.mine = None
         self.info = self.data.item_info(item_id)
         self.modifier.blockSignals(True)
         self.modifier.clear()
@@ -371,8 +379,8 @@ class ItemPage(Page):
             self.tabs.setCurrentIndex(TAB_KEYS.index(tab))
             self.tabs.blockSignals(False)
         self.refresh()
-        if self.info.get("wowhead_name") is None:
-            self._lookup_wowhead(item_id)
+        if self.info.get("wowhead_name") is None and not preview.active():
+            self._lookup_wowhead(item_id)   # never in preview: no network (review 24-12)
 
     def _lookup_wowhead(self, item_id: int) -> None:
         if item_id in self._lookups:
@@ -423,7 +431,7 @@ class ItemPage(Page):
         self._update_actions()
         self.load_async((self.item_id, self.suffix, ctx), load,
                         lambda result: self._show_loaded(result, key), "item",
-                        on_error=self._load_failed)
+                        channel="item", on_error=self._load_failed)
 
     # -- the context the sheet shows (ECO-F6) -------------------------------
     def _active_key(self) -> tuple:
@@ -607,9 +615,10 @@ class ItemPage(Page):
             market = self.shared.ctx.market
         self.analysis.fill_markets(self.data.markets(), market)
         params = (self.item_id, self.suffix or "", market)
+        region = self.data.region   # what the result is read for (UX-015)
 
         def got(a, params=params):
-            self.analysis.set_result(a)
+            self.analysis.set_result(a, key=(region, params))
             if params[2] == self.shared.ctx.market:
                 self._ana, self._ana_key = a, params
                 if self.tab_key() == "assistant" or for_sell:
@@ -654,7 +663,7 @@ class ItemPage(Page):
 
     def _fill_book(self) -> None:
         rows = book_rows(self.book, self.velocity)
-        self.book_table.set_rows(rows)
+        self.book_table.set_rows(rows, context=self.table_context(self.loaded_params("item"), channel="item"))
         units = sum(r["quantity"] or 0 for r in self.book)
         v = self.velocity
         if v:
@@ -728,13 +737,17 @@ class ItemPage(Page):
                          "net": None,
                          "note": f"{fmt.format_money(int(best.rate * qty))} per hour,"
                                  " posting again until sold"})
-        self.assist_table.set_rows(rows)
+        self.assist_table.set_rows(rows, context=self.table_context(self.loaded_params("item"), channel="item"))
         lo = int(min(x for x in (floor * 0.8 if floor else None, k.get("min_price_now"),
                                  a.pct.get("p50")) if x))
         hi = int(max(x for x in (k.get("p90"), a.pct.get("p50")) if x) * 1.25)
         self._try_range = (max(1, lo), max(lo + 1, hi))
         start = res[8].price or res[24].price or a.pct.get("p50") or lo
-        self.try_price.set_value(start)
+        typed = self._try_typed
+        if typed is not None and typed[:4] == self._try_key():
+            start = typed[4]   # a refresh of the same item: the price tried stays
+        with self._try_guard.refreshing():
+            self.try_price.set_value(start)
         self._fill_try(from_box=True)
         curve = []
         steps = 14
@@ -746,16 +759,23 @@ class ItemPage(Page):
             curve.append({"price": price, "ahead": a.model.book.ahead(price),
                           **{f"p{h}": v for h, v in p.items()},
                           "rate": int(gph.rate * qty) if gph else None})
-        self.sell_curve.set_rows(curve)
+        self.sell_curve.set_rows(curve, context=self.table_context(self.loaded_params("item"), channel="item"))
 
-    def _fill_try(self, from_box: bool = False, from_slider: bool = False) -> None:
+    def _try_key(self) -> tuple:
+        return (self.item_id, self.suffix or "", self.shared.ctx.market, self.qty.value())
+
+    def _fill_try(self, from_box: bool = False, from_slider: bool = False,
+                  typed: bool = False) -> None:
         import math as _m
         a = self._sell_analysis()
         lo, hi = self._try_range
         if from_slider:
             price = int(lo * (hi / lo) ** (self.try_slider.value() / 1000))
             self.try_price.set_value(price)
+            self._try_typed = (*self._try_key(), price)
         else:
+            if typed:
+                self._try_typed = (*self._try_key(), self.try_price.value())
             price = self.try_price.value()
             if price > 0 and hi > lo:
                 pos = _m.log(max(lo, min(hi, price)) / lo) / _m.log(hi / lo)
@@ -791,7 +811,7 @@ class ItemPage(Page):
                 k = by.get(scope) or {}
                 row[scope] = fmt.kpi_text(kind, k.get(key), k.get("velocity_per_hour"))
             rows.append(row)
-        self.compare_table.set_rows(rows)
+        self.compare_table.set_rows(rows, context=self.table_context(self.loaded_params("item"), channel="item"))
         names = {f: markets.long_name(markets.key(server_type, f)) for f, _n in SCOPES}
         lows = {f: by[f]["min_price_now"] for f in names
                 if by.get(f) and by[f].get("min_price_now")}

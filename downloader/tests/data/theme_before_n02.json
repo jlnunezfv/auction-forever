@@ -1,0 +1,94 @@
+{
+ "source": "downloader/auction_forever/gui/theme.py at main beec461 (before UX N-02)",
+ "style_template": "\nQWidget {{ font-size: 10pt; }}\n#Sidebar {{ background: {sidebar}; border: none; }}\n#Page {{ background: {window}; }}\n#Sidebar QListWidget {{ background: {sidebar}; color: {sidebar_text}; border: none;\n    font-size: 11pt; outline: 0; }}\n#Sidebar QListWidget::item {{ padding: 9px 14px; border-radius: 6px; margin: 1px 8px; }}\n#Sidebar QListWidget::item:selected {{ background: {sidebar_sel}; color: {accent}; }}\n#Sidebar QListWidget::item:hover:!selected {{ background: {sidebar_sel}; }}\n#Sidebar QListWidget::item:disabled {{ color: {sidebar_text}; font-size: 8pt; font-weight: 600;\n    padding: 12px 14px 2px; background: transparent; }}\n#AppTitle {{ color: {accent}; font-size: 14pt; font-weight: 600; padding: 14px 16px 10px; }}\n#SidebarFoot {{ color: {sidebar_text}; padding: 8px 16px; font-size: 9pt; }}\n#Sidebar QScrollBar:vertical {{ background: {sidebar}; width: 8px; border: none; }}\n#Sidebar QScrollBar::handle:vertical {{ background: {sidebar_sel}; border-radius: 4px;\n    min-height: 30px; }}\n#Sidebar QScrollBar::add-line, #Sidebar QScrollBar::sub-line {{ height: 0; }}\n#Sidebar QScrollBar::add-page, #Sidebar QScrollBar::sub-page {{ background: none; }}\n#SyncTile {{ background: {sidebar_sel}; border: 1px solid {sidebar_sel}; border-radius: 8px; }}\n#SyncTile:hover {{ border-color: {accent}; }}\n#SyncTile[clickable=\"false\"], #SyncTile[clickable=\"false\"]:hover {{ background: transparent;\n    border-color: {sidebar_sel}; }}\n#SyncTile[busy=\"true\"] {{ border-color: {accent}; }}\n#SyncTitle {{ color: {sidebar_text}; font-weight: 600; }}\n#SyncTime {{ color: {accent}; font-size: 11pt; font-weight: 600; }}\n#SyncSub {{ color: {sidebar_text}; font-size: 8pt; }}\nQProgressBar#SyncBar {{ background: {sidebar}; border: none; border-radius: 2px; }}\nQProgressBar#SyncBar::chunk {{ background: {accent}; border-radius: 2px; }}\n#ContextBar {{ background: {base}; border-bottom: 1px solid {border}; }}\n#SubNavBar {{ background: {base}; border-bottom: 1px solid {border}; }}\nQTabBar#SubNav::tab {{ padding: 6px 14px; border: none; color: {muted}; background: transparent; }}\nQTabBar#SubNav::tab:selected {{ color: {text}; border-bottom: 2px solid {accent}; font-weight: 600; }}\nQTabBar#SubNav::tab:hover {{ color: {text}; }}\n#PageTitle {{ font-size: 16pt; font-weight: 600; }}\n#Muted, QLabel[muted=\"true\"] {{ color: {muted}; }}\n#MoreButton {{ color: {accent}; border: none; background: transparent; }}\n#Card {{ background: {card}; border: 1px solid {border}; border-radius: 8px; }}\n#CardTitle {{ color: {muted}; font-size: 9pt; }}\n#CardValue {{ font-size: 15pt; font-weight: 600; }}\n#CardSub {{ color: {muted}; font-size: 9pt; }}\n#Big {{ font-size: 18pt; font-weight: 600; color: {accent}; }}\n#Notice {{ background: {orange_bg}; color: {orange}; border-radius: 6px; padding: 6px 10px; }}\n#Good {{ background: {green_bg}; color: {green}; border-radius: 6px; padding: 6px 10px; }}\n#Bad {{ background: {red_bg}; color: {red}; border-radius: 6px; padding: 6px 10px; }}\n#Plain {{ background: {alt}; color: {muted}; border-radius: 6px; padding: 6px 10px; }}\n#GroupHead {{ font-size: 13pt; font-weight: 600; color: {accent}; padding-top: 10px; }}\n#BlockTitle {{ font-size: 12pt; font-weight: 600; }}\nQToolButton#InfoButton {{ border: 1px solid {accent}; border-radius: 10px; color: {accent};\n    background: transparent; font-weight: 700; min-width: 20px; max-width: 20px;\n    min-height: 20px; max-height: 20px; padding: 0; }}\nQToolButton#InfoButton:hover {{ background: {accent}; color: {accent_text}; }}\n#Card[link=\"true\"]:hover {{ border-color: {accent}; }}\nQPushButton {{ padding: 5px 12px; border: 1px solid {border}; border-radius: 6px;\n    background: {button}; }}\nQPushButton:hover {{ border-color: {accent}; }}\nQPushButton#Primary {{ background: {accent}; color: {accent_text}; border-color: {accent};\n    font-weight: 600; }}\nQPushButton#Primary:disabled {{ background: {button}; color: {muted}; border-color: {border}; }}\nQPushButton#Danger {{ color: {red}; }}\nQPushButton:checked {{ background: {sidebar_sel}; color: {accent}; }}\nQLineEdit, QComboBox, QSpinBox, QDoubleSpinBox {{ padding: 4px 6px; border: 1px solid {border};\n    border-radius: 6px; background: {base}; }}\nQLineEdit:focus, QComboBox:focus, QSpinBox:focus {{ border-color: {accent}; }}\nQTableView {{ border: 1px solid {border}; border-radius: 6px; gridline-color: {border};\n    selection-background-color: {accent}; selection-color: {accent_text}; }}\nQHeaderView::section {{ background: {alt}; padding: 5px 6px; border: none;\n    border-right: 1px solid {border}; border-bottom: 1px solid {border}; font-weight: 600; }}\nQTreeWidget {{ border: 1px solid {border}; border-radius: 6px; }}\nQTabWidget::pane {{ border: 1px solid {border}; border-radius: 6px; top: -1px; }}\nQTabBar::tab {{ padding: 6px 14px; border: none; }}\nQTabBar::tab:selected {{ color: {accent}; border-bottom: 2px solid {accent}; }}\nQGroupBox {{ border: 1px solid {border}; border-radius: 8px; margin-top: 14px; padding: 10px; }}\nQGroupBox::title {{ subcontrol-origin: margin; left: 10px; padding: 0 4px; font-weight: 600; }}\nQStatusBar {{ border-top: 1px solid {border}; }}\nQStatusBar QLabel {{ color: {muted}; padding: 0 8px; }}\nQToolTip {{ border: 1px solid {border}; padding: 4px; }}\n",
+ "light": {
+  "window": "#f4f5f7",
+  "base": "#ffffff",
+  "alt": "#f7f8fa",
+  "text": "#1d2129",
+  "muted": "#6b7280",
+  "button": "#ffffff",
+  "border": "#d9dce1",
+  "accent": "#c8922a",
+  "accent_text": "#ffffff",
+  "sidebar": "#20242c",
+  "sidebar_text": "#d6d9df",
+  "sidebar_sel": "#343a46",
+  "card": "#ffffff",
+  "green": "#1f7a3a",
+  "green_bg": "#d9f2df",
+  "orange": "#b45309",
+  "orange_bg": "#fde7c8",
+  "red": "#b42318",
+  "red_bg": "#fde2e0",
+  "blue": "#2563eb",
+  "pick_bg": "#ffe680",
+  "bands": [
+   "#8fd18f",
+   "#b5e3b5",
+   "#d6f0d6",
+   "#eef9ee"
+  ],
+  "chart_lines": [
+   "#c8922a",
+   "#2563eb",
+   "#7c3aed"
+  ],
+  "chart_bars": "#9ccfa8",
+  "series": [
+   "#257de0",
+   "#f47230",
+   "#00b894",
+   "#f2a600",
+   "#ee7fac",
+   "#008a17",
+   "#6a4ce2",
+   "#ec4647"
+  ]
+ },
+ "dark": {
+  "window": "#17191e",
+  "base": "#1f2228",
+  "alt": "#24282f",
+  "text": "#e6e8eb",
+  "muted": "#9aa1ac",
+  "button": "#2a2e36",
+  "border": "#363b45",
+  "accent": "#e0a93b",
+  "accent_text": "#17191e",
+  "sidebar": "#111317",
+  "sidebar_text": "#c9cdd4",
+  "sidebar_sel": "#2a2f39",
+  "card": "#22262d",
+  "green": "#5cc77a",
+  "green_bg": "#1d3a26",
+  "orange": "#f0a03c",
+  "orange_bg": "#3f2c12",
+  "red": "#f27066",
+  "red_bg": "#43201e",
+  "blue": "#7aa7ff",
+  "pick_bg": "#5c4a0a",
+  "bands": [
+   "#2e6b3a",
+   "#285a32",
+   "#22492a",
+   "#1d3823"
+  ],
+  "chart_lines": [
+   "#e0a93b",
+   "#7aa7ff",
+   "#b68cff"
+  ],
+  "chart_bars": "#3f7a4f",
+  "series": [
+   "#338ced",
+   "#e76624",
+   "#00a888",
+   "#d28e05",
+   "#e24d8b",
+   "#0aac23",
+   "#9887ef",
+   "#eb6263"
+  ]
+ }
+}

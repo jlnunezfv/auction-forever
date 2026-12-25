@@ -865,9 +865,13 @@ def _load_status(text: str | None) -> dict:
 def status_text(text: str | None, now: float | None = None) -> str:
     """What the app knows about the Price Broker Forever file, in one sentence
     (shown on the Portfolio page)."""
+    from . import preview
     from .fmt import duration
     st = _load_status(text)
     now = now or time.time()
+    if preview.active() and not st.get("imported_at"):
+        # delta review 24-12, P2-1: no folder to set and no check in preview
+        return preview.GAME_FILES_OFF
     if not st:
         return ("The Price Broker Forever file has not been looked for yet: set the AddOns folder"
                 " in Settings, Files and addons (it is checked every 5 minutes).")
@@ -886,6 +890,8 @@ def status_text(text: str | None, now: float | None = None) -> str:
     else:
         parts.append("no inventory yet (needs Price Broker Forever 1.1.1 or newer, then"
                      " /reload)")
+    if preview.active():
+        return ", ".join(parts) + f" (in the copy). {preview.GAME_FILES_OFF}"
     return ", ".join(parts) + ". WoW writes the file only on /reload or logout."
 
 

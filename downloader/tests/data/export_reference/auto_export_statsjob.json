@@ -1,0 +1,187 @@
+{
+ "case": "auto_export_statsjob",
+ "steps": [
+  {
+   "addon_folder_files": null,
+   "data_dir_files": [
+    "_forever_",
+    "addon.db",
+    "history.db",
+    "prefs.json",
+    "stats.db"
+   ],
+   "data_lua_sha256": null,
+   "listsync": {
+    "lists_rev": 0,
+    "settings_rev": 0,
+    "stats_rev": 0,
+    "written_at": 0,
+    "written_gen": 0,
+    "written_lists_rev": 0,
+    "written_settings_rev": 0,
+    "written_stats_rev": 0
+   },
+   "prefs_file": {
+    "flip_budget": 120000,
+    "home_market": "pve_alliance"
+   },
+   "publications": [],
+   "status_file": null,
+   "step": "start",
+   "toc_sha256": null
+  },
+  {
+   "addon_folder_files": [
+    "Data.lua",
+    "PriceBrokerForever_Data.toc"
+   ],
+   "broker": "",
+   "data_dir_files": [
+    "_forever_",
+    "addon.db",
+    "history.db",
+    "prefs.json",
+    "price-broker-export.json",
+    "stats.db",
+    "work"
+   ],
+   "data_lua_sha256": "e9eba441ffaed545f4160ca51565ddca6a07dd5fbe9da3c371a6fad8206782c3",
+   "listsync": {
+    "lists_rev": 0,
+    "settings_rev": 5,
+    "stats_rev": 1,
+    "written_at": 1797700000,
+    "written_gen": 1,
+    "written_lists_rev": 0,
+    "written_settings_rev": 5,
+    "written_stats_rev": 1
+   },
+   "more_pending": false,
+   "prefs_file": {
+    "flip_budget": 120000,
+    "home_market": "pve_alliance"
+   },
+   "publications": [
+    [
+     1797700000,
+     1797700000,
+     "written",
+     null
+    ]
+   ],
+   "status_file": {
+    "at": 1797700000,
+    "constants": 277,
+    "error": "",
+    "folder": "<ROOT>/_forever_/Interface/AddOns/PriceBrokerForever_Data",
+    "generated_at": 1797700000,
+    "items": 2,
+    "markets": 2
+   },
+   "step": "statistics run",
+   "toc_sha256": "8c77cd12038f3ddf7434f0528db28a065fd2bd82cbf6849382fb5bef2ae715dd"
+  },
+  {
+   "addon_folder_files": [
+    "Data.lua",
+    "PriceBrokerForever_Data.toc"
+   ],
+   "broker": "",
+   "data_dir_files": [
+    "_forever_",
+    "addon.db",
+    "history.db",
+    "prefs.json",
+    "price-broker-export.json",
+    "stats.db",
+    "work"
+   ],
+   "data_lua_sha256": "e9eba441ffaed545f4160ca51565ddca6a07dd5fbe9da3c371a6fad8206782c3",
+   "listsync": {
+    "lists_rev": 0,
+    "settings_rev": 5,
+    "stats_rev": 2,
+    "written_at": 1797700000,
+    "written_gen": 1,
+    "written_lists_rev": 0,
+    "written_settings_rev": 5,
+    "written_stats_rev": 1
+   },
+   "prefs_file": {
+    "flip_budget": 120000,
+    "home_market": "pve_alliance"
+   },
+   "publications": [
+    [
+     1797700000,
+     1797700000,
+     "written",
+     null
+    ]
+   ],
+   "ran": true,
+   "status_file": {
+    "at": 1797700000,
+    "constants": 277,
+    "error": "",
+    "folder": "<ROOT>/_forever_/Interface/AddOns/PriceBrokerForever_Data",
+    "generated_at": 1797700000,
+    "items": 2,
+    "markets": 2
+   },
+   "step": "statistics run with older settings",
+   "toc_sha256": "8c77cd12038f3ddf7434f0528db28a065fd2bd82cbf6849382fb5bef2ae715dd"
+  },
+  {
+   "addon_folder_files": [
+    "Data.lua",
+    "PriceBrokerForever_Data.toc"
+   ],
+   "broker": "",
+   "data_dir_files": [
+    "_forever_",
+    "addon.db",
+    "history.db",
+    "prefs.json",
+    "price-broker-export.json",
+    "stats.db",
+    "work"
+   ],
+   "data_lua_sha256": "e9eba441ffaed545f4160ca51565ddca6a07dd5fbe9da3c371a6fad8206782c3",
+   "listsync": {
+    "lists_rev": 0,
+    "settings_rev": 5,
+    "stats_rev": 3,
+    "written_at": 1797700000,
+    "written_gen": 1,
+    "written_lists_rev": 0,
+    "written_settings_rev": 5,
+    "written_stats_rev": 1
+   },
+   "prefs_file": {
+    "flip_budget": 120000,
+    "home_market": "pve_alliance"
+   },
+   "publications": [
+    [
+     1797700000,
+     1797700000,
+     "written",
+     null
+    ]
+   ],
+   "ran": true,
+   "status_file": {
+    "at": 1797700000,
+    "constants": 277,
+    "error": "",
+    "folder": "<ROOT>/_forever_/Interface/AddOns/PriceBrokerForever_Data",
+    "generated_at": 1797700000,
+    "items": 2,
+    "markets": 2
+   },
+   "step": "statistics run, broker disabled",
+   "toc_sha256": "8c77cd12038f3ddf7434f0528db28a065fd2bd82cbf6849382fb5bef2ae715dd"
+  }
+ ]
+}
