@@ -163,8 +163,15 @@ class ItemPage(Page):
                          " moves to the next item after each Post (Sell, Sell queue). All the"
                          " units you hold, in the auction house of this sheet, at Price"
                          " Broker's live price.")
-        queue.clicked.connect(lambda: self.item_id and shared.queue_to_sell(
-            self.item_id, self.suffix or "", market=shared.ctx.market))
+        queue.clicked.connect(self._queue)
+        # ECO-F6: the economic actions (sell queue, buy list, paper trade,
+        # purchase) are off while the data shown is of an older load (another
+        # auction house, region, item or modifier): _actions_current
+        self.queue_button, self.trade_button = queue, trade
+        self._action_tips = {queue: queue.toolTip(), trade: trade.toolTip()}
+        self._shown_key: tuple | None = None
+        self._loading_key: tuple | None = None
+        shared.context_changed.connect(self._update_actions)
         for w in (self.modifier, queue, self.follow, self.alert_button, trade, wh):
             self.head_right.addWidget(w)
         self.sub = label(muted=True)
@@ -411,9 +418,63 @@ class ItemPage(Page):
             return (data.kpis(item_id, suffix or "", ctx.scope),
                     data.velocity(item_id, ctx, suffix), data.book_now(item_id, ctx, suffix))
 
-        self.load_async((self.item_id, self.suffix, ctx), load, self._show_loaded, "item")
+        key = self._active_key()
+        self._loading_key = key
+        self._update_actions()
+        self.load_async((self.item_id, self.suffix, ctx), load,
+                        lambda result: self._show_loaded(result, key), "item",
+                        on_error=self._load_failed)
 
-    def _show_loaded(self, result) -> None:
+    # -- the context the sheet shows (ECO-F6) -------------------------------
+    def _active_key(self) -> tuple:
+        return self.data.region, self.shared.ctx.market, self.item_id, self.suffix
+
+    def _actions_current(self) -> bool:
+        """True when the data shown was read for the active region, market,
+        item and modifier, and no load of another one is in flight."""
+        shown = self._shown_key
+        return (self.item_id is not None and shown is not None
+                and shown == self._active_key() and self._loading_key in (None, shown))
+
+    def _update_actions(self) -> None:
+        on = self._actions_current()
+        for button, tip in self._action_tips.items():
+            button.setEnabled(on)
+            button.setToolTip(tip if on else
+                              "Off while the sheet shows data of an older load (another"
+                              " auction house, region, item or modifier): it comes back"
+                              " when the data of the one shown is read.")
+
+    def _refused(self) -> bool:
+        """True when an economic action must not run: the data shown is not
+        of the active region, market and item. A region change made with no
+        reload (Settings reloaded or imported) starts the reload here."""
+        if self._actions_current():
+            return False
+        shown = self._shown_key
+        if (self._loading_key is None and shown is not None
+                and shown[0] != self.data.region):
+            self.refresh()
+        self._update_actions()
+        self.shared.status.emit("The item sheet is still loading the data of the auction"
+                                " house shown: try again when it shows.")
+        return True
+
+    def _load_failed(self, _message: str) -> None:
+        # the data shown stays that of the last load that showed
+        self._loading_key = None
+        self._update_actions()
+
+    def _queue(self) -> None:
+        if not self.item_id or self._refused():
+            return
+        market = self._shown_key[1] if self._shown_key else None
+        self.shared.queue_to_sell(self.item_id, self.suffix or "", market=market)
+
+    def _show_loaded(self, result, key: tuple | None = None) -> None:
+        self._shown_key = key
+        self._loading_key = None
+        self._update_actions()
         self.stats, self.velocity, self.book = result
         self._fill_cards()
         self._loaded = set()
@@ -761,7 +822,7 @@ class ItemPage(Page):
     def _trade(self, kind: str) -> None:
         """Buy list / paper trade / purchase for this item, prefilled with its flip."""
         from .page_portfolio import trade
-        if not self.item_id:
+        if not self.item_id or self._refused():
             return
         row = dict(self.data.kpis(self.item_id, self.suffix or "", self.shared.ctx.scope) or {})
         row.update(item_id=self.item_id, suffix=self.suffix or "",
