@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+
 from PySide6.QtWidgets import (QComboBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout,
                                QInputDialog, QMessageBox, QPushButton, QSpinBox, QTabWidget, QVBoxLayout,
                                QWidget)
@@ -24,17 +26,75 @@ def named(rows: list[dict]) -> list[dict]:
     return rows
 
 
+@dataclass(frozen=True)
+class Acquisition:
+    """What is known of the auction house an item was bought in, for "Record
+    a purchase" (ECO-F8): `market` with `evidence` "known" (it was bought
+    there, unequivocally), "suggested" (only a hint, said as one: `why`) or
+    "" with no market (nobody knows: the user must choose)."""
+    market: str | None = None
+    evidence: str = ""
+    why: str = ""
+
+
+NOT_KNOWN = Acquisition()
+
+
+def market_choices(data, hint: str | None = None) -> list[str]:
+    """The auction houses offered for a purchase: those of the region with
+    data, plus the hint; every market when the region has no data yet."""
+    found = [m["market"] for m in data.markets()]
+    if hint and markets.is_market(hint) and hint not in found:
+        found.append(hint)
+    if not found:
+        found = [markets.key(t, f) for t in markets.SERVER_TYPES for f in markets.FACTIONS]
+    return sorted(found, key=markets.order)
+
+
 class TradeDialog(QDialog):
-    """Units and prices of a purchase, a paper trade or a buy list entry."""
+    """Units and prices of a purchase, a paper trade or a buy list entry.
+    It always says the region and the auction house written to. For a
+    purchase the auction house is chosen here (ECO-F8): preselected only when
+    it is known or suggested (the suggestion is labelled as one), otherwise
+    OK stays off until one is chosen."""
 
     def __init__(self, parent, title: str, name: str, units: int = 1, price: int = 0,
-                 resell: int = 0, kind: str = "buy", warning: str = ""):
+                 resell: int = 0, kind: str = "buy", warning: str = "", *,
+                 region: str = "", market: str = "", offered: list[str] | None = None,
+                 acquisition: Acquisition = NOT_KNOWN):
         super().__init__(parent)
         self.setWindowTitle(title)
         form = QFormLayout(self)
         form.addRow(label(f"<b>{name}</b>"))
         if warning:
             form.addRow(label(warning, wrap=True))
+        form.addRow("Region", label((region or "?").upper(), name="TradeRegion"))
+        self.market_box: QComboBox | None = None
+        self.market_note = label(muted=True, wrap=True, name="TradeMarketNote")
+        if kind == "buy":
+            box = QComboBox()
+            box.setToolTip("The auction house you bought it in: the purchase is recorded"
+                           " for this one, whatever auction house the window shows")
+            box.addItem("Choose the auction house...", None)
+            for m in offered or []:
+                box.addItem(markets.long_name(m), m)
+            if acquisition.market and acquisition.evidence in ("known", "suggested"):
+                box.setCurrentIndex(max(box.findData(acquisition.market), 0))
+            self.market_box = box
+            form.addRow("Bought in", box)
+            if acquisition.evidence == "known" and box.currentData():
+                note = f"Bought there: {acquisition.why}." if acquisition.why else ""
+            elif acquisition.evidence == "suggested" and box.currentData():
+                note = (f"Suggested, not known: {acquisition.why}. Check it: the purchase is"
+                        " recorded for the auction house chosen here.")
+            else:
+                note = ("Where it was bought is not known: choose the auction house you"
+                        " bought it in.")
+            self.market_note.setText(note)
+            form.addRow(self.market_note)
+        else:
+            form.addRow("Auction house", label(markets.long_name(market) if market else "?",
+                                               name="TradeMarket"))
         self.units = QSpinBox(minimum=0 if kind == "shopping" else 1, maximum=1_000_000)
         self.units.setValue(max(units, 0 if kind == "shopping" else 1))
         if kind == "shopping":
@@ -51,11 +111,30 @@ class TradeDialog(QDialog):
                               " bought that many units at the resale price or more.",
                               muted=True, wrap=True))
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        self.ok = buttons.button(QDialogButtonBox.Ok)
         if warning:
-            buttons.button(QDialogButtonBox.Ok).setText("Add anyway")
+            self.ok.setText("Add anyway")
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         form.addRow(buttons)
+        if self.market_box is not None:
+            self.market_box.currentIndexChanged.connect(self._market_chosen)
+            self._market_chosen()
+
+    def _market_chosen(self) -> None:
+        self.ok.setEnabled(self.chosen_market() is not None)
+
+    def chosen_market(self) -> str | None:
+        """The auction house chosen for a purchase (None: none chosen yet)."""
+        if self.market_box is None:
+            return None
+        m = self.market_box.currentData()
+        return m if m and markets.is_market(m) else None
+
+    def accept(self) -> None:
+        if self.market_box is not None and self.chosen_market() is None:
+            return   # a purchase needs its auction house
+        super().accept()
 
     def values(self) -> tuple[int, int, int]:
         return self.units.value(), self.price.value(), self.resell.value()
@@ -74,11 +153,19 @@ def exception_note(reason: str) -> str:
     return f"Manual exception (added anyway): {reason}"[:500] if reason else ""
 
 
-def trade(page: Page, row: dict, kind: str) -> bool:
+def trade(page: Page, row: dict, kind: str, acquisition: Acquisition | None = None) -> bool:
     """Ask and store a purchase ("buy"), a paper trade ("paper") or a buy list
-    entry ("shopping") for a row of a flip list."""
+    entry ("shopping") for a row of a flip list.
+
+    The region and the market written to are fixed when the dialog opens and
+    shown in it; a region change while it is open writes nothing. A purchase
+    is recorded for the auction house chosen in the dialog (ECO-F8), never
+    silently for the one the window shows. `acquisition` says what is known
+    of it; None: nothing is known, and the auction house the window shows
+    is offered only as a labelled suggestion."""
     shared = page.shared
     market = shared.ctx.market
+    region = page.data.region
     titles = {"buy": "Record a purchase", "paper": "Paper trade",
               "shopping": "Add to the buy list"}
     units = int(row.get("flip_units") or row.get("vendor_units") or row.get("buy_units") or 1)
@@ -88,19 +175,35 @@ def trade(page: Page, row: dict, kind: str) -> bool:
     warning = (f"The app does not recommend this flip: {skipped}<br>Adding it is your own"
                " decision (a manual exception): the reason is kept in the entry's note."
                if skipped else "")
+    offered: list[str] = []
+    if kind == "buy":
+        if acquisition is None:
+            acquisition = Acquisition(market, "suggested",
+                                      f"the window shows the {markets.long_name(market)}")
+        offered = market_choices(page.data, acquisition.market)
+    item_id, suffix = row["item_id"], row.get("suffix") or ""
     dialog = TradeDialog(page, titles[kind], row.get("name") or "", units, price, resell, kind,
-                         warning)
+                         warning, region=region, market=market, offered=offered,
+                         acquisition=acquisition or NOT_KNOWN)
     if dialog.exec() != QDialog.Accepted:
         return False
+    if page.data.region != region:
+        # the region changed while the dialog was open: never written to the
+        # other region with the values typed for this one
+        shared.status.emit("The region changed while the dialog was open: nothing was"
+                           " saved. Open it again.")
+        return False
     units, price, resell = dialog.values()
-    region = page.data.region
     if kind == "shopping":
-        shared.store.add_shopping(region, market, row["item_id"], row.get("suffix") or "",
-                                  price, units or None, resell or None,
-                                  note=exception_note(skipped))
+        shared.store.add_shopping(region, market, item_id, suffix, price, units or None,
+                                  resell or None, note=exception_note(skipped))
     else:
-        shared.store.add_buy(region, market, row["item_id"], row.get("suffix") or "", units,
-                             price, paper=kind == "paper", target_price=resell or None)
+        if kind == "buy":
+            market = dialog.chosen_market() or ""
+            if not markets.is_market(market):
+                return False
+        shared.store.add_buy(region, market, item_id, suffix, units, price,
+                             paper=kind == "paper", target_price=resell or None)
     return True
 
 
@@ -155,7 +258,8 @@ class PortfolioPage(Page):
             ("Add to sell queue (Price Broker)", lambda r: shared.queue_to_sell(
                 r["item_id"], r.get("suffix"), r.get("units"), market=r.get("sell_market"))),
             ("Sell (posting assistant)", lambda r: shared.open_item(
-                r["item_id"], r.get("suffix"), "assistant"))])
+                r["item_id"], r.get("suffix"), "assistant")),
+            ("Record a purchase...", lambda r: self._record_purchase(r, "holdings"))])
         self.days = DataTable("pf_days", [
             Col("day", "Day"), Col("sales", "Sales (after cut)", "money", width=140),
             Col("deposits", "Lost deposits", "money", width=120),
@@ -168,7 +272,8 @@ class PortfolioPage(Page):
             Col("sales", "Sales (after cut)", "money", width=140),
             Col("cost", "Cost (FIFO)", "money", width=120),
             Col("profit", "Profit", "money", width=120), Col("roi", "Return", "signed"),
-        ], self.prefs)
+        ], self.prefs, row_menu=lambda _r: [
+            ("Record a purchase...", lambda r: self._record_purchase(r, "items"))])
         self.paper = DataTable("pf_paper", [
             Col("name", "Item", width=210), Col("market_name", "Auction house"),
             Col("bought_at", "Opened", "time"), Col("quantity", "Units", "num"),
@@ -231,6 +336,19 @@ class PortfolioPage(Page):
                                 " choose Add to the buy list.")
         self.buys.set_empty("No purchase recorded. Buy in the Broker Buy tab of the game, or"
                             " record one here or from Buy, Flips.")
+        # ECO-F8: the Record a purchase button records the item last picked in
+        # Holdings or Profit by item (never an older pick of the other table),
+        # and only from rows of the region shown. A pick is a row really
+        # selected (click, right-click, arrow keys): a keyboard focus entering
+        # a table only makes a row "current" without selecting it, which is
+        # not a pick (review 1 of #182).
+        self._purchase_from: DataTable | None = None
+        self._shown_region: str | None = None
+        for table in (self.holdings, self.items):
+            table.view.selectionModel().selectionChanged.connect(
+                lambda *_a, t=table: self._selection_changed(t))
+            table.view.pressed.connect(   # a click on the row already selected
+                lambda _i, t=table: self._picked_for_purchase(t))
         for table in (self.holdings, self.items, self.paper, self.shopping, self.buys,
                       self.prepared):
             table.activated.connect(lambda r: shared.open_item(r["item_id"], r.get("suffix")))
@@ -350,7 +468,9 @@ class PortfolioPage(Page):
     def refresh(self) -> None:
         days = self.period.currentData() or 30
         character = self.character.currentData() or None
-        self.load_async((self.shared.ctx.market, days, character), self._load, self._show)
+        region = self.data.region
+        self.load_async((self.shared.ctx.market, days, character), self._load,
+                        lambda result: self._show(result, region))
 
     def _load(self, params):
         market, days, character = params
@@ -377,8 +497,9 @@ class PortfolioPage(Page):
         self.character.setCurrentIndex(max(self.character.findData(chosen), 0))
         self.character.blockSignals(False)
 
-    def _show(self, result) -> None:
+    def _show(self, result, region: str | None = None) -> None:
         pf, shopping, buys, broker, prepared = result
+        self._shown_region = region
         self._fill_characters(pf.characters)
         self.broker.setText(broker)
         s = pf.summary
@@ -578,13 +699,54 @@ class PortfolioPage(Page):
                 + " Buy list, Prepared for addon shows what the next export sends."):
             self._remove_entries(rows)
 
+    def _picked_for_purchase(self, table: DataTable) -> None:
+        if self._picked_row(table) is not None:
+            self._purchase_from = table
+
+    def _selection_changed(self, table: DataTable) -> None:
+        if self._picked_row(table) is not None:
+            self._purchase_from = table
+
+    @staticmethod
+    def _picked_row(table: DataTable) -> dict | None:
+        """The row selected (highlighted) in `table`, None when no row or
+        several are: never a row that is only current (focus)."""
+        rows = {i.row() for i in table.view.selectionModel().selectedRows()}
+        if len(rows) != 1:
+            return None
+        n = rows.pop()
+        return table.model.rows[n] if n < len(table.model.rows) else None
+
     def _add_buy(self) -> None:
-        row = self.holdings.current() or self.items.current()
+        """The Record a purchase button: the item last picked (selected) in
+        Holdings or Profit by item."""
+        table = self._purchase_from
+        row = self._picked_row(table) if table is not None else None
         if not row:
             self.count.setText("Select an item in Holdings or Profit by item first, or record"
                                " purchases from Buy, Flips or the item sheet.")
             return
-        if trade(self, dict(row), "buy"):
+        self._record_purchase(row, "holdings" if table is self.holdings else "items")
+
+    def _record_purchase(self, row: dict, source: str) -> None:
+        """Record a purchase of a Holdings or Profit by item row (ECO-F8). The
+        auction house is never assumed: the one where every character holding
+        the item is (sell_market) is only a suggestion; otherwise the user
+        chooses it in the dialog."""
+        if self._shown_region != self.data.region:
+            # rows of another region (the region changed in Settings)
+            self.count.setText("The region changed: the portfolio is loading again. Pick the"
+                               " item again when it shows.")
+            self.refresh()
+            return
+        held_in = row.get("sell_market") if source == "holdings" else None
+        if held_in and markets.is_market(held_in):
+            acquisition = Acquisition(held_in, "suggested",
+                                      "every character holding it is in the"
+                                      f" {markets.long_name(held_in)}")
+        else:
+            acquisition = NOT_KNOWN
+        if trade(self, dict(row), "buy", acquisition):
             self.refresh()
 
     def main_table(self):
