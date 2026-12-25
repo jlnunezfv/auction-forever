@@ -12,9 +12,9 @@ nueva con la marca `AF-PREVIEW-COPY.txt` y arranca la app real en modo
 carpeta, no se descarga nada, no se escribe Data.lua y no hay ninguna conexión de
 red. Tu instalación real no se toca. Al acabar, borra la carpeta.
 
-## Update after review 1 (N-20 head `319924e`, N-25 head `d415d2a`)
+## Update after review 1 (N-20 head `20af1a3`, N-25 head `d415d2a`)
 
-This branch now merges N-20 `319924e` (which contains N-25 `d415d2a`). What
+This branch now merges N-20 `20af1a3` (which contains N-25 `d415d2a`). What
 changes in the script below:
 
 - **Preview (the demo runs in preview):** Today no longer recommends "Download
