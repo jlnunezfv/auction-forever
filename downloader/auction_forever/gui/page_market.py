@@ -70,6 +70,13 @@ class MarketPage(Page):
         self.table = DataTable("market", item_cols(), self.prefs, sort=("total_value", True),
                                row_menu=self._menu)
         self.table.activated.connect(lambda r: shared.open_item(r["item_id"], r["suffix"]))
+        # ECO-F1: the (region, market) the item rows shown were read for, and
+        # the one of the items load in flight (None when none). The row
+        # actions that write (buy list, purchase) use only rows of the context
+        # shown, and only while it is still the active region and market
+        # (same guard as Buy, Flips: page_lists.OpportunitiesPage).
+        self._shown_context: tuple[str, str] | None = None
+        self._loading_context: tuple[str, str] | None = None
         # Overview: the totals of every auction house and the best sellers here.
         self.factions = DataTable("home_factions", [
             Col("faction", "Auction house", width=170),
@@ -108,8 +115,42 @@ class MarketPage(Page):
                                                                          r["suffix"]),
                                                    self.shared.data_changed.emit()))]
 
+    # -- the context the item rows belong to --------------------------------------
+    def _active_context(self) -> tuple[str, str]:
+        return self.data.region, self.shared.ctx.market
+
+    def _rows_usable(self) -> bool:
+        """True when the item rows shown were read for the active region and
+        market and no items load of another region or market is in flight."""
+        shown = self._shown_context
+        return (shown is not None and shown == self._active_context()
+                and self._loading_context in (None, shown))
+
+    def _refused(self, row) -> bool:
+        """True when a row action must not write: the rows shown are not of
+        the active region and market, or `row` is not one of them. A region
+        change made with no reload (Settings reloaded or imported) starts the
+        reload of the new region here: no other load would come."""
+        if self._rows_usable():
+            if any(row is r for r in self.table.rows()):
+                return False
+            self.count.setText("Pick a row of the list shown, then try again.")
+            return True
+        shown, active = self._shown_context, self._active_context()
+        if (self._loading_context is None and shown is not None
+                and shown[0] != active[0]):
+            self.refresh()
+            self.count.setText("The region changed: the items are loading again for the new"
+                               " region. Try again when they show.")
+        else:
+            self.count.setText("Showing the items of another auction house or region: wait"
+                               " for the list to load, then try again.")
+        return True
+
     def _trade(self, row, kind) -> None:
         from .page_portfolio import trade
+        if self._refused(row):
+            return   # never written for another market or region
         r = dict(row, name=row.get("full_name") or row.get("base_name"),
                  min_price_now=row.get("min_price"))
         if trade(self, r, kind):
@@ -121,8 +162,16 @@ class MarketPage(Page):
             self.load_async(ctx, self._load_overview, self._show_overview, "overview",
                             channel="overview")
             return
+        context = self._active_context()
+        self._loading_context = context
         self.load_async((ctx, self.filter.text(), self.by_suffix.isChecked()), self._load,
-                        self._show, "items")
+                        lambda result: self._show(result, context), "items",
+                        on_error=self._load_failed)
+
+    def _load_failed(self, _message: str) -> None:
+        # the rows shown stay those of the last load that showed (refused
+        # while they are not of the active context)
+        self._loading_context = None
 
     def _load(self, params):
         """In a thread: the rows to show."""
@@ -131,8 +180,10 @@ class MarketPage(Page):
                                       faction=ctx.market)
         return item_rows(rows), total
 
-    def _show(self, result) -> None:
+    def _show(self, result, context: tuple[str, str] | None = None) -> None:
         rows, total = result
+        self._shown_context = context
+        self._loading_context = None
         self.table.set_rows(rows, keep="item_id")
         shown = f"{len(rows):,} of {total:,}" if total > len(rows) else f"{total:,}"
         self.count.setText(f"{shown} items  ·  {self.shared.context_text()}")
