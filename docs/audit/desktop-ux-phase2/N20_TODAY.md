@@ -284,6 +284,48 @@ ones (the test asserts them).
 | D4 Review flips (Open Flips ›) | 1 | 1 |
 | D5 Check the sync (Open Data › Status; the stage itself is on Today) | 1 | 1 |
 
+## The `set_pro_view` abort in CI (review P2-4)
+
+Dispatch run 51659020857 (head `d86f6c2`) died with `Fatal Python error:
+Aborted` in `widgets.py:66 set_pro_view`, called from the old
+`test_page_today.py:381`. What was done:
+
+- **Reproduced locally once**: the CI order in one process
+  (`tests/test_[a-o]* tests/test_page_today.py`, `-X faulthandler`, Python
+  3.13 / PySide6 6.10.1, offscreen) at `d86f6c2` ended with `Fatal Python
+  error: Segmentation fault` at the same frame (`widgets.py:66`, called from
+  `test_page_today.py:381`). It is intermittent: 1 crash in 11 full ordered
+  runs (1 of 1 plain; 0 of 1 with a trace written inside `set_pro_view`; 0 of 5
+  under gdb; 0 of 4 with every widget walked after each test).
+- **Where**: line 66 is the call `QApplication.allWidgets()` itself; no deeper
+  Python frame and no "Garbage-collecting" marker, so the crash is inside the
+  conversion of the C++ widget list into Python objects (each pointer without a
+  wrapper is typed through its vtable): one pointer of the process's widget list
+  was not a live widget at that moment. Walking every widget after each test
+  never crashed, so it is a transient state inside the test (loads in worker
+  threads, the previous test's window being disposed), not a widget left broken
+  by an earlier test. Probes ruled out the obvious candidates: the Python
+  wrappers of widgets deleted with `shiboken6.delete` (as `dispose()` does) and
+  ColumnFit's references to Qt's own child widgets are invalidated correctly,
+  and a garbage collection during the conversion does not happen (Python 3.12+
+  collects only between bytecodes; a stress probe with cyclic garbage did not
+  crash). The exact widget could not be identified (no native stack: the crash
+  did not happen under gdb).
+- **Fix**: `set_pro_view()` and `reset_all_column_orders()` no longer convert
+  every widget of the process. They walk the widgets they change, registered
+  when made (weak sets): every `DataTable`, the analyst parts outside tables
+  (`mark_pro_only`, the item sheet's cards) and the "Pro columns" boxes
+  (`pro_toggle`), skipping the ones already deleted. Same effect on every live
+  window (classic and new); the product path (header menu "Pro columns (every
+  table)", Settings' switch) is the same function.
+- **Tests**: `test_columns_and_analyst_sells_in_24h` calls the real
+  `set_pro_view()` again (commit `ac0e883`'s bypass removed);
+  `test_the_pro_columns_switch_walks_only_its_own_widgets` makes
+  `QApplication.allWidgets()` raise and checks that the switch still reaches
+  Today's table, an analyst part and a "Pro columns" box, and skips a deleted
+  table. The full suite in CI (one process, Linux and Windows) is the check
+  that the abort is gone; being intermittent, one green run does not prove it.
+
 ## Tests
 
 - `tests/test_page_today.py` (22): rules (split, order, postponed posts, D-06

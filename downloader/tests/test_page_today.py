@@ -450,6 +450,41 @@ def test_columns_and_analyst_sells_in_24h(window, monkeypatch):
     assert "market_name" in shown and page.table.rows()[2]["market_name"] == "(several)"
 
 
+def test_the_pro_columns_switch_walks_only_its_own_widgets(window, monkeypatch, qapp):
+    """Review P2-4: set_pro_view() (header menu "Pro columns (every table)",
+    Settings' switch) no longer converts every widget of the process
+    (QApplication.allWidgets(), where the CI abort happened): it walks the
+    tables, analyst parts and "Pro columns" boxes registered when they were
+    made, and skips the ones already deleted. Same effect on a live window."""
+    import shiboken6
+    from PySide6.QtWidgets import QWidget
+    from auction_forever.gui.widgets import (Col, DataTable, mark_pro_only, pro_toggle,
+                                             reset_all_column_orders)
+    page = today(window, monkeypatch, held=held_rows()[:2])
+
+    def forbidden():
+        raise AssertionError("QApplication.allWidgets() walked")
+    monkeypatch.setattr(QApplication, "allWidgets", staticmethod(forbidden))
+    prefs = window.shared.prefs
+    part = mark_pro_only(QWidget())
+    box = pro_toggle(prefs)
+    gone = DataTable("flips", [Col("a", "A"), Col("b", "B", pro=True)], prefs)
+    shiboken6.delete(gone)                       # deleted before the switch: skipped
+    set_pro_view(prefs, True)
+    QApplication.processEvents()
+    shown = [c.key for i, c in enumerate(page.table.cols) if not page.table.view.isColumnHidden(i)]
+    assert "sell_prob_24h" in shown and prefs["pro_columns"] is True
+    assert not part.isHidden()
+    assert box.isChecked()
+    set_pro_view(prefs, False)
+    QApplication.processEvents()
+    assert part.isHidden() and not box.isChecked()
+    shown = [c.key for i, c in enumerate(page.table.cols) if not page.table.view.isColumnHidden(i)]
+    assert "sell_prob_24h" not in shown
+    reset_all_column_orders(prefs)                # the other walk: same registry
+    assert prefs["column_order"] == {}
+
+
 def test_classic_today_elements_have_an_equivalent(window, monkeypatch):
     """The classic Today's elements (tests/data/nav_inventory.json, page
     "home") and where they are on the new Today."""
