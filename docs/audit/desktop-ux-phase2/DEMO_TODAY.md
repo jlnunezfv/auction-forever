@@ -12,6 +12,39 @@ nueva con la marca `AF-PREVIEW-COPY.txt` y arranca la app real en modo
 carpeta, no se descarga nada, no se escribe Data.lua y no hay ninguna conexión de
 red. Tu instalación real no se toca. Al acabar, borra la carpeta.
 
+## Update after review 1 (N-20 head `319924e`, N-25 head `d415d2a`)
+
+This branch now merges N-20 `319924e` (which contains N-25 `d415d2a`). What
+changes in the script below:
+
+- **Preview (the demo runs in preview):** Today no longer recommends "Download
+  now" / "Update market data". With old data the risk says the age and
+  "Downloads are off in preview: the pages show the market data already in the
+  copy." (no button).
+- **Analyst view:** "Pro columns" (a table header's right-click menu) shows
+  "Sells in 24 h" with values (e.g. 62 %), no longer empty.
+- **Detail panel (Enter):** the Queue button is no longer listed as a value
+  line; the Queue button of the panel stays.
+- **Column widths:** dragging the edge of Item (or Why) on a large window no
+  longer makes the table scroll sideways in a smaller one; "Reset widths" in
+  the header menu still clears the width.
+- **Error stage (min 6–8, Simulate › "Error (write failed)"):** Recover is the
+  first card at every width, so the first Queue is lower. Measured (px to
+  scroll, What moved closed / open): 1280×720@100 0 / 130, @125 62 / 218,
+  @150 173 / 345; 1366×768@100 0 / 82, @125 96 / 252, @150 141 / 297;
+  1920×1080@100 0 / 0, @125 0 / 0, @150 0 / 130. The Recover action itself is
+  at 0 px (header and first card). Full tables, also for stale data, in
+  `N20_TODAY.md`.
+- **Header:** the "Next safe action" text wraps: two lines at 8 of the 9 sizes
+  (one line only at 1920×1080@100), three at 1366×768@125 with Error. Design
+  30 §4.1 asks for one line: please say whether this is acceptable.
+- **Clicks (min 3–5, 9–10):** now counted from real mouse clicks in the test:
+  2 (Queue + Open Sell queue), 2 (Review + Confirm), 1, 1, 1.
+- **Differences from the prototype v2.3.1** are listed in `N20_TODAY.md`
+  (card order, Buy summary, queued rows in Sell opportunities, KPI strip,
+  header lines).
+- Windows results (pytest, exe and captures) for this head: in PR #188.
+
 ## Cómo arrancar
 
 En `downloader/`, con Python 3.12 o posterior y `pip install -r requirements.txt`
