@@ -139,6 +139,10 @@ class Shared(QObject):
                  region: str = "eu", settings_rev: int | None = None):
         super().__init__()
         self._pool = None  # threads that read for the pages (see background)
+        # work / done / failed of the running background jobs, held here so
+        # that they are released on the window's thread (see background)
+        self._jobs: dict[int, tuple] = {}
+        self._job_keys = itertools.count(1)
         self.data = MarketData(Path(db_path), region)
         self.prefs = prefs
         self.actions = actions or {}
@@ -176,20 +180,26 @@ class Shared(QObject):
                    pool: bool = False) -> None:
         """Run work() in a thread, then done(result) on the window's thread
         (failed(message) there if it raised). pool=True: in one of the two
-        threads kept for the pages' reads (their database cache stays warm)."""
+        threads kept for the pages' reads (their database cache stays warm).
+
+        work, done and failed (a page's bound methods and closures, so the page
+        and the Qt objects it holds) are held in self._jobs and released on the
+        window's thread when the job ends, never in the worker: if the page went
+        away meanwhile (a window disposed, the layout switched), the worker
+        would otherwise drop the last reference and Qt objects would be
+        destroyed outside the window's thread (N-20 review P2-4)."""
+        key = next(self._job_keys)
+        self._jobs[key] = (work, done, failed)
+
         def run():
             try:
                 with profiling.task(name):  # profiled while profiling is on (Log page)
-                    result = work()
+                    result = self._jobs[key][0]()
+                outcome = (True, result)
             except Exception as exc:  # shown, not raised: the window must go on
                 log.exception("%s failed", name)
-                message = f"{name} failed: {exc}"
-                self.post(lambda: self.status.emit(message))
-                if failed is not None:
-                    self.post(lambda: failed(message))
-                return
-            if done is not None:
-                self.post(lambda: done(result))
+                outcome = (False, f"{name} failed: {exc}")
+            self.post(lambda: self._job_finished(key, *outcome))
 
         if pool:
             if self._pool is None:
@@ -199,6 +209,17 @@ class Shared(QObject):
             self._pool.submit(run)
             return
         threading.Thread(target=run, name=name, daemon=True).start()
+
+    def _job_finished(self, key: int, ok: bool, payload) -> None:
+        """On the window's thread: the end of a background job."""
+        _work, done, failed = self._jobs.pop(key)
+        if ok:
+            if done is not None:
+                done(payload)
+            return
+        self.status.emit(payload)
+        if failed is not None:
+            failed(payload)
 
     # -- log -----------------------------------------------------------------
     def add_log(self, text: str) -> None:
