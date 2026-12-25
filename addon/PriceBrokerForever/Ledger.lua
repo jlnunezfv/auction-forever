@@ -433,6 +433,9 @@ function Ledger.OnEnterWorld(isLogin, isReload)
     end
     if known and known ~= now then
         Ledger.Write("untracked", now - known, now)
+        if first and ns.Intent then   -- report 45 B2a Q5: gold gone without a record (login, /reload)
+            ns.Intent.MoneyGap(UnitName and UnitName("player") or nil, now - known, now)
+        end
     end
     Ledger.money = now
     char.money, char.updatedAt = now, time()

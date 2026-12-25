@@ -161,3 +161,24 @@ def test_price_broker_build_with_tsm_bridge(tmp_path):
     assert sorted(p.name for p in (folder / "OribosExchange").iterdir()) == [
         "Bridge.lua", "OribosExchange.toc"]
     assert ai.zip_version(data, "PriceBrokerForever") == "1.17.0"
+
+
+def test_b2a_release_2_14_0_is_offered_over_an_installed_2_13_0(tmp_path):
+    """Report 45 B2a, PO R-04: the repository's Price Broker Forever is 2.14.0
+    and the version check tells an installation of 2.13.0 to update."""
+    from pathlib import Path
+    PB = "PriceBrokerForever"
+    repo_toc = (Path(__file__).resolve().parents[2] / "addon" / PB / f"{PB}.toc")
+    text = repo_toc.read_text(encoding="utf-8-sig")
+    assert "## Version: 2.14.0" in text
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr(f"{PB}/{PB}.toc", text)
+    latest = ai.zip_version(buf.getvalue(), PB)
+    installed_dir = tmp_path / PB
+    installed_dir.mkdir()
+    (installed_dir / f"{PB}.toc").write_text(text.replace("2.14.0", "2.13.0"), encoding="utf-8")
+    installed = ai.toc_version(installed_dir, PB)
+    assert (installed, latest) == ("2.13.0", "2.14.0")
+    assert ai.version_check_text(PB, installed, latest).endswith("UPDATE NEEDED")
+    assert ai.version_check_text(PB, latest, latest).endswith("up to date")

@@ -101,7 +101,8 @@ function BuyUI.FinishResolve(ask)
     if not BuyUI.AskValid(ask) then
         return false, BuyUI.RESOLVE.stale
     end
-    return Buy.Resolve(ask.outcome, ask.id)
+    -- this two-step answer is the confirmation; it showed Buy.ResolveImpact
+    return Buy.Resolve(ask.outcome, ask.id, true)
 end
 
 -- Why Ask price would be refused for these units, as Buy:Start would say
@@ -833,6 +834,10 @@ function BuyUI:Refresh()
             local text = ask.outcome == "bought"
                 and string.format(R.arrivedConfirm, open.quantity or 0, open.name or "?", ns.MoneyText(open.total or 0))
                 or string.format(R.notArrivedConfirm, open.quantity or 0, open.name or "?")
+            local impact = Buy.ResolveImpact and Buy.ResolveImpact(ask.outcome, open)
+            if impact then
+                text = text .. "\n\n" .. impact
+            end
             d.hint:SetText((ask.outcome == "bought" and "Record that it arrived?" or "Record that it did not arrive?")
                 .. "\n\n" .. text .. "\n\n" .. C("muted", R.notSure))
             d.resolveYes:SetText(ask.outcome == "bought" and R.arrivedYes or R.notArrivedYes)

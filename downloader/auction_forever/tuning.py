@@ -98,6 +98,7 @@ FL = "auction_forever.flipresults"
 FB = "auction_forever.flipbudget"
 FS = "auction_forever.flipsupport"
 BL = "auction_forever.buylist"
+AS = "auction_forever.autospend"
 SR = "auction_forever.sellresults"
 CK = "auction_forever.checks"
 BT = "auction_forever.backtest"
@@ -618,6 +619,30 @@ PARAMS: tuple[Param, ...] = (
           " The flips with the highest expected profit go first. 0 = no automatic flip is"
           " sent.",
           ((BL, "AUTO_BUDGET", 1),)),
+    Param("flip_auto_spend_cap", "flip", "Automatic flips: spending limit", 0, "money", 0,
+          1e12,
+          "Most gold automatic flips may spend in the window below, on this account and"
+          " region together: every character, auction house, session, installation and"
+          " export counts, and no reset starts it again (not at midnight, at /reload or"
+          " when you change a setting). Purchases still waiting for the game's answer and"
+          " gold that left a character without a record count too. 0 (the default) = no"
+          " automatic purchase. Your own entries and crafting reagents never use it. Price"
+          " Broker checks it at Ask price and again at Confirm; automatic purchases are"
+          " made only on the installation chosen in Buy, Buy list, Prepared for addon (a"
+          " WTF folder copied to another computer keeps the same installation id: the"
+          " limit holds only if one of them buys automatically). Not guaranteed: a game"
+          " closed without saving after an automatic purchase (with gold also coming in that"
+          " session), a SavedVariables file restored before the app imported, two computers"
+          " with two apps, or a clock moved forward can let it be exceeded by up to one"
+          " limit per event. A higher limit asks for a confirmation."
+          " Every change is written to the audit log.",
+          ((AS, "CAP", 1),)),
+    Param("flip_auto_spend_window", "flip", "Automatic flips: spending window", 1, "days", 1,
+          7,
+          "1 = the last 24 hours (rolling, the default), 7 = the last 7 days (rolling); other"
+          " values count as the nearer of the two. A shorter window set here frees nothing"
+          " at once: the app sends the longer one until it has passed since the change.",
+          ((AS, "WINDOW_DAYS", 1),)),
     Param("flip_auto_max_age", "flip", "Automatic flips: market data at most", 6.0, "hours",
           0.5, 48, "An automatic flip goes only when the auction scan its statistics run"
           " read is at most this old (the same age Price Broker shows). Unknown age (data"

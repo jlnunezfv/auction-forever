@@ -126,6 +126,8 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
         state["cfg"] = new_cfg
         state["problems"] = []
         tuning.apply(new_cfg.analysis)
+        # report 45 B2a (Q7): a change of the automatic spending limit is audited
+        shared.store.note_auto_spend(new_cfg.region)
         # report 45 C1: Data.lua is written with these settings now; an export
         # made with the ones before (a statistics run started earlier) never
         # replaces it
@@ -966,6 +968,9 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path) -> int:
     for runner in runners.values():
         runner.start()
     QTimer.singleShot(3000, check_ingame)
+    # report 45 B2a, third review P2-5: a limit changed outside Settings (config
+    # edited by hand) is audited at start too, not only at the next save
+    QTimer.singleShot(5000, lambda: shared.store.note_auto_spend(state["cfg"].region))
     QTimer.singleShot(60_000, runners["backup"].request)  # one is due? (then every hour)
     window.show()
     if state["problems"]:

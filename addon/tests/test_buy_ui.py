@@ -186,7 +186,7 @@ class GoldenTest(BuyUICase):
                 self.linen("{ unitPrice = 800, quantity = 40 }")
                 self.send_linen(10)
                 self.lua.execute("Mock.RunTimers()")
-                self.buy.Resolve(outcome)
+                self.buy.Resolve(outcome, None, True)   # the screen's two steps confirm
 
             with self.subTest(outcome=outcome):
                 snap = self.run_both(ui, api)
@@ -392,7 +392,7 @@ class ResolveIdentityTest(BuyUICase):
         self.assertIn("Nothing was recorded", msg)
         self.assertIsNotNone(self.db().buyOpen)
         self.assertEqual(self.remaining(entry), 20)
-        ok, _ = self.buy.Resolve("failed", self.buy.OpenId())
+        ok, _ = self.buy.Resolve("failed", self.buy.OpenId(), True)
         self.assertTrue(ok)
         self.assertEqual(self.remaining(entry), 30)
 

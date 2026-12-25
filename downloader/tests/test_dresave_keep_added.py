@@ -201,9 +201,10 @@ def test_po_case_100_authorised_60_bought_edit_price_reexport_reload_40_left(env
 
 
 def test_po_case_control_a_new_added_would_have_reset_the_count(env):
-    """Control: the same steps with the old behaviour (a new added_at on save)
-    authorise the 60 units already bought again, so the test above checks the
-    protection and not the harness."""
+    """Control: the same steps with a new count authorise the 60 units already
+    bought again, so the test above checks the protection and not the harness.
+    Since report 45 B2a the addon counts per buy intent: a new added_at alone
+    no longer resets the count (the intent id is kept); a new intent id does."""
     db, folder, clock = env
     store = WatchlistStore(db.path)
     store.add_shopping(REGION, HOME, ITEM, "", 40, 100, 80)
@@ -213,6 +214,11 @@ def test_po_case_control_a_new_added_would_have_reset_the_count(env):
     conn = db.conn
     conn.execute("UPDATE my_shopping SET max_price = 45, added_at = ? WHERE item_id = ?",
                  (clock[0], ITEM))
+    conn.commit()
+    s.app_data = export(db.path, folder)
+    s.reload()
+    assert s.remaining(_entry(s)) == 40          # B2a: the old reset is gone too
+    conn.execute("UPDATE my_shopping SET intent_id = 'L-other' WHERE item_id = ?", (ITEM,))
     conn.commit()
     s.app_data = export(db.path, folder)
     s.reload()

@@ -544,6 +544,38 @@ def _v34(conn: sqlite3.Connection) -> None:
     listsync.ensure_schema(conn)
 
 
+@step(35, "store each purchase of the Buy tab once by its id and each buy list entry's intent")
+def _v35(conn: sqlite3.Connection) -> None:
+    """Report 45 B2a: additive only. my_buys (addon.db) gains buy_uid,
+    intent_id, auto, sent_at and total (NULL for every purchase imported before: they
+    keep their old key), with a unique index on (region, buy_uid) for the
+    rows that have one; the old key (ix_my_buys_key) stays on every row, so
+    an older app still opens the database (R-07), and two purchases with ids
+    that would share it are stored one second apart. my_shopping gains intent_id (NULL for
+    the entries already on the list: the addon keeps counting them as one
+    intent per item; no id is invented). auto_spend_state and buy_audit come
+    with the schema. No row is changed or deleted (row counts checked)."""
+    from . import autospend
+    from .dbfiles import schema_of
+
+    for table, cols in (("my_buys", (("buy_uid", "TEXT"), ("intent_id", "TEXT"),
+                                     ("auto", "INTEGER"), ("sent_at", "INTEGER"),
+                                     ("total", "INTEGER"))),
+                        ("my_shopping", (("intent_id", "TEXT"),))):
+        have = _columns(conn, table)
+        if not have:
+            continue
+        before = conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+        for name, kind in cols:
+            if name not in have:
+                conn.execute(f"ALTER TABLE {schema_of(conn, table)}.{table}"
+                             f" ADD COLUMN {name} {kind}")
+        after = conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+        if after != before:
+            raise RuntimeError(f"{table} has {after} rows, not {before}: nothing changed")
+    autospend.ensure_schema(conn)
+
+
 V22_COLUMNS = ("region", "character", "posted_at", "item_id", "suffix", "name", "quantity",
                "unit_price", "duration_h", "deposit", "suggested", "market", "realm",
                "imported_at", "lowest", "others", "ah_state", "app_price", "sell_within",

@@ -486,20 +486,75 @@ def import_broker(conn, db: dict, region: str, now: float | None = None) -> tupl
             continue
         # PR 5 (A4-17): the section of the buy list it was bought from
         buy_for = str(e["source"]) if e.get("source") in BUY_FOR else None
-        buys.append((region, e.get("market"), str(e.get("character") or ""), at, item,
+        # report 45 B2a: the purchase's id (at = the time of Confirm, resolvedAt = the answer)
+        uid = str(e["id"]) if e.get("id") else None
+        # the time of Confirm, as every app version stores it: an older app
+        # importing the same file finds the row (R-07)
+        bought_at = at
+        buys.append((region, e.get("market"), str(e.get("character") or ""), bought_at, item,
                      str(e.get("suffix") or ""), qty, unit, "buy tab", _num(e.get("resell")),
-                     buy_for))
+                     buy_for, uid, str(e["intentId"]) if e.get("intentId") else None,
+                     1 if (uid and e.get("auto")) else (0 if uid else None), at if uid else None,
+                     _num(e.get("total")) if uid else None))
     if buys:
+        from . import autospend
         with addon_tx(conn):  # addon.db only
-            conn.executemany(
-                "INSERT OR IGNORE INTO my_buys (region, market, character, bought_at, item_id,"
-                " suffix, quantity, unit_price, source, paper, target_price, buy_for)"
-                " VALUES (?,?,?,?,?,?,?,?,?,0,?,?)", buys)
+            fresh: list = []
+            batch: dict = {}
+            for b in buys:
+                uid = b[11]
+                if uid:
+                    # content = item, units, price, suffix, auto, time of Confirm:
+                    # the same id at another time is a reused id (a restored file)
+                    content = (b[4], b[6], b[7], b[5], b[13], b[14])
+                    old = conn.execute("SELECT item_id, quantity, unit_price, suffix, auto,"
+                                       " sent_at FROM my_buys WHERE region=? AND buy_uid=?",
+                                       (region, uid)).fetchone()
+                    first = tuple(old) if old else batch.get(uid)
+                    if first is not None:
+                        if first != content:
+                            autospend.record_conflict(conn, region, uid, now, content)
+                        continue      # stored once by its id (a repeated or reordered import)
+                    batch[uid] = content
+                    # third review P2-4: the same purchase imported earlier without
+                    # its id (an older app, or after going back to one) is adopted,
+                    # never stored a second time. The older app stored bought_at =
+                    # the time of Confirm.
+                    adopted = conn.execute(
+                        "UPDATE my_buys SET buy_uid=?, intent_id=?, auto=?, sent_at=?, total=?,"
+                        " bought_at=? WHERE rowid = (SELECT rowid FROM my_buys WHERE region=?"
+                        " AND character=? AND bought_at=? AND item_id=? AND suffix=?"
+                        " AND quantity=? AND unit_price=? AND source=? AND paper=0"
+                        " AND buy_uid IS NULL LIMIT 1)",
+                        (uid, b[12], b[13], b[14], b[15], b[3], region, b[2], b[14], b[4],
+                         b[5], b[6], b[7], b[8])).rowcount
+                    if adopted:
+                        continue
+                    # two purchases with ids sharing the old key (same second, item,
+                    # units, price): the later one takes the next free second (R-07)
+                    b = b[:3] + (autospend.free_second(conn, (b[0], b[2], b[3], b[4], b[6], b[7],
+                                                              b[8])),) + b[4:]
+                fresh.append(b)
+                conn.execute(
+                    "INSERT OR IGNORE INTO my_buys (region, market, character, bought_at, item_id,"
+                    " suffix, quantity, unit_price, source, paper, target_price, buy_for,"
+                    " buy_uid, intent_id, auto, sent_at, total)"
+                    " VALUES (?,?,?,?,?,?,?,?,?,0,?,?,?,?,?,?,?)", b)
             # purchases imported before PR 5 get what they were for (nothing else changes)
             conn.executemany(
                 "UPDATE my_buys SET buy_for = ? WHERE region=? AND character=? AND bought_at=?"
                 " AND item_id=? AND quantity=? AND unit_price=? AND source=? AND buy_for IS NULL",
-                [(b[10], b[0], b[2], b[3], b[4], b[6], b[7], b[8]) for b in buys if b[10]])
+                [(b[10], b[0], b[2], b[3], b[4], b[6], b[7], b[8]) for b in fresh if b[10]])
+    if isinstance(db.get("autoIncident"), dict):
+        from . import autospend
+        with addon_tx(conn):
+            autospend.note_incident(conn, region, db["autoIncident"], now)
+    audits = [e for e in _list(db.get("buyAudit")) if isinstance(e, dict) and _num(e.get("at"))]
+    if audits:
+        from . import autospend
+        with addon_tx(conn):
+            for e in audits:
+                autospend.import_audit(conn, region, e)
     tries = []
     for e in _list(db.get("buyTries")):
         if not isinstance(e, dict):

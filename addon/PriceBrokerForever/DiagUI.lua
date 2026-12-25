@@ -432,9 +432,9 @@ function DiagUI.Resolve(outcome, snapshot)
     -- Buy's own identity check too (10G.2-F2 PR 128, ns.Buy.OpenId), when present:
     -- the final check then also runs inside the single implementation.
     if ns.Buy.OpenId and snapshot.openId ~= nil then
-        return ns.Buy.Resolve(outcome, snapshot.openId)
+        return ns.Buy.Resolve(outcome, snapshot.openId, true)   -- step 2 showed the impact
     end
-    return ns.Buy.Resolve(outcome)
+    return ns.Buy.Resolve(outcome, nil, true)
 end
 
 local function Money(v)
@@ -477,7 +477,8 @@ function DiagUI.ResolveStep2(snapshot, outcome, done)
     return {
         title = bought and "Log this purchase as bought?" or "Log this purchase as failed?",
         height = 220,
-        extra = { ok and text or fmt, "This cannot be undone from the addon; the trace keeps your answer." },
+        extra = { ok and text or fmt, (ns.Buy.ResolveImpact and ns.Buy.ResolveImpact(outcome) or "")
+            .. " This cannot be undone from the addon; the trace keeps your answer." },
         confirmText = bought and (R.arrivedYes or DiagUI.RESOLVE.arrivedYes)
             or (R.notArrivedYes or DiagUI.RESOLVE.notArrivedYes),
         cancelText = "Not now",

@@ -19,7 +19,7 @@ follow_imports = "silent"
 files = [
     "auction_forever/addonjob.py", "auction_forever/api.py", "auction_forever/app.py",
     "auction_forever/archive.py", "auction_forever/background.py",
-    "auction_forever/backup.py", "auction_forever/buylist.py",
+    "auction_forever/autospend.py", "auction_forever/backup.py", "auction_forever/buylist.py",
     "auction_forever/cancellations.py", "auction_forever/compact.py", "auction_forever/dbtx.py",
     "auction_forever/schema.py", "auction_forever/settings.py",
     "auction_forever/dataquality.py", "auction_forever/dbfiles.py",

@@ -17,14 +17,12 @@ Matrix (test id -> finding -> fixing PR):
   E0:A-journal       the journal records the queue price as the
                      recommendation followed (APP_QUEUE_PRICE, POST) A2b (phase 2) (decision 4)
   E0:D-source        the unit counter starts again when the same item
-                     arrives with another source (manual -> flip)    B2 (phase 2) (decisions 8, 10)
+                     arrives with another source (manual -> flip)    B2a (fixed: intents per item)
   E0:D-resave        re-saving a manual entry (new added) starts the
-                     counter again                                   B2 (phase 2) (decision 8)
-                     (interim: the app keeps added_at when an entry
-                     is edited, downloader/tests/test_dresave_keep_added.py;
-                     the addon still restarts on any new added)
+                     counter again                                   B2a (fixed: intents per item;
+                                                                     the app also keeps added_at, #163)
   E0:D-flipback      a flip that leaves the list and comes back
-                     starts its counter again                        B2 (phase 2) (decision 8)
+                     starts its counter again                        B2a (fixed: intents per item)
   E0:F9-reexport     age from generatedAt: a re-export of old data
                      shows fresh prices                              A0
   E0:F9-recompute    statistics recomputed over old scans show fresh
@@ -178,7 +176,6 @@ class BuyCounterTest(tpb.BrokerTestCase):
         self.lua.execute(f"PriceBrokerForever_AppData.shopping = {{ {entry_lua} }}")
         self.lua.execute("ns_.Buy.PruneFirstSeen()")
 
-    @e0("E0:D-source fixed by PR B2 (phase 2)")
     def test_D_flip_of_the_same_item_does_not_widen_what_was_bought(self):
         """Decision 10: authorised 100, bought 100, then an automatic flip of
         4,302 of the same market, item and suffix: 0 left."""
@@ -186,7 +183,6 @@ class BuyCounterTest(tpb.BrokerTestCase):
                   ' units = 4302, resell = 146, source = "flip" }')
         self.assertEqual(self.remaining(self.entry()), 0)
 
-    @e0("E0:D-resave fixed by PR B2 (phase 2)")
     def test_D_resaving_the_manual_entry_does_not_reset_what_was_bought(self):
         """Decision 8: editing the entry (INSERT OR REPLACE writes a new added)
         does not start the count again."""
@@ -194,7 +190,6 @@ class BuyCounterTest(tpb.BrokerTestCase):
                   ' units = 100, resell = 80, source = "list", added = time() + 1 }')
         self.assertEqual(self.remaining(self.entry()), 0)
 
-    @e0("E0:D-flipback fixed by PR B2 (phase 2)")
     def test_D_flip_back_after_a_load_without_it_does_not_reset(self):
         flip = ('{ market = "pve_horde", itemID = 2592, suffix = "", maxPrice = 500, units = 50,'
                 ' resell = 900, source = "flip" }')

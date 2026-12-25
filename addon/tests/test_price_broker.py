@@ -55,6 +55,7 @@ class BrokerTestCase(unittest.TestCase):
     def setUp(self):
         self.lua = lua51.LuaRuntime(unpack_returned_tuples=True)
         self.lua.execute((HERE / "broker_mock.lua").read_text())
+        self.lua.execute("math.randomseed(4242)")   # same installation ids in every run
         if getattr(self, "extra_mock", None):  # more fakes, before the addon's files load
             self.lua.execute(self.extra_mock)
         if self.app_data:
@@ -73,6 +74,17 @@ class BrokerTestCase(unittest.TestCase):
         if self.lift_auto_flip_lock and self.ns.Buy:
             self.ns.Buy.AUTO_FLIPS_LOCKED = False
         self.lua.execute('Mock.FireEvent("ADDON_LOADED", "PriceBrokerForever")')
+        if self.lift_auto_flip_lock and self.ns.Intent:
+            self.allow_auto_spend()
+
+    def allow_auto_spend(self, cap=10 ** 12, window_h=24):
+        """Report 45 B2a: an automatic flip is bought only within the app's
+        spending limit (AppData.autoSpend) and on the installation it names.
+        Tests of the buy mechanics behind the lock get a limit that fits every
+        purchase, for this installation (test_intent_b2a.py checks the limit)."""
+        self.lua.execute(f"""local app = PriceBrokerForever_AppData
+            if app then app.autoSpend = app.autoSpend or {{ cap = {cap}, windowH = {window_h},
+              install = '{self.ns.Intent.Install()}' }} end""")
 
     def run_lua(self, code):
         return self.lua.execute(code)
@@ -852,7 +864,7 @@ class BuyAndInventoryTest(BrokerTestCase):
         printed = "\n".join(self.mock.printed.values())
         self.assertIn("Buy list: 3 here (4 in every market)", printed)
         _files, meta = toc()
-        self.assertEqual(meta["Version"], "2.13.0")
+        self.assertEqual(meta["Version"], "2.14.0")
 
     def test_buy_tab_list_and_flow(self):
         self.assertEqual(self.ui.tab.text, "AF-Buy")   # PO 17-12: AF- prefix (10G.2-B: "Buy")
@@ -1045,17 +1057,19 @@ class BuyAndInventoryTest(BrokerTestCase):
         self.assertEqual(remaining(self.ns, other), 5)
 
     def test_remaining_counts_purchases_since_added_same_suffix_and_market(self):
+        # crafting materials keep the counter per start time (report 45 B2a, Q3), seeded
+        # from the log; resale entries count per intent (test_intent_b2a.py)
         self.lua.execute("""
             PriceBrokerForeverDB.buyLog = {
-              { at = 1767225600 - 50, itemID = 2592, quantity = 2, source = "list", market = "pve_horde" },
-              { at = 1767225600 - 500, itemID = 2592, quantity = 3, source = "list", market = "pve_horde" },
-              { at = 1767225600 - 40, itemID = 2592, quantity = 1, source = "list", suffix = "of the Bear" },
-              { at = 1767225600 - 30, itemID = 2592, quantity = 4, source = "list", market = "pvp_horde" },
-              { at = 1767225600 - 20, itemID = 2592, quantity = 1, source = "list" },
+              { at = 1767225600 - 50, itemID = 2592, quantity = 2, source = "craft", market = "pve_horde" },
+              { at = 1767225600 - 500, itemID = 2592, quantity = 3, source = "craft", market = "pve_horde" },
+              { at = 1767225600 - 40, itemID = 2592, quantity = 1, source = "craft", suffix = "of the Bear" },
+              { at = 1767225600 - 30, itemID = 2592, quantity = 4, source = "craft", market = "pvp_horde" },
+              { at = 1767225600 - 20, itemID = 2592, quantity = 1, source = "craft" },
             }
         """)
-        e = self.lua.eval('{ market = "pve_horde", itemID = 2592, suffix = "", units = 10, source = "list",'
-                          ' added = 1767225600 - 100 }')
+        e = self.lua.eval('{ market = "pve_horde", itemID = 2592, suffix = "", units = 10, source = "craft",'
+                          ' since = 1767225600 - 100 }')
         self.assertEqual(self.lua.eval("function(ns, e) return ns.Buy.Remaining(e) end")(self.ns, e), 7)
 
     def test_first_seen_of_flips_dropped_when_the_flip_is_gone(self):
@@ -1153,7 +1167,8 @@ class BuyAndInventoryTest(BrokerTestCase):
         self.assertEqual(log, self.buy.MAX_LOG)
 
     ENTRIES = {
-        "list": '{ market = "pve_horde", itemID = 2592, suffix = "", units = 10, source = "list", added = %d }',
+        "list": '{ market = "pve_horde", itemID = 2592, suffix = "", units = 10, source = "list", added = %d,'
+                ' intentId = "intent-1" }',
         "craft": '{ market = "pve_horde", itemID = 2592, suffix = "", units = 10, source = "craft", since = %d }',
     }
 
@@ -1170,7 +1185,11 @@ class BuyAndInventoryTest(BrokerTestCase):
             self.assertEqual(self.remaining(e), 0, source)
         self.flood_log(self.buy.MAX_LOG + 20)
         log = self.lua.globals().PriceBrokerForeverDB.buyLog
-        self.assertNotIn(2589, [log[i].itemID for i in range(1, len(log) + 1)])  # evicted
+        # report 45 B2a: the flip's purchase has an id the app has not stored yet: kept;
+        # the rows without an id (legacy, here the flood) are dropped first
+        items = [log[i].itemID for i in range(1, len(log) + 1)]
+        self.assertEqual(items.count(2589), 1)
+        self.assertEqual(len(log), self.buy.MAX_LOG)
         self.assertEqual(self.remaining(entry), 0)
         self.reload()
         self.ui.tab.Click(self.ui.tab)
@@ -1188,11 +1207,14 @@ class BuyAndInventoryTest(BrokerTestCase):
             e.units = 15                                   # updated by the app: same entry
             self.assertEqual(self.remaining(e), 11, source)
             again = self.lua.eval(lua % (now - 10))         # removed and added again: new start
+            if source == "list":                           # B2a: a new intent from the app
+                again.intentId = "intent-2"
             again.units = 15
             self.assertEqual(self.remaining(again), 15, source)
             count(self.ns, again, 2)
             self.assertEqual(self.remaining(again), 13, source)
-        # a flip that left the list and came back starts again (new first-seen time)
+        # report 45 B2a: a flip that left the list and came back keeps what it bought
+        # (its intent, E0:D-flipback); its old first-seen counter is still pruned
         entry = self.linen("{ unitPrice = 800, quantity = 40 }")
         self.buy_linen(30, 800)
         self.flood_log(self.buy.MAX_LOG)
@@ -1202,11 +1224,11 @@ class BuyAndInventoryTest(BrokerTestCase):
                          " table.remove(PriceBrokerForever_AppData.shopping, 1)")
         self.buy.PruneFirstSeen()
         self.assertIsNone(db.buyFirstSeen["pve_horde:2589::flip"])
-        self.assertIsNotNone(db.buyCount["pve_horde:2589::flip"])   # kept 30 days
-        self.assertEqual(self.remaining(entry), 30)
+        self.assertEqual(self.remaining(entry), 0)
         self.lua.execute("Mock.now = Mock.now + 31 * 86400")
         self.buy.PruneFirstSeen()
         self.assertIsNone(db.buyCount["pve_horde:2589::flip"])
+        self.assertEqual(db.intents["pve_horde:2589::resale"].n, 30)
 
     # -- review of PR 2, finding 3: the answer of the game goes to the purchase sent --
 
@@ -1317,6 +1339,11 @@ class BuyAndInventoryTest(BrokerTestCase):
         self.assertFalse(ok)
         self.assertIn("/pbf buy bought or /pbf buy failed", msg)
         self.lua.execute('SlashCmdList.PRICEBROKERFOREVER("buy failed")')
+        # report 45 B2a (third review P2-2): it frees part of the automatic
+        # spending limit, so the before/after is shown and must be confirmed
+        self.assertEqual(self.remaining(entry), 20)
+        self.assertIsNotNone(self.db().buyOpen)
+        self.lua.execute('SlashCmdList.PRICEBROKERFOREVER("buy failed confirm")')
         self.assertEqual(self.remaining(entry), 30)
         self.assertIsNone(self.db().buyOpen)
         self.assertTrue(self.buy.Start(self.buy, 1)[0])
@@ -1348,7 +1375,7 @@ class BuyAndInventoryTest(BrokerTestCase):
         self.assertEqual(self.remaining(entry), 20)              # still counted
         self.assertIsNotNone(self.db().buyOpen)
         # a purchase of an unrelated tab with nothing open is ignored
-        self.lua.execute('SlashCmdList.PRICEBROKERFOREVER("buy failed")')
+        self.lua.execute('SlashCmdList.PRICEBROKERFOREVER("buy failed confirm")')
         self.lua.execute("C_AuctionHouse.ConfirmCommoditiesPurchase(2592, 3)")
         self.lua.execute('Mock.FireEvent("COMMODITY_PURCHASE_SUCCEEDED")')
         self.assertEqual(len(self.db().buyLog), 0)

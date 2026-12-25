@@ -429,6 +429,88 @@ to Data.lua, grouped as added by you, for crafting and automatic flips, and what
 with the reason, with the time the app last wrote Data.lua (written is not loaded: the game
 reads it at the next /reload).
 
+**Buy intents and the automatic spending limit** (report 45 B2a, Dec 2026, Price
+Broker Forever 2.14.0; automatic flips stay locked, so these rules decide
+nothing until the product owner lifts the lock). **Purchase ids**: every purchase gets an id (installation +
+number) when you click Confirm, before the game answers; the app stores each id once (a
+repeated or reordered import adds nothing; the same id with other content is a conflict, kept
+apart and never acknowledged) and tells the addon which ids it holds (buyAck): the addon drops
+a purchase row only after that. **Buy intents**: the units of an entry count per intent
+(auction house + item + suffix), not per start time. Editing an entry (price, units, note),
+exporting again, /reload, or an entry changing from automatic to yours keeps the intent and
+what it bought: 100 authorised and 60 bought leave 40, and 200 after an edit leave 140.
+Removing an entry and adding it again is a new intent (a new id). An automatic flip never
+widens an intent: neither yours (100 bought of 100 leave 0) nor its own first
+recommendation. An automatic intent ends after 7 days of data at most 24 h old without it:
+only the time between two valid loads (at most 24 h apart) that both lacked it counts, so
+missing data, a failed export, no export or a long gap without valid data never count as it
+staying away. Every unit bought on the same item (by automatic intents and by your own
+entries, a total that closing an intent never lowers; only a purchase that did not happen,
+answered "It did not arrive" or failed in the game, gives units back) is carried into the next automatic intent of that item, over any
+number of expiries and however long ago it bought (30, 60, 180 days: product owner decision
+of 20 Dec 2026), until B2b can show the position was closed; and the new intent never
+authorises more than the one it replaces (an expired automatic intent, or an entry of yours
+removed in the app, which then stops authorising anything). So an expiry, time passing or a
+larger recommendation never authorises a purchase again. Your own entries and manual
+purchases are not limited by it: an entry of yours counts only its own purchases and, when a
+flip becomes yours, what that same flip bought; an entry added again after a flip is a new
+intent. An entry of before B2a removed and
+added again in the app (a newer date added) is a new intent; an intent id once closed never
+opens again at 0. **Spending limit**: automatic flips may spend at most
+0 (none) in 1 days (1 = the last 24 h, 7 = the last
+7 days, rolling) on the account and region: every character, auction house, session,
+installation and export counts, and no reset, session or export starts it again. Each purchase counts once (a
+union by id and time of Confirm of the purchases the app holds and those the addon has not
+exported yet; the higher total when both hold it), the purchase waiting for the game's answer
+counts by its id with the most it may still cost, and the purchase being decided, not open
+yet, is added once by the most it may cost (budget 20g, 10g spent, a 10g purchase: confirmed
+once, 0g left). The addon never gives an id the app already holds (a restored or copied
+SavedVariables file sets its counter back); the same id imported with another content or
+time is a conflict: never acknowledged, and automatic purchases pause until you confirm in
+Prepared for addon that you checked it. What is left is
+never negative and never widened by a new export. Price Broker checks it at Ask price and
+again at Confirm. A shorter window set in the app frees nothing at once: the app records the
+change and sends the longer window with each export until it has passed since the change (a
+new or restored SavedVariables file keeps it), and an export without the limit (an older app,
+an export error) never counts as a change of the window; a game clock behind the newest
+purchase pauses automatic purchases. Your own entries and crafting reagents never use the limit. **One
+installation**: two installations see each other's purchases only after an import and an
+export, so together they could spend twice the limit; automatic purchases are made only on
+the installation chosen in Buy, Buy list, Prepared for addon (none by default), and automatic
+purchases from two installations in one window pause them. A WTF folder copied to another
+computer keeps the same installation id: the limit holds only if one of them buys
+automatically. **Gold incident**: on the installation allowed to buy automatically with a
+limit above 0, gold that left a character without a record at login or /reload (the game may
+have closed before saving a purchase; at least 1g, whatever the character holds; a purchase
+of the same character still open explains its own total) pauses automatic purchases until the
+window has passed or you confirm in Prepared for addon that it was no automatic purchase;
+logging in again does not start it again, and a later gap adds to it, needs its own
+confirmation and reserves for a whole window from that gap (the pause shows that date). The
+app keeps every open incident it imported, each by its start, and sends them back with
+every export, so a SavedVariables file restored after the app imported it does not end it, a
+new gap after such a restore reserves beside it (it never hides it) and each incident counts
+once; one already confirmed never reserves again. An incident the app never imported (the file
+was restored before any import) is lost with that file. **What the limit does not guarantee** (report 45, third review): it is strict on
+the one installation allowed to buy automatically, with one app and one database, as long as
+the app imports every session before any SavedVariables file is restored. It can be exceeded,
+by up to one limit per event, when the game closes without saving after an automatic
+purchase and gold also came in during that session (the net gold at the next login does not
+drop, so no incident opens), when a SavedVariables file is restored with automatic purchases
+the app never imported, when two computers each run their own app and database (they never
+see each other's purchases), or when the computer clock is moved forward (the rolling window
+slides). Automatic flips stay locked (report 45 §18) until B2b and the product owner's
+decision.
+**Audit**: every change of the installation, the limit or the window, every confirmed
+incident and every checked conflict is written to an audit log with the value before and
+after; a change that makes more buying possible (a higher limit or, with a limit, a shorter
+window in Settings, an installation
+chosen, an incident or conflict confirmed, or "It did not arrive" answered in the game for an
+automatic purchase, which frees what it reserved) asks for a confirmation that shows both; the
+game's answer is imported to the same log. A limit changed outside Settings is audited when
+the app starts. History
+is never deleted. Your buy list shows the units bought for each entry and those of the same
+item bought in the 30 days before it was added.
+
 **Buying in the game** (Broker Buy tab, Price Broker Forever 1.5.0): the buy list (the
 items you add with Add to the buy list, craft reagents and, only when turned on, automatic
 flips) reaches the addon with the
@@ -459,8 +541,8 @@ again. Adding an item that is already on your buy list ("Add to the buy list..."
 budget picker again, for instance with a new max price) changes that entry and keeps the date
 it was added, so the units already bought stay counted: 100 authorised and 60 bought leave 40
 after the change, and 100 bought leave 0. To start a new count, remove the entry first and add
-it again: an entry removed and added again (a new date) starts a new count (report 45
-D-resave, until the per-decision counter of phase 2). Units count when the purchase
+it again: an entry removed and added again starts a new count (report 45 D-resave; since
+B2a per buy intent, above). Units count when the purchase
 is sent and are given back only when the game says it failed. Only one purchase is open at a
 time, because the game's answers do not say which purchase they are about: its answer goes
 to it even if you choose another item, click Refresh or Cancel, or close the auction house
