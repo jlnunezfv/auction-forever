@@ -29,17 +29,18 @@ pending or Error: those actions go to "Postponed" with the reason. With
 "load not confirmed" (D-06) the verb is "Check in AF-Sell, then post".
 
 Region (D-F2-06, PR #186 ECO-F5): the region is taken on the GUI thread when a
-load starts, the loader reads that region (``region_view``) and the rows are
-stamped with it (``_shown_region``). A click that would write the sell queue
-checks the stamp against the active region at click time and again after the
-confirmation; rows of another region are never queued (the page reads again).
-The helpers have the names and behaviour of #186's ``core.region_view`` and
-``core.stale_region``; once #186 is merged they are taken from core.
+load starts, the loader reads that region (``core.region_view``) and the rows
+are stamped with it (``_shown_region``). A click that would write the sell
+queue checks the stamp against the active region at click time and again
+after the confirmation; rows of another region are never queued (the page
+reads again). The stamped region also goes to ``Shared.queue_to_sell`` /
+``apply_queue`` (``region=``), which refuse it again at the write, and the
+queue buttons go off as soon as the region changes (``Shared.region_changed``),
+as in the classic Today.
 """
 
 from __future__ import annotations
 
-import copy
 import html
 import time
 from dataclasses import dataclass
@@ -52,6 +53,7 @@ from PySide6.QtWidgets import (QApplication, QFrame, QGridLayout, QHBoxLayout, Q
 
 from .. import alerts, broker_export, fmt, markets, preview
 from . import core, d04
+from .core import region_view, stale_region
 from .page import Page
 from .page_home import ACTION_ORDER, actions, push_text, queue_summary
 from .ui.detail import DetailPanel
@@ -63,32 +65,6 @@ from .ui.notice import LockedNotice
 from .ui.style import Themed, qss
 from .ui.sync import ERROR, PENDING, UNKNOWN, SyncChip, SyncModel, SyncView
 from .widgets import Col, DataTable
-
-
-# -- region stamp (PR #186) ------------------------------------------------------------
-def _region_view(data, region: str):
-    """Same as #186's core.region_view: a copy of `data` that reads `region`."""
-    view = copy.copy(data)
-    view.region = region
-    return view
-
-
-REGION_CHANGED = ("The region changed to {region} after this list was read: nothing was"
-                  " written. The list is loading again for {region}; try again when it"
-                  " shows.")
-
-
-def _stale_region(active: str, region: str | None) -> str:
-    """Same as #186's core.stale_region: "" when rows read for `region` may
-    be written now, else why nothing is written."""
-    if region is not None and region == active:
-        return ""
-    return REGION_CHANGED.format(region=str(active).upper())
-
-
-# #186 (claude/eco-f459-region) adds these to core; then the page uses core's.
-region_view = getattr(core, "region_view", _region_view)
-stale_region = getattr(core, "stale_region", _stale_region)
 
 
 # -- what goes where (pure) ------------------------------------------------------------
@@ -329,13 +305,19 @@ class Elided(QLabel):
 
 class ButtonDelegate(QStyledItemDelegate):
     """The action column of Sell opportunities: a button drawn in the cell
-    ("Queue"; "In queue" is drawn disabled). A click emits the model row."""
+    ("Queue"; "In queue" is drawn disabled). A click emits the model row.
+    set_enabled(False) draws every button disabled and ignores clicks (the
+    rows shown are of another region than the active one, ECO-F5)."""
 
     clicked = Signal(int)
 
     def __init__(self, enabled_text: str, parent=None):
         super().__init__(parent)
         self.enabled_text = enabled_text
+        self.enabled = True
+
+    def set_enabled(self, on: bool) -> None:
+        self.enabled = bool(on)
 
     def button_rect(self, rect: QRect) -> QRect:
         return rect.adjusted(4, 2, -4, -2)
@@ -349,14 +331,14 @@ class ButtonDelegate(QStyledItemDelegate):
         opt.rect = self.button_rect(option.rect)
         opt.text = str(text)
         opt.state = QStyle.StateFlag.State_Raised
-        if text == self.enabled_text:
+        if text == self.enabled_text and self.enabled:
             opt.state |= QStyle.StateFlag.State_Enabled
         widget = option.widget
         style = widget.style() if widget is not None else QApplication.style()
         style.drawControl(QStyle.ControlElement.CE_PushButton, opt, painter, widget)
 
     def editorEvent(self, event, model, option, index) -> bool:  # noqa: N802 - Qt name
-        if (event.type() == QEvent.Type.MouseButtonRelease
+        if (self.enabled and event.type() == QEvent.Type.MouseButtonRelease
                 and event.button() == Qt.MouseButton.LeftButton
                 and index.data(Qt.DisplayRole) == self.enabled_text
                 and self.button_rect(option.rect).contains(event.position().toPoint())):
@@ -585,6 +567,8 @@ class TodayPage(Page):
         self.risk_list: list[Risk] = []
         shared.my_auctions_changed.connect(self._fill_mine)
         shared.alerts_changed.connect(self._fill)
+        # ECO-F5: the queue buttons go off at once when the region changes
+        shared.region_changed.connect(self._region_check)
         self._push_timer = QTimer(self, interval=15_000)
         self._push_timer.timeout.connect(self._fill_breakdown)
         self._push_timer.start()
@@ -832,6 +816,15 @@ class TodayPage(Page):
         """"" when the rows shown are of the active region (they may be queued)."""
         return stale_region(self.data.region, self._shown_region)
 
+    def _region_check(self) -> None:
+        """Review sell list and the rows' Queue buttons are on only while the
+        rows shown are of the active region (ECO-F5)."""
+        usable = not self.rows_stale()
+        self.review_button.setEnabled(
+            usable and any(r.get("action") == QUEUE for r in self.rows["sell"]))
+        self.queue_delegate.set_enabled(usable)
+        self.table.view.viewport().update()
+
     def _refused(self) -> bool:
         stale = self.rows_stale()
         if not stale:
@@ -851,7 +844,8 @@ class TodayPage(Page):
         if row.get("action") != QUEUE or self._refused():
             return ""
         message = self.shared.queue_to_sell(row["item_id"], row.get("suffix"), row.get("units"),
-                                            market=row.get("market"))
+                                            market=row.get("market"),
+                                            region=self._shown_region or "")
         self.shared.mark_dirty("sellqueue")
         self._toast(message)
         self.refresh()
@@ -895,7 +889,7 @@ class TodayPage(Page):
             return 0
         if self._refused():
             return 0    # the region changed while the summary was open
-        added = self.shared.apply_queue(plan)
+        added = self.shared.apply_queue(plan, region=self._shown_region or "")
         kept = len(plan["kept"]) + len(plan["conflict"])
         message = (f"{added} added to the sell queue, {kept} kept as they were."
                    f" {core.saved_text(self.shared.store)}")
@@ -1021,7 +1015,7 @@ class TodayPage(Page):
         self.table.set_rows(self.rows["sell"], context=self.table_context(self.loaded_params()))
         self._fit_table_height()
         self._fit_more()
-        self.review_button.setEnabled(any(r.get("action") == QUEUE for r in self.rows["sell"]))
+        self._region_check()
         self.show_sync()
         self._fill_buy()
         self._fill_breakdown()

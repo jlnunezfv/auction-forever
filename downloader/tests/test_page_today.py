@@ -331,7 +331,7 @@ def test_queue_one_row_uses_the_rows_market(window, monkeypatch):
     # after PR #186 the row's stamped region goes along too (ECO-F5)
     assert [(a, {k: v for k, v in kw.items() if k != "region"}) for a, kw in calls] == \
         [((row["item_id"], row["suffix"], row["units"]), {"market": MARKET})]
-    assert calls[0][1].get("region", "eu") == "eu"
+    assert calls[0][1]["region"] == "eu"    # RC1: the stamped region, always passed
     queued = window.shared.data.sell_queue()
     assert [(e["market"], e["item_id"], e["units"], e["price"]) for e in queued] == \
         [(MARKET, 2589, 200, None)]
@@ -379,6 +379,38 @@ def test_a_region_change_after_the_read_writes_nothing(window, monkeypatch):
     assert page.review_sell_list() == 0
     window.shared.data.region = "eu"
     assert window.shared.data.sell_queue() == []
+
+
+def test_the_stamped_region_goes_to_the_write_and_the_buttons_go_off(window, monkeypatch):
+    """RC1 (#188 with #186): Review sell list gives apply_queue the region the
+    rows were read for, and Shared.region_changed turns Review sell list and
+    the rows' Queue buttons off until the rows of the new region show."""
+    page = today(window, monkeypatch)
+    regions = []
+    real = window.shared.apply_queue
+    monkeypatch.setattr(window.shared, "apply_queue",
+                        lambda plan, region=None: regions.append(region) or real(plan, region))
+    monkeypatch.setattr(page, "confirm", lambda plan, text: True)
+    assert page.review_sell_list() == 2 and regions == ["eu"]
+    window.shared.data.sell_queue()   # (read again by the page)
+    page = today(window, monkeypatch)
+    monkeypatch.setattr(page, "refresh", lambda: None)   # the rows of EU stay shown
+    queue_rows = [r for r in page.table.rows() if r.get("action") == QUEUE]
+    page.review_button.setEnabled(True)
+    page.queue_delegate.set_enabled(True)
+    assert window.shared.set_region("us")
+    QApplication.processEvents()
+    assert not page.review_button.isEnabled()
+    assert not page.queue_delegate.enabled
+    # a direct call is refused at click time, and the core refuses the old region too
+    calls = []
+    monkeypatch.setattr(window.shared, "queue_to_sell", lambda *a, **k: calls.append(k) or "")
+    for r in queue_rows:
+        assert page.queue_row(r) == ""
+    assert calls == []
+    assert real({"new": [{"market": MARKET, "item_id": 1, "suffix": "", "units": 1}],
+                 "rearm": [], "kept": [], "conflict": []}, region="eu") == 0
+    window.shared.set_region("eu")
 
 
 def test_the_loader_reads_the_region_it_was_given(window):

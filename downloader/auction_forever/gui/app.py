@@ -125,6 +125,25 @@ def drop_page_loads(window) -> None:
             tokens[channel] += 1
 
 
+def preview_path_problem(new_cfg, old_cfg, base: Path) -> str:
+    """In preview (N-05): a folder setting of `new_cfg` that changed from
+    `old_cfg` (the settings in use) or leads outside the copy in `base` ("" =
+    none; always "" when preview is off). Saving and reloading the settings
+    (run_gui's save_settings / reload_settings) refuse them with this text.
+    A module function, not a closure of run_gui, so that reload_settings and
+    save_settings only need the settings in use (state["cfg"]) and `base`,
+    and run on their own in a test (test_eco_f459_region) as in the app."""
+    if not preview.active():
+        return ""
+    changed = [k for k in preview.CONFIG_PATH_KEYS
+               if k not in preview.GAME_PATH_KEYS
+               and getattr(new_cfg, k, "") != getattr(old_cfg, k, "")]
+    problems = preview.config_problems(new_cfg, base)
+    if changed:
+        problems.insert(0, f"{', '.join(changed)}: folders cannot be changed.")
+    return f"{preview.DISABLED}: " + " ".join(problems) if problems else ""
+
+
 def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path,
             classic: bool = False) -> int:
     """The window plus a tray icon. Closing the window keeps the app in the tray.
@@ -227,32 +246,19 @@ def run_gui(base: Path, cfg_file: Path, load_valid_config, open_path,
             state["problems"] = new_problems
             status("Settings problem: " + " ".join(new_problems))
             return
-        outside = preview_path_problem(new_cfg)
+        outside = preview_path_problem(new_cfg, state["cfg"], base)
         if outside:   # N-05: a folder edited in config.json while the app runs
             status(f"Settings not reloaded: {outside}")
             return
         apply_config(new_cfg)
         status("Settings reloaded.")
 
-    def preview_path_problem(new_cfg) -> str:
-        """In preview (N-05): a folder setting that changed or leads outside
-        the copy ("" = none; always "" when preview is off)."""
-        if not preview.active():
-            return ""
-        changed = [k for k in preview.CONFIG_PATH_KEYS
-                   if k not in preview.GAME_PATH_KEYS
-                   and getattr(new_cfg, k, "") != getattr(state["cfg"], k, "")]
-        problems = preview.config_problems(new_cfg, base)
-        if changed:
-            problems.insert(0, f"{', '.join(changed)}: folders cannot be changed.")
-        return f"{preview.DISABLED}: " + " ".join(problems) if problems else ""
-
     def save_settings(new_cfg) -> str:
         from .. import archive
 
         if preview.active():
             new_cfg = preview.sanitize_config(new_cfg)   # the game folders stay empty
-            problem = preview_path_problem(new_cfg)
+            problem = preview_path_problem(new_cfg, state["cfg"], base)
             if problem:
                 return problem
 

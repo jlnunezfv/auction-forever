@@ -832,12 +832,20 @@ def _set_region_line() -> int:
 
 def _app_function(name: str, namespace: dict):
     """A function of app.run_gui, run on its own: its source is compiled with
-    `namespace` as what it finds around it in run_gui."""
+    app.py's module names (its imports and module functions, such as
+    preview_path_problem) plus `namespace` as what it finds around it in
+    run_gui."""
     import textwrap
+
+    from auction_forever.gui import app as app_module
     source = APP.read_text(encoding="utf-8")
     tree = ast.parse(source)
     node = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)
                 and n.name == name)
+    names = dict(vars(app_module))
+    names.update(namespace)
+    namespace.clear()
+    namespace.update(names)
     exec(compile(textwrap.dedent(ast.get_source_segment(source, node)), str(APP), "exec"),
          namespace)
     return namespace[name]
@@ -852,12 +860,15 @@ def test_app_apply_config_changes_the_region_at_run_time(env, path):
     shared = env.shared
     show(env, "portfolio")
     env.window.dirty.clear()
+    audited = []   # report 45 B2a (Q7): a change of the spending limit is audited
     stand_in = SimpleNamespace(settings_changed=lambda: None,
                                set_log_seconds=lambda _s: None,
-                               set_region=shared.set_region, wowhead_seconds=0)
+                               set_region=shared.set_region, wowhead_seconds=0,
+                               store=SimpleNamespace(note_auto_spend=audited.append))
     new_cfg = dataclasses.replace(env.state["cfg"], region="us")
     said = []
     namespace = {
+        "base": Path("."),   # preview is off here: no folder is checked
         "state": {"cfg": env.state["cfg"], "problems": []},
         "tuning": SimpleNamespace(apply=lambda _a: None),
         "shared": stand_in,
@@ -877,6 +888,7 @@ def test_app_apply_config_changes_the_region_at_run_time(env, path):
         _app_function("reload_settings", namespace)()
         assert said == ["Settings reloaded."]
     assert shared.data.region == "us"
+    assert audited == ["us"]
     assert env.window.dirty >= set(env.window.pages) - {"portfolio"}
     page = loaded(env, "portfolio")
     assert page._shown_region == "us"
