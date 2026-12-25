@@ -3,15 +3,18 @@
 from __future__ import annotations
 
 import math
+import weakref
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
 
+import shiboken6
+
 from PySide6.QtCore import (QAbstractTableModel, QItemSelection, QItemSelectionModel,
                             QModelIndex, QPointF, QRectF, Qt, QTimer, Signal)
 from PySide6.QtGui import QAction, QColor, QFont, QPainter, QPainterPath, QPen
-from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QFileDialog, QFrame, QHBoxLayout,
+from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QFileDialog, QFrame, QHBoxLayout,
                                QLabel, QMenu, QMessageBox, QSpinBox, QTableView,
                                QToolTip, QVBoxLayout, QWidget)
 
@@ -59,19 +62,41 @@ def pro_view(prefs) -> bool:
     return bool(prefs["pro_columns"]) if prefs is not None else True
 
 
+# The widgets the "Pro columns" switch changes, registered when they are made:
+# every DataTable, the analyst parts outside tables (mark_pro_only) and the
+# "Pro columns" boxes (pro_toggle). set_pro_view() and reset_all_column_orders()
+# walk these instead of QApplication.allWidgets(), which converts every widget
+# of the process (Qt's own internals and widgets on their way out included) to
+# a Python object: the CI abort of N-20 review P2-4 happened inside that call.
+_TABLES: weakref.WeakSet = weakref.WeakSet()
+_PRO_ONLY: weakref.WeakSet = weakref.WeakSet()
+_PRO_BOXES: weakref.WeakSet = weakref.WeakSet()
+
+
+def _alive(registry: weakref.WeakSet) -> list:
+    return [w for w in list(registry) if shiboken6.isValid(w)]
+
+
+def mark_pro_only(widget: QWidget) -> QWidget:
+    """An analyst part outside a table (the item sheet's cards): shown only
+    in the Pro view; set_pro_view() shows and hides it."""
+    widget.setProperty("pro_only", True)
+    _PRO_ONLY.add(widget)
+    return widget
+
+
 def set_pro_view(prefs, on: bool) -> None:
     """Switch every table between the Simple view and all its columns."""
     if prefs is not None:
         prefs["pro_columns"] = bool(on)
-    for widget in QApplication.allWidgets():
-        if isinstance(widget, DataTable):
-            widget.apply_view()
-        elif widget.property("pro_only"):   # analyst parts outside tables (item cards)
-            widget.setVisible(bool(on))
-        elif isinstance(widget, QCheckBox) and widget.objectName() == "ProToggle":
-            widget.blockSignals(True)
-            widget.setChecked(bool(on))
-            widget.blockSignals(False)
+    for widget in _alive(_TABLES):
+        widget.apply_view()
+    for widget in _alive(_PRO_ONLY):     # analyst parts outside tables (item cards)
+        widget.setVisible(bool(on))
+    for widget in _alive(_PRO_BOXES):
+        widget.blockSignals(True)
+        widget.setChecked(bool(on))
+        widget.blockSignals(False)
 
 
 def pro_toggle(prefs) -> QCheckBox:
@@ -82,6 +107,7 @@ def pro_toggle(prefs) -> QCheckBox:
                    " table; also in a table header's right-click menu.")
     box.setChecked(pro_view(prefs))
     box.toggled.connect(lambda on: set_pro_view(prefs, on))
+    _PRO_BOXES.add(box)
     return box
 
 
@@ -293,9 +319,8 @@ def reset_all_column_orders(prefs) -> None:
     """Forget the saved column order of every table and show the open ones in
     their default order (Settings > Window)."""
     prefs["column_order"] = {}
-    for widget in QApplication.allWidgets():
-        if isinstance(widget, DataTable):
-            widget.reset_column_order()
+    for widget in _alive(_TABLES):
+        widget.reset_column_order()
 
 
 class DataTable(QWidget):
@@ -313,6 +338,7 @@ class DataTable(QWidget):
     def __init__(self, key: str, cols: list[Col], prefs=None, server_sort: bool = False,
                  sort: tuple[str, bool] | None = None, row_menu=None, parent=None):
         super().__init__(parent)
+        _TABLES.add(self)
         self.key = key
         self.prefs = prefs
         self.server_sort = server_sort

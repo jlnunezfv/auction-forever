@@ -182,7 +182,9 @@ def priority_actions(rows: list[dict], queue: list[dict], view: SyncView,
     elif view.stage == PENDING:
         out.append(Action("sync_reload", "Type /reload in the game", view.text,
                           button="I typed /reload", priority=1))
-    if stale_for is not None:
+    if stale_for is not None and not preview_on:
+        # in preview downloads are off: no download is recommended (the risk
+        # keeps the data's age and says so, as the classic Today's notice)
         out.append(Action("download", "Download fresh market data",
                           f"The newest data is {fmt.duration(stale_for)} old: prices and"
                           " chances may be out of date.", button="Download now", priority=2))
@@ -216,16 +218,21 @@ def priority_actions(rows: list[dict], queue: list[dict], view: SyncView,
 
 
 def risks(view: SyncView, stale_for: float | None, queue: list[dict],
-          now: float | None = None) -> list[Risk]:
-    """Risks you can still act on (plan 25 §3.5 order, RiskList sorts them)."""
+          now: float | None = None, preview_on: bool = False) -> list[Risk]:
+    """Risks you can still act on (plan 25 §3.5 order, RiskList sorts them).
+    In preview the stale data is said with preview.DOWNLOADS_OFF and no
+    "Download now" button."""
     now = time.time() if now is None else now
     out: list[Risk] = []
     if view.stage == ERROR:
         out.append(Risk("sync_error", "Addon file out of date: the game may act on the previous"
                         " sell queue and shopping list.", action="Retry now", key="sync_error"))
     if stale_for is not None:
-        out.append(Risk("stale_data", f"Market data {fmt.duration(stale_for)} old: estimates"
-                        " are not current.", action="Download now", key="stale_data"))
+        old = f"Market data {fmt.duration(stale_for)} old: estimates are not current."
+        if preview_on:
+            out.append(Risk("stale_data", f"{old} {preview.DOWNLOADS_OFF}", key="stale_data"))
+        else:
+            out.append(Risk("stale_data", old, action="Download now", key="stale_data"))
     for e in queue:
         if e.get("price") is None:
             continue
@@ -247,14 +254,14 @@ def risks(view: SyncView, stale_for: float | None, queue: list[dict],
 
 
 def next_safe_action(view: SyncView, stale_for: float | None,
-                     acts: list[Action]) -> Next:
+                     acts: list[Action], preview_on: bool = False) -> Next:
     """The header's next safe action. Never a post while the game lacks the
-    new Data.lua: the sync first, then fresh data, then the first action that
-    is not postponed."""
+    new Data.lua: the sync first, then fresh data (never in preview, where
+    downloads are off), then the first action that is not postponed."""
     if view.stage == ERROR:
         return Next(view.next_action, "Your changes are saved in the app; the game still has"
                     " the previous file.", "Retry now", "sync_recover")
-    if stale_for is not None:
+    if stale_for is not None and not preview_on:
         return Next("Update market data", f"Data is {fmt.duration(stale_for)} old.",
                     "Download now", "download")
     if view.posts_postponed:
@@ -491,7 +498,7 @@ SELL_RULES = {
     "units": ColumnRule(1, 64, sample="99,999"),
     "price": ColumnRule(1, 104, sample="9999g 99s 99c"),
     "gold": ColumnRule(1, 110, sample="99999g 99s 99c"),
-    "action": ColumnRule(1, 84, sample=IN_QUEUE + "  "),
+    "action": ColumnRule(1, 84, sample=IN_QUEUE + "  ", detail=False),   # a button
     "why": ColumnRule(2, 140, stretch=True),
     "market_name": ColumnRule(3, 110),
     "sell_prob_24h": ColumnRule(5, 96, analyst=True),
@@ -794,6 +801,8 @@ class TodayPage(Page):
             if self.tracker is not None:
                 self.tracker.user_typed_reload()
         elif key in ("download", "stale_data"):
+            if preview.active():
+                return     # downloads are off in preview (nothing offers it there)
             run = self.shared.actions.get("download")
             if run is not None:
                 run()
@@ -1069,10 +1078,10 @@ class TodayPage(Page):
         self.acts = priority_actions(self.rows["actions"], self._queue, view, stale,
                                      preview.active())
         self.action_list.set_actions(self.acts)
-        self.risk_list = risks(view, stale, self._queue)
+        self.risk_list = risks(view, stale, self._queue, preview_on=preview.active())
         self.risk_view.set_risks(self.risk_list)
         self.strip.set_risk(self.risk_list[0] if self.risk_list else None, len(self.risk_list))
-        self.strip.set_next(next_safe_action(view, stale, self.acts))
+        self.strip.set_next(next_safe_action(view, stale, self.acts, preview.active()))
         self.sync_text.setText(view.text + (f" Next safe action: <b>{view.next_action}</b>."
                                             if view.next_action else ""))
         self.reload_button.setVisible(view.stage == PENDING)

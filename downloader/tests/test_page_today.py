@@ -29,6 +29,7 @@ pytest.importorskip("PySide6.QtWidgets", exc_type=ImportError)
 from PySide6.QtCore import Qt  # noqa: E402
 from PySide6.QtWidgets import QApplication, QLabel, QPushButton  # noqa: E402
 
+from auction_forever import fmt  # noqa: E402
 from auction_forever.gui import d04, nav, page_today  # noqa: E402
 from auction_forever.gui.main_window import MainWindow  # noqa: E402
 from auction_forever.gui.page_home import HomePage, actions  # noqa: E402
@@ -36,6 +37,7 @@ from auction_forever.gui.page_today import (QUEUE, TodayPage, card_order,  # noq
                                             next_safe_action, priority_actions, risks,
                                             split_rows)
 from auction_forever.gui.ui.lists import RISK_ORDER  # noqa: E402
+from auction_forever.gui.widgets import cell_text, set_pro_view  # noqa: E402
 from auction_forever.gui.ui.sync import (ERROR, LOADED, PENDING, SAVED, UNKNOWN,  # noqa: E402
                                          WRITING, SyncModel)
 from test_shell import build, dispose, settled  # noqa: E402
@@ -148,6 +150,22 @@ def test_split_rows_is_the_classic_list_row_by_row():
         assert [rows.index(r) for r in part] == sorted(rows.index(r) for r in part)
 
 
+def test_the_classic_today_rows_are_unchanged():
+    """Review P1-1: actions() carries "Sells in 24 h" only for held rows that
+    have it (the new Today); the classic Today's held rows (portfolio holdings,
+    which never have it) give the same rows, keys and values as before."""
+    classic = [{k: v for k, v in h.items() if k != "sell_prob_24h"} for h in held_rows()]
+    rows = actions(listed_rows(), classic, flip_rows(), [])
+    sells = [r for r in rows if r["decision"] == "Sell"]
+    assert [sorted(r) for r in sells] == [sorted(
+        ["decision", "item_id", "suffix", "name", "units", "market", "why", "price", "gold",
+         "go"])] * 3
+    assert not any("sell_prob_24h" in r for r in rows)
+    new = actions(listed_rows(), held_rows(), flip_rows(), [])
+    assert [{k: v for k, v in r.items() if k != "sell_prob_24h"} for r in new] == rows
+    assert [r.get("sell_prob_24h") for r in new if r["decision"] == "Sell"] == [0.62, 0.4, None]
+
+
 def test_card_order():
     assert card_order(1440, False) == ("actions", "risks", "sell", "buy", "sync")
     assert card_order(1439, False) == ("sell", "actions", "risks", "buy", "sync")
@@ -215,6 +233,35 @@ def test_only_the_new_window_has_the_new_today(window, qapp, tmp_path):
         assert isinstance(classic.pages["home"], HomePage) and "today" not in classic.pages
         classic.go("today/today")
         assert classic.current_page() is classic.pages["home"]
+    finally:
+        dispose(classic)
+
+
+def test_an_in_game_import_refreshes_a_visible_today(window, monkeypatch, tmp_path):
+    """Review P2-3: an in-game import (app.broker_imported) reads a visible
+    Today again at once in the new window, as the classic window does with its
+    Today; another page is only marked dirty. The classic window is unchanged."""
+    from auction_forever.gui import app as gui_app
+    page = today(window, monkeypatch)
+    assert window.current_page() is page
+    calls: list[str] = []
+    monkeypatch.setattr(page, "refresh", lambda: calls.append("today"))
+    assert gui_app.refresh_after_import(window) and calls == ["today"]
+    window.go("buy/flips")
+    settled(window)
+    calls.clear()
+    assert not gui_app.refresh_after_import(window) and calls == []
+    (tmp_path / "c").mkdir()
+    classic = build(tmp_path / "c", MainWindow)
+    try:
+        home = classic.pages["home"]
+        seen: list[str] = []
+        monkeypatch.setattr(home, "refresh", lambda: seen.append("home"))
+        classic.go("today/today")
+        assert gui_app.refresh_after_import(classic) and seen == ["home"]
+        classic.go("buy/flips")
+        seen.clear()
+        assert not gui_app.refresh_after_import(classic) and seen == []
     finally:
         dispose(classic)
 
@@ -362,6 +409,7 @@ def test_detail_panel_enter_and_esc(window, monkeypatch):
     assert page.detail.title.text() == "Silk Cloth"
     labels = {w.objectName(): w.text() for w in page.detail.findChildren(QLabel)}
     assert labels["detail_why"] == "in your bags, bank or mail"
+    assert "detail_action" not in labels        # the Queue button is not a value (N-25 P3-2)
     assert page.detail.findChild(QPushButton, "DetailQueue") is not None
     window.escape()
     QApplication.processEvents()
@@ -377,21 +425,64 @@ def test_columns_and_analyst_sells_in_24h(window, monkeypatch):
     shown = [c.key for i, c in enumerate(page.table.cols) if not page.table.view.isColumnHidden(i)]
     assert "sell_prob_24h" not in shown           # Simple view (D-F2-04)
     assert "market_name" not in shown             # one market only
-    # Analyst view for this table only: set_pro_view() walks every widget of
-    # the process, which in a full run includes other tests' dead ones.
-    window.shared.prefs["pro_columns"] = True
-    page.table.apply_view()
-    fit.refit()
+    # Analyst view: the real "Pro columns" path (header menu / Settings), which
+    # walks every widget of the process (review P2-4)
+    set_pro_view(window.shared.prefs, True)
+    QApplication.processEvents()
     shown = [c.key for i, c in enumerate(page.table.cols) if not page.table.view.isColumnHidden(i)]
     assert "sell_prob_24h" in shown
-    window.shared.prefs["pro_columns"] = False
-    page.table.apply_view()
+    # review P1-1: the column has the values of the held rows, as the table writes them
+    col = next(c for c in page.table.cols if c.key == "sell_prob_24h")
+    j = page.table.cols.index(col)
+    cells = [page.table.model.index(r, j).data() for r in range(page.table.model.rowCount())]
+    assert [r["name"] for r in page.table.rows()] == ["Linen Cloth", "Silk Cloth"]
+    assert cells == [fmt.pct(0.62), fmt.pct(0.4)] and all(cells), cells
+    assert [cell_text(col, r) for r in page.table.rows()] == cells
+    set_pro_view(window.shared.prefs, False)
+    QApplication.processEvents()
+    shown = [c.key for i, c in enumerate(page.table.cols) if not page.table.view.isColumnHidden(i)]
+    assert "sell_prob_24h" not in shown
     # rows of more than one market (or of none known): the Market column shows
     monkeypatch.setattr(page, "_load", fake_load())
     page.refresh()
     settled(window)
     shown = [c.key for i, c in enumerate(page.table.cols) if not page.table.view.isColumnHidden(i)]
     assert "market_name" in shown and page.table.rows()[2]["market_name"] == "(several)"
+
+
+def test_the_pro_columns_switch_walks_only_its_own_widgets(window, monkeypatch, qapp):
+    """Review P2-4: set_pro_view() (header menu "Pro columns (every table)",
+    Settings' switch) no longer converts every widget of the process
+    (QApplication.allWidgets(), where the CI abort happened): it walks the
+    tables, analyst parts and "Pro columns" boxes registered when they were
+    made, and skips the ones already deleted. Same effect on a live window."""
+    import shiboken6
+    from PySide6.QtWidgets import QWidget
+    from auction_forever.gui.widgets import (Col, DataTable, mark_pro_only, pro_toggle,
+                                             reset_all_column_orders)
+    page = today(window, monkeypatch, held=held_rows()[:2])
+
+    def forbidden():
+        raise AssertionError("QApplication.allWidgets() walked")
+    monkeypatch.setattr(QApplication, "allWidgets", staticmethod(forbidden))
+    prefs = window.shared.prefs
+    part = mark_pro_only(QWidget())
+    box = pro_toggle(prefs)
+    gone = DataTable("flips", [Col("a", "A"), Col("b", "B", pro=True)], prefs)
+    shiboken6.delete(gone)                       # deleted before the switch: skipped
+    set_pro_view(prefs, True)
+    QApplication.processEvents()
+    shown = [c.key for i, c in enumerate(page.table.cols) if not page.table.view.isColumnHidden(i)]
+    assert "sell_prob_24h" in shown and prefs["pro_columns"] is True
+    assert not part.isHidden()
+    assert box.isChecked()
+    set_pro_view(prefs, False)
+    QApplication.processEvents()
+    assert part.isHidden() and not box.isChecked()
+    shown = [c.key for i, c in enumerate(page.table.cols) if not page.table.view.isColumnHidden(i)]
+    assert "sell_prob_24h" not in shown
+    reset_all_column_orders(prefs)                # the other walk: same registry
+    assert prefs["column_order"] == {}
 
 
 def test_classic_today_elements_have_an_equivalent(window, monkeypatch):
