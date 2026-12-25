@@ -521,6 +521,37 @@ def _dialog_entry_new(dialog, size: Size, frame) -> dict:
     return entry
 
 
+def fit_tables(page) -> list[dict]:
+    """UX N-25 (design 30 §2.6, "P1 visible"): every table of the page fitted by
+    a ColumnFit: each P1 column shown, at least its minimum width, its header
+    not cut and inside the viewport; the table's sideways scroll; the columns
+    hidden for lack of room. [] while no page uses ColumnFit (N-20, N-23)."""
+    from auction_forever.gui.widgets import DataTable
+
+    out = []
+    for table in page.findChildren(DataTable):
+        cf = getattr(table, "fit", None)
+        if cf is None or not table.isVisible():
+            continue
+        view = table.view
+        header = view.horizontalHeader()
+        right = view.viewport().width()
+        missing = []
+        for i, col in enumerate(table.cols):
+            if not cf.essential(col.key):
+                continue
+            size = header.sectionSize(i)
+            if (view.isColumnHidden(i) or size < cf.rules[col.key].min_width
+                    or size < header.fontMetrics().horizontalAdvance(col.title) + 12
+                    or (not cf.all_columns
+                        and header.sectionViewportPosition(i) + size > right)):
+                missing.append(col.key)
+        out.append({"table": table.key, "p1": len(cf.essential_keys()), "p1_missing": missing,
+                    "hscroll_px": view.horizontalScrollBar().maximum(),
+                    "hidden": len(cf.hidden()), "all_columns": cf.all_columns})
+    return out
+
+
 def shell_checks(window) -> dict:
     """The new window's own rules at the size shown (plan §3.2, N-13)."""
     from PySide6.QtCore import Qt
@@ -535,6 +566,7 @@ def shell_checks(window) -> dict:
         out["page_min_width"] = page.minimumSizeHint().width()
         out["viewport_width"] = scroll.viewport().width()
         out["folded"] = [b.text() for b in scroll.fold.folded]
+        out["fit_tables"] = fit_tables(page)
         # a page with a vertical scroll area of its own inside the page's scroll:
         # two nested vertical scrolls (the hosted Settings pages, until N-33)
         from PySide6.QtWidgets import QScrollArea
@@ -941,6 +973,11 @@ def summarise(results: list[dict], sizes: list[Size], prototype: dict[str, dict]
                 "top_bar_cut": sum(bool(c["shell"]["top_bar_buttons_cut"]) for c in shell),
                 "nested_vscroll": sorted({c["page"] for c in shell
                                           if c["shell"].get("nested_vscroll")}),
+                # N-25: pages whose ColumnFit tables do not show every P1 column
+                "p1_missing": sorted({c["page"] for c in shell
+                                      for t in c["shell"].get("fit_tables", [])
+                                      if t["p1_missing"]}),
+                "fit_tables": sum(len(c["shell"].get("fit_tables", [])) for c in shell),
             })
     lines = [
         ("# UI matrix of the new window (N-13)" if meta.get("shell") == "new"
@@ -964,6 +1001,9 @@ def summarise(results: list[dict], sizes: list[Size], prototype: dict[str, dict]
             f" {r['truncated']}; dialogs that fit {r['dialogs_fit']}; window size differs from"
             f" the requested one in {r['size_differs']} captures (by the system, not Qt's"
             f" minimum: {r['runner_clamped']}).")
+        if "fit_tables" in r:   # N-25: the new window's ColumnFit tables
+            lines[-1] += (f" P1 columns visible: {'yes' if not r['p1_missing'] else 'NO in '}"
+                          f"{', '.join(r['p1_missing'])} ({r['fit_tables']} fitted tables).")
     lines += [
         "",
         "## Per size", "",

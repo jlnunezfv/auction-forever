@@ -30,6 +30,7 @@ files = [
     "auction_forever/gui/fit.py",
     "auction_forever/gui/shortcuts.py",
     "auction_forever/gui/d04.py",
+    "auction_forever/gui/ui/fitcols.py",
     "auction_forever/selectionbias.py", "auction_forever/labelintegrity.py",
     "auction_forever/codeidentity.py", "auction_forever/labelimpact.py",
     "auction_forever/demandfactors.py", "auction_forever/readiness10g.py",
