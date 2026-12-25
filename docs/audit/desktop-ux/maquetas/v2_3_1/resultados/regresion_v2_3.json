@@ -1,0 +1,111 @@
+{
+ "label": "v2.3",
+ "pkg": "maquetas/v2_3",
+ "at": "2026-12-21T12:15:44.618Z",
+ "pass": 1,
+ "total": 17,
+ "results": [
+  {
+   "id": "P1a",
+   "title": "Today < 1440 px: Sell opportunities justo después de Breakdown (orden visual = DOM = teclado)",
+   "ok": false,
+   "why": "primera tarjeta tras Breakdown: a-act"
+  },
+  {
+   "id": "P1b",
+   "title": "Today: desplazamiento hasta el primer «Queue» en 9 tamaños (≤ 100 px; 0 en al menos 7)",
+   "ok": false,
+   "why": "1280x720@100 291, 1280x720@125 576, 1280x720@150 692, 1366x768@100 227, 1366x768@125 523, 1366x768@150 660, 1920x1080@100 0, 1920x1080@125 0, 1920x1080@150 291"
+  },
+  {
+   "id": "P1c",
+   "title": "Today: sin reducir tipografía (KPI 2.ª línea y tabla igual que en la cabecera de v2.3)",
+   "ok": true,
+   "why": ""
+  },
+  {
+   "id": "P2a",
+   "title": "Change limit: borrador 5g sobrevive 3 s de renderizados asíncronos y Confirm registra 5g (reproducción del asesor)",
+   "ok": false,
+   "why": "el formulario empieza en 20 con límite 0"
+  },
+  {
+   "id": "P2b",
+   "title": "Change limit: 0, 5, 20, vacío, negativo, decimales; antes/después real; nunca redondea al alza",
+   "ok": false,
+   "why": "vacío aceptado: {\"disabled\":false,\"after\":\"\",\"err\":\"\",\"cap\":\"0c\"}"
+  },
+  {
+   "id": "P2c",
+   "title": "Selector de instalación y otros formularios conservan la elección durante renderizados asíncronos",
+   "ok": false,
+   "why": "instalación elegida perdida: -1"
+  },
+  {
+   "id": "P3a",
+   "title": "Sync error: Today no recomienda publicar mientras pide recuperar Data.lua; la cola sigue accesible",
+   "ok": false,
+   "why": "sigue recomendando publicar: 2"
+  },
+  {
+   "id": "P3b",
+   "title": "Etapas distintas: guardado, escribiendo, escrito pendiente de /reload, carga desconocida, cargado con recibo",
+   "ok": false,
+   "why": "etapas vistas: saved,pending"
+  },
+  {
+   "id": "P3c",
+   "title": "Contador real de cambios pendientes (no fijo en 3)",
+   "ok": false,
+   "why": "filas de cambios 0 → 0"
+  },
+  {
+   "id": "P3d",
+   "title": "Recarga del navegador durante Writing: no se queda en Writing ni duplica la operación",
+   "ok": false,
+   "why": "tras recargar: saved"
+  },
+  {
+   "id": "P3e",
+   "title": "Sync error < 1440 px: la tarjeta de recuperación va antes que Sell opportunities, que avisa de que Queue no llega al juego",
+   "ok": false,
+   "why": "1366x768@150: {\"dom\":true,\"vis\":true,\"note\":false}"
+  },
+  {
+   "id": "P4",
+   "title": "Partial buys 1366×768 al 150 %: Enter en Wild Steelbloom muestra el detalle visible; Esc devuelve fila, foco y desplazamiento",
+   "ok": false,
+   "why": "detalle fuera del área visible: {\"ok\":false,\"below\":138,\"top\":445}"
+  },
+  {
+   "id": "P5",
+   "title": "Manual: el riesgo principal es accionable (Earthroot precio manual 16 d), no depósitos ya perdidos; estos siguen en Results",
+   "ok": false,
+   "why": "riesgo principal: TOP RISK (1 OF 3) Lost deposits in 7 days: 6s 04c From listings that expired unsold (a rea"
+  },
+  {
+   "id": "R1",
+   "title": "Revisión: Ctrl+K conserva cursor y selección durante renderizados asíncronos (texto no desordenado)",
+   "ok": false,
+   "why": "búsqueda: ril barmith"
+  },
+  {
+   "id": "R2",
+   "title": "Revisión: con el detalle abierto, un renderizado asíncrono mantiene el foco en el detalle",
+   "ok": false,
+   "why": "foco en TR"
+  },
+  {
+   "id": "R3",
+   "title": "Revisión: separadores de miles, valores enormes; el riesgo Earthroot abre su entrada de la cola; numeración en orden de lectura",
+   "ok": false,
+   "why": "page.fill: Error: Cannot type text into input[type=number]"
+  },
+  {
+   "id": "E2E",
+   "title": "Recorrido completo sin reiniciar estados: aceptar, límite, encolar, fallo, Retry, recibo, Ctrl+K, Esc, detalle, recarga",
+   "ok": false,
+   "why": "límite inicial"
+  }
+ ]
+}

@@ -1,0 +1,47 @@
+{
+ "report": {
+  "1366x768@100": {
+   "window": "1366×720",
+   "screens": 70,
+   "fail": {},
+   "minFont": 10,
+   "hscroll": [],
+   "expected": []
+  },
+  "1366x768@125": {
+   "window": "1093×566",
+   "screens": 70,
+   "fail": {},
+   "minFont": 10,
+   "hscroll": [],
+   "expected": [
+    "positions all columns: horizontal scroll for 3 column(s), asked for by the user"
+   ]
+  },
+  "1366x768@150": {
+   "window": "911×464",
+   "screens": 70,
+   "fail": {
+    "hcut": [
+     "today text 125 %: th \"Status\""
+    ]
+   },
+   "minFont": 10,
+   "hscroll": [],
+   "expected": [
+    "positions all columns: horizontal scroll for 4 column(s), asked for by the user"
+   ]
+  },
+  "1280x720@100": {
+   "window": "1280×672",
+   "screens": 70,
+   "fail": {},
+   "minFont": 10,
+   "hscroll": [],
+   "expected": [
+    "positions all columns: horizontal scroll for 1 column(s), asked for by the user"
+   ]
+  }
+ },
+ "pageErrors": []
+}

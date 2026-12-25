@@ -1,0 +1,117 @@
+== P0 (prototipo, no producción): poissonTail ingenuo
+[P0] prototipo poissonTail(k, lam) | k=2000, lam=1000 | observado=1.0 | referencia=3.0581920801687568e-170 | err_rel=3.27e+169 exp(-1000)=0.0 -> 1 - 0 = 1
+
+== F1 kpis.py:937-938 sell_prob = 1 - exp(-h*t)
+[F1] kpis.py:937 | h=1e-18/h, t=8 h | observado=0.0 | referencia=8e-18 | err_rel=1 
+[F1] kpis.py:937 | h=1e-12/h, t=8 h | observado=8.000045070843953e-12 | referencia=7.999999999968e-12 | err_rel=5.63e-06 
+[F1] kpis.py:937 | h=1e-09/h, t=8 h | observado=7.999999995789153e-09 | referencia=7.999999968e-09 | err_rel=3.47e-09 
+[F1] kpis.py:937 | h=1e-06/h, t=8 h | observado=7.999968000049762e-06 | referencia=7.999968000085334e-06 | err_rel=4.45e-12 
+[F1] kpis.py:937 | h=0.5/h, t=8 h | observado=0.9816843611112658 | referencia=0.9816843611112658 | err_rel=0 
+[F1] kpis.py:937 | h=1000/h, t=8 h | observado=1.0 | referencia=1.0 | err_rel=0 
+[F1] kpis.py:937 | h=1e+308/h, t=8 h | observado=1.0 | referencia=1.0 | err_rel=0 
+
+== F2 sellmodel.py:926 undercut_chance = 1 - exp(-ln2/m*60*H)
+[F2] sellmodel.py:926 | m=1e+12 min, H=2 h | observado=8.31776869603118e-11 | referencia=8.317766166373417e-11 | err_rel=3.04e-07 
+[F2] sellmodel.py:926 | m=1e+09 min, H=2 h | observado=8.317765820553547e-08 | referencia=8.317765820793183e-08 | err_rel=2.88e-11 
+[F2] sellmodel.py:926 | m=1e+06 min, H=8 h | observado=0.0003326553046193448 | referencia=0.0003326553046193702 | err_rel=7.64e-14 
+[F2] sellmodel.py:926 | m=30 min, H=8 h | observado=0.9999847412109375 | referencia=0.9999847412109375 | err_rel=0 
+[F2] sellmodel.py:926 | m=1e-12 min, H=8 h | observado=1.0 | referencia=1.0 | err_rel=0 
+
+== F3 survival.py:64-76 Hazard.prob (producto de (1-h)^share, 1 - surv)
+[F3] survival.py:76 | stack enorme, demanda 0, x=(27.63, 1.61, 0.0), 2 h | observado=0.0 | referencia=7.357577787048351e-20 | err_rel=1 
+[F3] survival.py:76 | stack enorme, demanda 0, x=(27.63, 1.61, 0.0), 24 h | observado=0.0 | referencia=1.1705976901651745e-19 | err_rel=1 
+[F3] survival.py:76 | stack enorme, demanda 0, x=(27.63, 1.61, 0.0), 72 h | observado=0.0 | referencia=1.663106943143763e-19 | err_rel=1 
+[F3] survival.py:76 | cola 1e9 uds, demanda 1/día, x=(20.03, 1.61, 0.69), 2 h | observado=7.549516567451064e-15 | referencia=7.559385603486926e-15 | err_rel=0.00131 
+[F3] survival.py:76 | cola 1e9 uds, demanda 1/día, x=(20.03, 1.61, 0.69), 24 h | observado=1.199040866595169e-14 | referencia=1.2027055075226901e-14 | err_rel=0.00305 
+[F3] survival.py:76 | cola 1e9 uds, demanda 1/día, x=(20.03, 1.61, 0.69), 72 h | observado=1.6986412276764895e-14 | referencia=1.708723583621618e-14 | err_rel=0.0059 
+[F3] survival.py:76 | normal, x=(-0.51, 0.0, 5.3), 2 h | observado=0.6946464075382714 | referencia=0.6946464075382714 | err_rel=0 
+[F3] survival.py:76 | normal, x=(-0.51, 0.0, 5.3), 24 h | observado=0.8897355338052261 | referencia=0.8897355338052261 | err_rel=0 
+[F3] survival.py:76 | normal, x=(-0.51, 0.0, 5.3), 72 h | observado=0.9678204627155332 | referencia=0.9678204627155332 | err_rel=0 
+[F3] survival.py:76 | demanda enorme, precio bajo, x=(-20.03, -1.61, 20.72), 2 h | observado=0.9999999999999993 | referencia=0.9999999999999992 | err_rel=1.11e-16 
+[F3] survival.py:76 | demanda enorme, precio bajo, x=(-20.03, -1.61, 20.72), 24 h | observado=1.0 | referencia=1.0 | err_rel=0 
+[F3] survival.py:76 | demanda enorme, precio bajo, x=(-20.03, -1.61, 20.72), 72 h | observado=1.0 | referencia=1.0 | err_rel=0 
+[F3b] survival.py:40 | ahead=NaN | observado=nan | referencia='NaN (propagado, no ocultado)' | err_rel=- 
+[F3c] survival.py:41 | r=NaN (min/max con NaN primero) | observado=nan | referencia='NaN' | err_rel=- min(max(nan,.2),5) devuelve nan: no se oculta
+[F3d] survival.py:41 | r=0.0 (precio 0) | observado=0.0 | referencia=-1.6094379124341003 | err_rel=1 `r or 1.0`: un r=0 se lee como r=1 (precio normal)
+
+== F4 sellmodel.py:133-142 logit (recorte 1e-4) / logistic
+[F4] sellmodel.py:134 | logistic(logit(0)) | observado=9.999999999999999e-05 | referencia=0.0 | err_rel=abs=0.0001 recorte [1e-4, 1-1e-4]
+[F4] sellmodel.py:134 | logistic(logit(1e-09)) | observado=9.999999999999999e-05 | referencia=1e-09 | err_rel=1e+05 recorte [1e-4, 1-1e-4]
+[F4] sellmodel.py:134 | logistic(logit(0.0001)) | observado=9.999999999999999e-05 | referencia=0.0001 | err_rel=1.36e-16 recorte [1e-4, 1-1e-4]
+[F4] sellmodel.py:134 | logistic(logit(0.5)) | observado=0.5 | referencia=0.5 | err_rel=0 recorte [1e-4, 1-1e-4]
+[F4] sellmodel.py:134 | logistic(logit(1)) | observado=0.9999000000000001 | referencia=0.999999999 | err_rel=0.0001 recorte [1e-4, 1-1e-4]
+[F4] sellmodel.py:134 | logistic(logit(1)) | observado=0.9999000000000001 | referencia=1.0 | err_rel=0.0001 recorte [1e-4, 1-1e-4]
+[F4b] sellmodel.py:138 | logistic(-1000.0) | observado=0.0 | referencia=0.0 | err_rel=abs=0 
+[F4b] sellmodel.py:138 | logistic(-745.2) | observado=0.0 | referencia=0.0 | err_rel=abs=0 
+[F4b] sellmodel.py:138 | logistic(1000.0) | observado=1.0 | referencia=1.0 | err_rel=0 
+[F4b] sellmodel.py:138 | logistic(nan) | observado=nan | referencia='nan' | err_rel=- 
+[F4c] sellmodel.py:134 | logit(nan) | observado=nan | referencia='nan' | err_rel=- max(p,1e-4) con p=nan devuelve nan: no se oculta
+
+== F5 gearprice.py:75 _expit = 1/(1+exp(-x)) sin forma estable
+[F5] gearprice.py:76 | _expit(-50.0) | observado=1.928749847963918e-22 | referencia=1.9287498479639178e-22 | err_rel=1.22e-16 
+[F5] gearprice.py:76 | _expit(-709.0) | observado=1.216780750623423e-308 | referencia=1.216780750623423e-308 | err_rel=0 
+[F5] gearprice.py:76 | _expit(-710.0) | observado='OverflowError(math range error)' | referencia=4.47628622567513e-309 | err_rel=- 
+[F5] gearprice.py:76 | _expit(-1000.0) | observado='OverflowError(math range error)' | referencia=0.0 | err_rel=- 
+[F5b] gearprice.py:259-268 | rango alcanzable de x = _logit(prior)+offset | observado='[-15.88, 15.88]' | referencia='no llega a -709' | err_rel=- _logit recorta a [0.005,0.995]; |offset| <= |raw|
+
+== F6 sellmodel.py:931-962 kaplan_meier con pesos fraccionarios
+[F6] sellmodel.py:958 | todas vendidas, pesos=[0.1, 0.2, 0.3] | observado=1.0 | referencia=1.0 | err_rel=0 debe ser exactamente 1
+[F6] sellmodel.py:958 | todas vendidas, pesos=[0.1, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1] | observado=0.9999999999999998 | referencia=1.0 | err_rel=2.22e-16 debe ser exactamente 1
+[F6] sellmodel.py:958 | todas vendidas, pesos=[0.7, 0.1, 0.2] | observado=1.0 | referencia=1.0 | err_rel=0 debe ser exactamente 1
+[F6] sellmodel.py:958 | todas vendidas, pesos=[0.3333333333333333, 0.3333333333333333, 0.3333333333333333] | observado=0.9999999999999999 | referencia=1.0 | err_rel=1.11e-16 debe ser exactamente 1
+[F6] sellmodel.py:958 | todas vendidas, pesos=[0.3, 0.6, 0.1] | observado=1.0 | referencia=1.0 | err_rel=0 debe ser exactamente 1
+[F6b] sellmodel.py:957-959 | censura 0.1+0.2, venta 0.3 | observado=1.0 | referencia=1.0 | err_rel=0 
+
+== F7 flipping.py:182-189 wilson_low / kpis.py:189-194 wilson_width
+[F7] flipping.py:189 | wilson_low(p=1e-09, n=1e+12, z=1.645) | observado=9.493159522411184e-10 | referencia=9.493159522411182e-10 | err_rel=2.18e-16 
+[F7] flipping.py:189 | wilson_low(p=1e-06, n=1e+09, z=1.645) | observado=9.493159756497603e-07 | referencia=9.493159756497603e-07 | err_rel=0 
+[F7] flipping.py:189 | wilson_low(p=0.5, n=3, z=1.645) | observado=0.155674591365592 | referencia=0.155674591365592 | err_rel=0 
+[F7] flipping.py:189 | wilson_low(p=0.999999, n=1e+09, z=1.645) | observado=0.9999989466099561 | referencia=0.999998946609956 | err_rel=1.11e-16 
+[F7] flipping.py:189 | wilson_low(p=0, n=1e+15, z=1.645) | observado=0.0 | referencia=0.0 | err_rel=abs=0 
+
+== F8 flipping.py:192 normal_cdf (erfc, estable en la cola baja)
+[F8] flipping.py:193 | Phi(-5.0) | observado=2.866515718791946e-07 | referencia='ingenuo erf: 2.8665157186802404e-07' | err_rel=- erfc evita 1-erf; por debajo de -38 se va a 0.0 (subdesbordamiento, sin efecto en BH)
+[F8] flipping.py:193 | Phi(-20.0) | observado=2.7536241186063314e-89 | referencia='ingenuo erf: 0.0' | err_rel=- erfc evita 1-erf; por debajo de -38 se va a 0.0 (subdesbordamiento, sin efecto en BH)
+[F8] flipping.py:193 | Phi(-38.0) | observado=2.88542835e-316 | referencia='ingenuo erf: 0.0' | err_rel=- erfc evita 1-erf; por debajo de -38 se va a 0.0 (subdesbordamiento, sin efecto en BH)
+[F8] flipping.py:193 | Phi(-40.0) | observado=0.0 | referencia='ingenuo erf: 0.0' | err_rel=- erfc evita 1-erf; por debajo de -38 se va a 0.0 (subdesbordamiento, sin efecto en BH)
+
+== F9 matrisk.py:142 spread = sqrt(1 - R^(2d))
+[F9] matrisk.py:142 | days=1e-12 | observado=8.445817268456991e-07 | referencia=8.446004309004408e-07 | err_rel=2.21e-05 
+[F9] matrisk.py:142 | days=1e-06 | observado=0.0008446002802949798 | referencia=0.0008446002802767081 | err_rel=2.16e-11 
+[F9] matrisk.py:142 | days=1 | observado=0.714142842854285 | referencia=0.714142842854285 | err_rel=0 
+[F9] matrisk.py:142 | days=1e+06 | observado=1.0 | referencia=1.0 | err_rel=0 
+
+== F10 analysis.py:478-488 smoothed_velocity (Gamma-Poisson lineal)
+[F10] analysis.py:488 | v=1e+12/h, window=1e-09 h | observado=15.888888888668209 | referencia=15.88888888866821 | err_rel=1.12e-16 
+[F10] analysis.py:488 | v=0/h, window=1e+09 h | observado=1.4399998963200075e-07 | referencia=1.4399998963200075e-07 | err_rel=0 
+[F10] analysis.py:488 | v=1e-300/h, window=1e+300 h | observado=1.4499999999999999e-298 | referencia=1.45e-298 | err_rel=1.46e-16 
+[F10] analysis.py:488 | v=3/h, window=168 h | observado=2.7 | referencia=2.7 | err_rel=0 
+
+== F11 sellmodel.py:78-80 r_bucket = floor(log(price/p50)/log 1.02)
+   precio=10404: cubo exacto=2, r_bucket=1
+[F11] sellmodel.py:80 | precios enteros 5000..39999, p50=10000 | observado='1 cubos distintos del exacto' | referencia=0 | err_rel=- 10404 = 10000 x 1.02^2 exacto cae en el cubo 1
+
+== F12 broker_export.py:517-528 _lua_scalar (inf/nan/enteros > 2^53)
+[F12] broker_export.py:524 | inf | observado='ExportError (bloquea la exportación)' | referencia='rechazo' | err_rel=- correcto: Lua leería un nombre nil
+[F12] broker_export.py:524 | nan | observado='ExportError (bloquea la exportación)' | referencia='rechazo' | err_rel=- correcto: Lua leería un nombre nil
+[F12b] broker_export.py:527 | entero 9007199254740993 (cobre) | observado='9007199254740993' | referencia='Lua 5.1 lo lee como 9007199254740992' | err_rel=- irreal: 9e15 cobre = 9e11 oro (tope del juego ~1e11 cobre)
+
+== F13 flipping.py:262-267 kelly con pérdida casi 0
+[F13] flipping.py:267 | kelly(p=.3, g=.2, l=1e-300) | observado=2.9999999999999998e+299 | referencia=3e+299 | err_rel=1.24e-16 después: min(KELLY_CAP, 0.25*kf) -> 1.0 (tope)
+[F13] flipping.py:267 | kelly(p=.3, g=.2, l=1e-12) | observado=299999999996.49994 | referencia=299999999996.5 | err_rel=2.03e-16 después: min(KELLY_CAP, 0.25*kf) -> 1.0 (tope)
+[F13] flipping.py:267 | kelly(p=.3, g=.2, l=0.1) | observado=-0.49999999999999967 | referencia=-0.5 | err_rel=6.66e-16 después: min(KELLY_CAP, 0.25*kf) -> 1.0 (tope)
+
+== F14 addon (Lua 5.1 vía lupa): funciones extraídas tal cual
+[F14] Core.lua:241-260 MoneyText | copper=-150 | observado='98s 50c' | referencia='signo/valor correcto' | err_rel=- negativo: sale como positivo erróneo
+[F14] Core.lua:241-260 MoneyText | copper=-1 | observado='99s 99c' | referencia='signo/valor correcto' | err_rel=- negativo: sale como positivo erróneo
+[F14] Core.lua:241-260 MoneyText | copper=123456 | observado='12g 34s 56c' | referencia='signo/valor correcto' | err_rel=- 
+[F14] Core.lua:241-260 MoneyText | copper=99999999999 | observado='9999999g 99s 99c' | referencia='signo/valor correcto' | err_rel=- 
+[F14] Core.lua:241-260 MoneyText | copper=9007199254740993 | observado='900719925474g 9s 92c' | referencia='signo/valor correcto' | err_rel=- 
+[F14b] Card.lua:71-76 SpeedFraction | perHour=nan | observado=1 | referencia='-' | err_rel=- NaN oculto como barra llena (math.min(1,nan)=1 en Lua 5.1)
+[F14b] Card.lua:71-76 SpeedFraction | perHour=1e+308 | observado=1 | referencia='-' | err_rel=- 
+[F14b] Card.lua:71-76 SpeedFraction | perHour=-0.5 | observado=0 | referencia='-' | err_rel=- 
+[F14b] Card.lua:71-76 SpeedFraction | perHour=9.0 | observado=0.9602525677891275 | referencia='-' | err_rel=- 
+[F14c] Lua 5.1 número | 2^53+1 + 0 | observado=9007199254740992 | referencia=9007199254740993 | err_rel=0 doble IEEE: exacto solo hasta 2^53
+[F14d] Lua 5.1 string.format | ("%d", 3e9) | observado='3000000000' | referencia='3000000000' | err_rel=- sin desbordamiento de 32 bits en este Lua; en el cliente de WoW (64 bits) igual
+
+85 comprobaciones.

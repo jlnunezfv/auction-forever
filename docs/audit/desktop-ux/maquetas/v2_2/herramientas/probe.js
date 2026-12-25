@@ -1,0 +1,10 @@
+const AF=require('../assets/data.js');const {g,pct,n}=AF.fmt;
+const sc=process.argv[2]||'recent';const R=AF.build(sc);
+console.log('gold',g(R.goldNow),'cap',g(R.capitalAtWork),'liq',g(R.liqTotal),'real7',g(R.realised7),'real30',g(R.realised30),'cash7',g(R.cash7));
+for(const f of R.flips)console.log('FLIP',f.name,f.state,f.grade,'u',f.units,'cost',g(f.cost),'gain',g(f.gain),'roi',pct(f.roi),'z',f.z&&f.z.toFixed(1),'ch',pct(f.chance.chance),'worst',g(f.worst),'exp',g(f.exp),f.reasons.map(r=>r[0]).join('|'));
+for(const p of R.positions)console.log('POS',p.name,p.stage,'rem',p.remaining,'cost',g(p.costBasis),'real',g(p.realised),'BE',p.be&&p.be.toFixed(2),'liqP',p.liqPrice,'liq',g(p.liq),'est',g(p.estTotal),p.tstatus);
+for(const q of R.queue)console.log('Q',q.name,q.mode,q.adv,q.why,g(q.gross),g(q.net));
+for(const h of R.inventory.slice(0,12))console.log('INV',h.name,h.units,h.here,h.decision,h.why,g(h.gross),g(h.net));
+for(const a of R.auctions)console.log('AUC',a.name,a.dec,a.why);
+for(const s of R.shopping)console.log('SHOP',s.name,s.kind,s.authorised,s.bought,s.remaining,s.status);
+for(const r of R.recipes)console.log('REC',r.name,g(r.cost),r.live&&g(r.live.price),g(r.profit),r.live&&pct(r.live.chance));
