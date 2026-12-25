@@ -260,7 +260,14 @@ function Intent.For(e, now)
             -- an entry of before B2a removed and added again in the app has a
             -- newer `added` (an edit keeps it): a new intent (review P1-3)
             local readded = unnamed and e.added and rec.added and e.added > rec.added
-            if rec.expired or readded or (rec.origin == "list" and not unnamed) then
+            -- RC1 (going back to app 2.0.619): an older app sends the same
+            -- entry (the same `added`: never removed) without its intentId.
+            -- It keeps its named intent and what it bought
+            local older = not e.intentId and not unnamed and rec.origin == "list"
+                          and not rec.expired and e.added and rec.added and e.added == rec.added
+            if older then
+                id = rec.id
+            elseif rec.expired or readded or (rec.origin == "list" and not unnamed) then
                 Close(ik, rec, now)            -- removed and added again in the app: a new one
                 rec = nil
             elseif rec.origin == "flip" and tostring(rec.id):sub(1, 5) == "auto:" then

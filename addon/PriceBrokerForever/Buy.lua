@@ -815,6 +815,10 @@ function Buy.Resolve(outcome, expectedId, confirmed)
         local c = ns.db.buyCount and ns.db.buyCount[o.key]
         if o.ik and ns.Intent then
             ns.Intent.GiveBack(o)          -- B2a: to the intent it was sent for
+            -- RC1: and to the counter of 2.13 of your entries (LegacyCount)
+            if o.source == "list" and c and c.since == o.since then
+                c.n, c.at = math.max(0, (c.n or 0) - (o.quantity or 0)), time()
+            end
         else
             if c and c.since == o.since then
                 c.n, c.at = math.max(0, (c.n or 0) - (o.quantity or 0)), time()
@@ -1051,9 +1055,24 @@ function Buy.Counter(e)
     return c
 end
 
+-- RC1 (going back to 2.13.0): an entry of your buy list also keeps the
+-- counter of 2.13 (buyCount, per start time) up to date. This version counts
+-- it per intent and reads buyCount only once (Intent.Migrate), so it never
+-- counts twice; Price Broker 2.13.0 counts your entries only with buyCount,
+-- and would otherwise give back every unit bought with this version.
+local function LegacyCount(e, units)
+    if e and e.source == "list" then
+        local c = Buy.Counter(e)
+        if c then
+            c.n, c.at = math.max(0, (c.n or 0) + units), time()
+        end
+    end
+end
+
 function Buy.Count(e, units)
     if ns.Intent and ns.Intent.Key(e) then   -- report 45 B2a: resale entries count per intent
         ns.Intent.Count(e, units)
+        LegacyCount(e, units)
         return
     end
     local c = Buy.Counter(e)
@@ -1352,6 +1371,7 @@ ns.RegisterEvent("AUCTION_HOUSE_SHOW_ERROR", function()
         Settled(p)
         if p.ik and ns.Intent then
             ns.Intent.GiveBack(p)          -- B2a: to the intent it was sent for
+            LegacyCount(p.entry, -p.quantity)
         else
             Buy.Count(p.entry, -p.quantity)
         end
@@ -1457,6 +1477,7 @@ ns.RegisterEvent("COMMODITY_PURCHASE_FAILED", function()
     Settled(p)
     if p.ik and ns.Intent then
         ns.Intent.GiveBack(p)              -- B2a: to the intent it was sent for
+        LegacyCount(p.entry, -p.quantity)
     else
         Buy.Count(p.entry, -p.quantity)
     end
