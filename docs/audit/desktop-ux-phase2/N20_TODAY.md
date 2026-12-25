@@ -17,8 +17,9 @@ From top to bottom:
 
 1. **Header strip**: the sync stage (the same `SyncChip` and text as the top bar,
    the Sync card and Data › Status), the top risk you can act on ("Top risk
-   (1 of N)"), and the next safe action with its button. One line from 1000 px
-   of page width, two lines below.
+   (1 of N)"), and the next safe action with its button. The next action's
+   text wraps whole instead of being cut with "…" (measured, see below: it is
+   on two lines at most sizes; design §4.1 asks for one line).
 2. **KPI strip (D-04)**: "Cash flow, 7 d" (CASH FLOW, the tooltip of
    `d04.CASH_FLOW_7D_TIP`, a click opens Results › Profit) and "Worth in your
    bags" (ESTIMATE). No net realised profit and no capital at cost before ECO-01;
@@ -69,6 +70,10 @@ Below 500 logical px of window height the Sell table shows 3 rows (5 below
   automatic-flip lock (`LockedNotice` only reads it), list sync or
   `flip_budget` / `home_market`.
 - "Sells in 24 h" is the existing `sell_prob_24h` of `item_kpis`, read only.
+  `page_home.actions()` copies it into a Sell row only when the held row has it
+  (only the new Today's loader adds it); the classic Today's held rows
+  (portfolio holdings) never have it, so its rows, keys, columns and queue are
+  unchanged (`test_the_classic_today_rows_are_unchanged`).
 
 ## Region (D-F2-06, PR #186)
 
@@ -137,6 +142,8 @@ theme, its font sizes and paddings, as shipped): table text 13 px.
   action" at 0 px at every size (tested: the strip's action is the first
   priority action). The Priority actions card itself is under Sell
   opportunities below 1440 px, as approved (17–117 px with What moved closed).
+  `first_action_scroll` is asserted (review P2-5): measured at every size, and
+  0 px where Priority actions is the first card with What moved closed.
 - **Low windows (below 500 px of window height: 1280×720 at 125 / 150 %,
   1366×768 at 150 %)**: the two KPI figures and their breakdown move from under
   the header to under Sell opportunities (`KPI_BELOW_SELL`), so that the sell
@@ -150,6 +157,63 @@ theme, its font sizes and paddings, as shipped): table text 13 px.
   with What moved open no row was visible (105 px down), with it closed 2 rows
   (measured without the style sheet; with it the classic table is taller still).
 
+### Error and stale-data scenarios (review P2-5)
+
+`test_today_error_and_stale_at_the_nine_sizes` (same fake data and style
+sheet). Error: Data.lua could not be written, so Recover is the first priority
+action and Priority actions the first card at every width, Sell opportunities
+right after it (order approved 21-12): the first Queue is lower than in the
+scenario above. Stale data: the first priority action is "Download fresh market
+data" (outside preview). Asserted in both: no overflow (window, page, table),
+every P1 column visible at full width, the font not reduced, the top risk and
+the sync stage at 0 px and not cut, the first priority action = the header's
+next safe action (0 px), `first_action_scroll` measured; Error: Priority actions
+first and its card at 0 px with What moved closed; stale: Sell first below
+1440 px and the first Queue at 0 px with What moved closed. The first Queue in
+Error is measured, not bounded (it follows the approved order).
+
+**Error (Data.lua could not be written: Recover first at every width)**
+
+| Size (available) | First Queue (closed / open) | First priority action card (closed / open) | Sell rows visible at once (closed / open) | Top risk · sync | Overflow window · page · table | P1 visible | Card order (closed) |
+|---|---|---|---|---|---|---|---|
+| 1280x720@100 | 0 / 130 | 0 / 0 | 2 / 0 | 0 · 0 | 0 · 0 · 0 | yes | actions · sell · risks · buy · sync |
+| 1280x720@125 | 62 / 218 | 0 / 0 | 0 / 0 | 0 · 0 | 0 · 0 · 0 | yes | actions · sell · risks · buy · sync |
+| 1280x720@150 | 173 / 345 | 0 / 45 | 0 / 0 | 0 · 0 | 0 · 0 · 0 | yes | actions · sell · risks · buy · sync |
+| 1366x768@100 | 0 / 82 | 0 / 0 | 3 / 0 | 0 · 0 | 0 · 0 · 0 | yes | actions · sell · risks · buy · sync |
+| 1366x768@125 | 96 / 252 | 0 / 0 | 0 / 0 | 0 · 0 | 0 · 0 · 0 | yes | actions · sell · risks · buy · sync |
+| 1366x768@150 | 141 / 297 | 0 / 0 | 0 / 0 | 0 · 0 | 0 · 0 · 0 | yes | actions · sell · risks · buy · sync |
+| 1920x1080@100 | 0 / 0 | 0 / 0 | 8 / 8 | 0 · 0 | 0 · 0 · 0 | yes | actions · sell · risks · buy · sync |
+| 1920x1080@125 | 0 / 0 | 0 / 0 | 7 / 1 | 0 · 0 | 0 · 0 · 0 | yes | actions · sell · risks · buy · sync |
+| 1920x1080@150 | 0 / 130 | 0 / 0 | 2 / 0 | 0 · 0 | 0 · 0 · 0 | yes | actions · sell · risks · buy · sync |
+
+**Stale data (market data 30 h old, load not confirmed)**
+
+| Size (available) | First Queue (closed / open) | First priority action card (closed / open) | Sell rows visible at once (closed / open) | Top risk · sync | Overflow window · page · table | P1 visible | Card order (closed) |
+|---|---|---|---|---|---|---|---|
+| 1280x720@100 | 0 / 0 | 0 / 63 | 5 / 5 | 0 · 0 | 0 · 0 · 0 | yes | sell · actions · risks · buy · sync |
+| 1280x720@125 | 0 / 0 | 17 / 173 | 3 / 3 | 0 · 0 | 0 · 0 · 0 | yes | sell · actions · risks · buy · sync |
+| 1280x720@150 | 0 / 36 | 113 / 285 | 3 / 0 | 0 · 0 | 0 · 0 · 0 | yes | sell · actions · risks · buy · sync |
+| 1366x768@100 | 0 / 0 | 0 / 15 | 5 / 5 | 0 · 0 | 0 · 0 · 0 | yes | sell · actions · risks · buy · sync |
+| 1366x768@125 | 0 / 0 | 17 / 173 | 5 / 3 | 0 · 0 | 0 · 0 · 0 | yes | sell · actions · risks · buy · sync |
+| 1366x768@150 | 0 / 0 | 81 / 237 | 3 / 1 | 0 · 0 | 0 · 0 · 0 | yes | sell · actions · risks · buy · sync |
+| 1920x1080@100 | 0 / 0 | 0 / 0 | 8 / 8 | 0 · 0 | 0 · 0 · 0 | yes | actions · risks · sell · buy · sync |
+| 1920x1080@125 | 0 / 6 | 0 / 0 | 6 / 0 | 0 · 0 | 0 · 0 · 0 | yes | actions · risks · sell · buy · sync |
+| 1920x1080@150 | 0 / 0 | 0 / 63 | 5 / 5 | 0 · 0 | 0 · 0 · 0 | yes | sell · actions · risks · buy · sync |
+
+**Header lines of the next safe action** (closed = open at every size)
+
+| Size | Load not confirmed | Error | Stale data |
+|---|---|---|---|
+| 1280x720@100 | 2 | 2 | 1 |
+| 1280x720@125 | 2 | 2 | 1 |
+| 1280x720@150 | 2 | 2 | 1 |
+| 1366x768@100 | 2 | 2 | 1 |
+| 1366x768@125 | 2 | 3 | 2 |
+| 1366x768@150 | 2 | 2 | 1 |
+| 1920x1080@100 | 1 | 2 | 1 |
+| 1920x1080@125 | 2 | 2 | 1 |
+| 1920x1080@150 | 2 | 2 | 1 |
+
 Regressions, explained:
 
 - **Fewer Sell rows at once at the larger sizes** (5 instead of the hosted
@@ -160,11 +224,57 @@ Regressions, explained:
   shown until "Got it" (N-11), and it is not part of the prototype.
 - **The KPI figures are lower in low windows** (under Sell opportunities): the
   price of the first Queue at 0 px there.
-- **The header's next action and top risk wrap onto a second line** instead of
-  being cut with "…" (tools/ui_matrix.py counts a cut label as truncated): the
-  whole text is always readable, at the cost of one text line where it wraps.
+- **The header's next action wraps** instead of being cut with "…"
+  (tools/ui_matrix.py counts a cut label as truncated): the whole text is
+  always readable. Measured (table above, `header_lines`): with "load not
+  confirmed" it is on **two lines at 8 of the 9 sizes** (one line only at
+  1920×1080@100); with Error two lines at every size and three at
+  1366×768@125; with stale data one line except 1366×768@125 (two). Design 30
+  §4.1 asks for a one-line header: this does not meet it and needs the PO's
+  explicit acceptance; the alternative is to keep the verb and its button on
+  the line and move the detail to the tooltip.
+
+## Differences from the prototype v2.3.1 (Today)
+
+Listed explicitly (review P3-7); the design 30 (§4.1, approved) is followed
+where the two differ:
+
+1. **Card order.** Prototype, wide: Priority · Risks · **Buy · Sell** ·
+   Investments · Sync, and with Error at ≥ 1440 px it keeps that order. N-20
+   (design 30 §4.1): Priority · Risks · **Sell · Buy** · Sync; Sell first below
+   1440 px; with Error, Priority actions then Sell at every width.
+2. **Card numbers** start at 1 (prototype: 2, its header strip is 1).
+3. **Investments card**: in the prototype; not shown in N-20 (D-F2-05),
+   Results › Overview says it comes after ECO-01.
+4. **Buy summary**: the prototype shows an "excluded" count, "Accepted, waiting
+   for AF-Buy", watchlist alerts and the list's maximum cost; N-20 shows only
+   "N flips offered · M held back", the best flip, the LOCKED notice and the two
+   links. "Held back" is counted by Today (`opportunities(near=True,
+   limit=300)` with the default grades), not from the same source as Flips
+   (which applies the grade filter of prefs): the two numbers can differ until
+   N-23 shares one count.
+5. **Sell opportunities** lists the already-queued rows too ("In queue",
+   disabled); the prototype lists only rows not yet queued ("Already queued
+   items are under Priority actions").
+6. **KPI strip**: the second KPI is "Worth in your bags" (ESTIMATE); design
+   §4.1 has two figure-less slots "Net realised profit" / "Capital at cost —
+   Available after the accounting fix (ECO-01)"; N-20 uses a one-line note
+   instead. D-04-compliant; for the PO's awareness.
+7. **"What moved"** (N-11) is not in the prototype; measured open and closed.
+8. **Header strip**: two lines at most sizes (see above); the prototype's is
+   one line.
+9. **Preview**: the prototype has no preview mode. In preview N-20 never
+   recommends "Download now" / "Update market data" (review P1-2): the stale
+   data risk keeps the age and says "Downloads are off in preview: …".
 
 ## Clicks from Today for the daily operations
+
+Counted, not assigned (review P3-8): `test_clicks_from_today_for_the_daily_operations`
+sends each step as a real mouse click through Qt (`QTest.mouseClick`) on the
+control the player uses (the Queue button drawn in the row included) and an
+application event filter counts the clicks; the modal Confirm of Review sell
+list is a stub that counts as one click. The counts below are the measured
+ones (the test asserts them).
 
 | Operation | Clicks | Prototype v2.3.1 |
 |---|---|---|
@@ -176,14 +286,19 @@ Regressions, explained:
 
 ## Tests
 
-- `tests/test_page_today.py` (20): rules (split, order, postponed posts, D-06
+- `tests/test_page_today.py` (22): rules (split, order, postponed posts, D-06
   verb, risks), the page (classic rows row by row, same sync text in four places,
   D-04, error order, Queue with the row's market, Review sell list = classic
   plan, region stamp at click time and after Confirm, loader region, detail and
-  Esc, columns and Analyst, the KPIs under Sell in a low window, the classic Today's elements and their equivalent).
-- `tests/test_ux_regression.py` (2): the 9 sizes with What moved open and closed
-  (three overflows, P1, font, the measurements above, compared with the
-  prototype) and the clicks.
+  Esc, columns and Analyst with the real "Pro columns" switch and the values of
+  "Sells in 24 h", the KPIs under Sell in a low window, the classic Today's
+  elements and their equivalent), the classic Today's rows unchanged by the
+  "Sells in 24 h" key, an in-game import reads a visible Today again.
+- `tests/test_ux_regression.py` (4): the 9 sizes with What moved open and closed
+  for "load not confirmed", Error and stale data (three overflows, P1, font, the
+  measurements above, compared with the prototype) and the counted clicks.
+- `tests/test_preview.py::test_new_today_recommends_no_download_in_preview`: no
+  "Download now" / "Update market data" on the new Today in preview.
 - Changed for the replaced page: `test_nav_inventory.py` (a classic page replaced
   in the new window, `nav.REPLACED`), `test_d04.py` and `test_shell.py` (KPIs of
   the new Today count as its figures), `test_sizes.py`, `test_fitcols.py`
