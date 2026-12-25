@@ -151,7 +151,7 @@ def settings_stub(env, sends: list, prefs: dict | None = None):
         sends.append(time.time())
         SettingsPage.send_broker_prices(s, on_done)
     s.send_broker_prices = send
-    s._export_job = lambda: SettingsPage._export_job(s)
+    s._export_job = lambda *a, **k: SettingsPage._export_job(s, *a, **k)
     s.export_now = lambda: SettingsPage.export_now(s)
     return s
 

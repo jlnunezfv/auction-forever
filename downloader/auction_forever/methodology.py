@@ -1198,7 +1198,14 @@ the same auctions. A gap above 5 points shows the chances are too optimistic.</p
 Broker (App, Smart, Undercut, Flip, typed by hand), with the gold per hour listed = net /
 hours the units were listed until they sold or came back.</p>
 <p><b>Recommendation journal</b> ({v("rec_journal")}): every export to Price Broker stores
-the recommended price and its chances, kept {v("rec_journal_days")}.</p>
+the recommended price and its chances, kept {v("rec_journal_days")}, for the items you hold,
+list, posted in the last 30 days or may flip: once per item, market and data time (the same
+statistics sent again add nothing), from the same data as the file, and only after the file was
+written (nothing for a file that was not written). It is recorded in its own short write after
+the file, waiting at most 10 seconds for a busy database (1 second for the last export when
+the app quits, which runs in the window); if that write fails, the prices still reached the addon,
+the log and the status line say the journal was not recorded, and the next export of the same
+statistics records it. Past advice that was not recorded is never filled in.</p>
 <p><b>Pairing by auction id</b>: Price Broker 1.10.0 notes the id the game gives each posted
 auction; a result mail with the same id belongs to that post before any pairing by item,
 price and time.</p>

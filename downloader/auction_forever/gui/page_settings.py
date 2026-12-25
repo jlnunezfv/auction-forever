@@ -620,15 +620,18 @@ class SettingsPage(Page):
 
     def export_now(self) -> tuple:
         """send_broker_prices on this thread, for the last export before the
-        app quits: (ok, text, kind)."""
-        job = self._export_job()
+        app quits: (ok, text, kind). It runs on the window's thread, so the
+        recommendation journal waits at most JOURNAL_WAIT_AT_QUIT_SECONDS for a
+        busy database; a journal not recorded is logged and left for the next
+        export of the same data time."""
+        job = self._export_job(broker_export.JOURNAL_WAIT_AT_QUIT_SECONDS)
         if isinstance(job, tuple):
             return job
         result = job(None)
         self._show_broker()
         return result
 
-    def _export_job(self):
+    def _export_job(self, journal_wait: float = broker_export.JOURNAL_WAIT_SECONDS):
         """work(report) -> (ok, text, kind) for the current settings, or
         (False, problem, kind) when it cannot start."""
         folder = self._broker_folder()
@@ -661,7 +664,8 @@ class SettingsPage(Page):
                 conn = dbfiles.connect_ro(db_path, timeout=30)
                 try:
                     result = broker_export.export(conn, region, folder, home, budget=budget,
-                                                  settings_rev=settings_rev)
+                                                  settings_rev=settings_rev,
+                                                  journal_wait=journal_wait)
                 finally:
                     conn.close()
             except listsync.StaleExport as exc:   # not a failure: a newer file is there
