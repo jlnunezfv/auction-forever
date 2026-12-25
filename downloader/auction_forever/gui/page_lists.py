@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog,
                                QVBoxLayout, QWidget)
 
 from .. import flipbudget, fmt
-from .core import saved_text
+from .core import region_view, saved_text
 from .page import Page
 from .page_item import AlertDialog
 from .page_portfolio import trade
@@ -180,6 +180,13 @@ class OpportunitiesPage(Page):
         lay.addWidget(self.mine, 1)
         self.selection = flipbudget.Selection()
         self._picked: set[tuple] = set()
+        # The (region, market) the rows shown were read for, and the one of the
+        # load in flight (None when none). "Add selected / Add all to the buy
+        # list" write only rows of the context shown, and only while it is
+        # still the active region and market (_picks_usable).
+        self._shown_context: tuple[str, str] | None = None
+        self._loading_context: tuple[str, str] | None = None
+        shared.context_changed.connect(self._context_check)
         self.flips_tab = QSplitter(Qt.Vertical)
         self.flips_tab.addWidget(self.table)
         self.flips_tab.addWidget(self._budget_panel())
@@ -291,8 +298,7 @@ class OpportunitiesPage(Page):
         self.picks.set_rows(sel.picks)
         self.table.model.restyle()
         self.pick_done.setText("")
-        for b in (self.add_selected, self.add_all):
-            b.setEnabled(bool(sel.picks))
+        self._enable_add(bool(sel.picks))
         money = fmt.format_money
         if not budget:
             self.picks.set_empty("Type a budget on the left: the flips that make the most of"
@@ -317,11 +323,67 @@ class OpportunitiesPage(Page):
         chosen = sorted({i.row() for i in self.picks.view.selectionModel().selectedRows()})
         return [rows[i] for i in chosen if i < len(rows)]
 
+    # -- the context the picks belong to ------------------------------------------
+    def _active_context(self) -> tuple[str, str]:
+        return self.data.region, self.shared.ctx.market
+
+    def _picks_usable(self) -> bool:
+        """True when the rows shown were read for the active region and market
+        and no load of another region or market is in flight."""
+        shown = self._shown_context
+        return (shown is not None and shown == self._active_context()
+                and self._loading_context in (None, shown))
+
+    def _enable_add(self, has_picks: bool) -> None:
+        usable = has_picks and self._picks_usable()
+        for b in (self.add_selected, self.add_all):
+            b.setEnabled(usable)
+
+    def _invalidate_picks(self) -> None:
+        """The rows shown are not of the active region and market (a reload is
+        in flight, or failed): no earlier selection is kept and nothing can be
+        added until the rows of the active context show."""
+        self.picks.view.clearSelection()
+        self._enable_add(False)
+        if self._shown_context is None:
+            return   # the first load: nothing shown yet
+        self.pick_done.setText("Showing the flips of another auction house or region: wait"
+                               " for the list to load, then pick again.")
+
+    def _context_check(self) -> None:
+        if not self._picks_usable():
+            self._invalidate_picks()
+
+    def _refused(self) -> bool:
+        """True when an action must not write from the rows shown, because
+        they are not of the active region and market. Then nothing is written,
+        the add buttons go off and the selection is dropped. A region change
+        made with no reload (Settings reloaded or imported) starts the reload
+        of the new region here: no other load would come."""
+        if self._picks_usable():
+            return False
+        self._invalidate_picks()
+        shown, active = self._shown_context, self._active_context()
+        if (self._loading_context is None and shown is not None
+                and shown[0] != active[0]):
+            self.refresh()
+            self.pick_done.setText("The region changed: the flips are loading again for the"
+                                   " new region. Pick again when they show.")
+        return True
+
     def _add_picks(self, rows: list[dict]) -> None:
+        if self._refused():
+            return   # never written for another market or region
+        shown = self.picks.rows()
+        if any(not any(r is s for s in shown) for r in rows):
+            # rows that are not those of the picks table shown (only a
+            # programmatic caller can pass them): nothing is written
+            self.pick_done.setText("Pick rows of the table shown, then add them again.")
+            return
         if not rows:
             self.pick_done.setText("Select one or more rows first.")
             return
-        region, market = self.data.region, self.shared.ctx.market
+        region, market = self._shown_context
         with self.shared.sync.batch():   # one export for them all (report 45 C1)
             for r in rows:
                 self.shared.store.add_shopping(region, market, r["item_id"],
@@ -358,6 +420,12 @@ class OpportunitiesPage(Page):
                                                                         r.get("suffix") or ""))]
 
     def _trade(self, row, kind) -> None:
+        # the row menus of Flips, Vendor, Between and the budget picks: their
+        # rows come from the same load as the picks (_shown_context)
+        if self._refused():
+            self.count.setText("Showing the flips of another auction house or region:"
+                               " wait for the list to load, then try again.")
+            return
         if trade(self, row, kind):
             self.shared.mark_dirty("portfolio")
             self.count.setText({"shopping": "Added to the buy list (Buy, Buy list).",
@@ -370,17 +438,33 @@ class OpportunitiesPage(Page):
 
     def refresh(self) -> None:
         grades = tuple(g for g, box in self.grades.items() if box.isChecked()) or ("A",)
-        self.load_async((self.shared.ctx, grades, self.near.isChecked()), self._load,
-                        self._show)
+        context = self._active_context()
+        self._loading_context = context
+        if context != self._shown_context:
+            self._invalidate_picks()
+        # the loader reads the region stamped here (context), not the active
+        # one when it runs: the rows shown are always of the context they are
+        # stamped with, also after eu -> us -> eu during one load (review 2, P2-2)
+        self.load_async((self.shared.ctx, grades, self.near.isChecked(), context[0]),
+                        self._load, lambda result: self._show(result, context),
+                        on_error=self._load_failed)
+
+    def _load_failed(self, _message: str) -> None:
+        # the rows shown stay those of the last load that showed
+        self._loading_context = None
+        self._context_check()
 
     def _load(self, params):
-        ctx, grades, near = params
-        return (_named(self.data.opportunities(ctx, grades=grades, near=near)),
-                _named(self.data.vendor_flips(ctx)), _named(self.data.spreads(ctx)),
-                self.data.flip_results(ctx.market))
+        ctx, grades, near, region = params
+        data = region_view(self.data, region)   # reads `region` only
+        return (_named(data.opportunities(ctx, grades=grades, near=near)),
+                _named(data.vendor_flips(ctx)), _named(data.spreads(ctx)),
+                data.flip_results(ctx.market))
 
-    def _show(self, result) -> None:
+    def _show(self, result, context: tuple[str, str] | None = None) -> None:
         flips, vendor, between, mine = result
+        self._shown_context = context
+        self._loading_context = None
         for r in flips:
             r["decision"] = "Buy" if r.get("flip_ok") else "Skip"
         self.table.set_rows(flips)
